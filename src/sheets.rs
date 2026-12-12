@@ -430,6 +430,13 @@ fn vertical_pages(views: &[Elevation], cuts: &[(Option<u64>, Section)], first: u
                 Material::Window => "0.55 0.83 0.88",
                 Material::Slab => "0.48 0.57 0.61",
                 Material::Cut => "0.11 0.17 0.21",
+                Material::Finish(depth) => {
+                    if depth % 2 == 1 {
+                        "0.24 0.48 0.51"
+                    } else {
+                        "0.13 0.31 0.34"
+                    }
+                }
             };
             let (l, b, w, h) = (
                 x(p.left),
@@ -528,7 +535,7 @@ fn vertical_pages(views: &[Elevation], cuts: &[(Option<u64>, Section)], first: u
             false,
             INK,
             if cut.is_some() {
-                "Dark fill marks cut walls and slabs. Heights in metres."
+                "Dark cuts show cores and slabs. Teal bands show wall layers. Heights in metres."
             } else {
                 "Level heights in metres. Doors and windows shown symbolically."
             },
@@ -699,5 +706,14 @@ mod tests {
         let doc = String::from_utf8(pdf(&Project::default())).unwrap();
         assert!(doc.contains("Empty level") && doc.contains("SHEET 1 OF 1"));
         assert!(!doc.contains("NaN"));
+    }
+
+    #[test]
+    fn saved_sections_include_layers_but_exteriors_do_not() {
+        let p = Project::load(std::path::Path::new("examples/compound-sections.json")).unwrap();
+        let saved = String::from_utf8(sections(&p)).unwrap();
+        let exterior = String::from_utf8(elevations(&p)).unwrap();
+        assert_eq!(saved.matches("0.24 0.48 0.51 rg").count(), 8);
+        assert!(!exterior.contains("0.24 0.48 0.51 rg"));
     }
 }

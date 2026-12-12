@@ -21,17 +21,38 @@ impl WallType {
             && self.layers.iter().map(|l| u32::from(l.width)).sum::<u32>() + 50
                 <= u32::from(self.width)
     }
-    // Signed distances of internal interfaces, positive left of the directed wall.
-    pub fn interfaces(&self) -> Vec<f32> {
-        let mut offsets = Vec::new();
+    // Signed millimetres from the centreline. Positive is left of the wall.
+    // Depth zero denotes the core. Higher depths run outward on each side.
+    pub fn bands(&self) -> Vec<(f32, f32, usize)> {
+        let mut result = Vec::with_capacity(self.layers.len() + 1);
+        let half = f32::from(self.width) * 0.5;
+        let (mut low, mut high) = (-half, half);
         for left in [true, false] {
-            let mut d = f32::from(self.width) * 0.5;
-            for layer in self.layers.iter().rev().filter(|l| l.left == left) {
-                d -= f32::from(layer.width);
-                offsets.push(if left { d } else { -d });
+            let side = self.layers.iter().filter(|l| l.left == left);
+            let mut depth = side.clone().count();
+            for layer in side.rev() {
+                let width = f32::from(layer.width);
+                if left {
+                    result.push((high - width, high, depth));
+                    high -= width;
+                } else {
+                    result.push((low, low + width, depth));
+                    low += width;
+                }
+                depth -= 1;
             }
         }
-        offsets
+        result.push((low, high, 0));
+        // Traverse the assembled wall from its left face to its right face.
+        result.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+        result
+    }
+    pub fn interfaces(&self) -> Vec<f32> {
+        self.bands()
+            .into_iter()
+            .take(self.layers.len())
+            .map(|(low, _, _)| low)
+            .collect()
     }
 }
 impl Project {
