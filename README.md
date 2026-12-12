@@ -1,5 +1,7 @@
 # CivilCAD
 
+[Revit 2027 workflow coverage and verification](REVIT-2027.md)
+
 ## Run the desktop app
 
 Install Rust with [rustup](https://rustup.rs/). On Ubuntu, install the graphics development libraries before building.
@@ -55,6 +57,10 @@ Columns are axis-aligned geometric elements. They do not define room boundaries,
 Try `cargo run --locked -- examples/frame.json`. Choose **Structure → Beam** (B) and click two columns. Keep clicking to chain spans or press Escape to finish. **Frame columns** connects neighbours along common X and Y axes on the active floor. Existing pairs and supports below 500 mm are skipped. Undo removes a whole batch.
 
 A new beam is 300 mm wide and 500 mm deep. Select its outline between supports and use Properties to edit the section. Beams follow moved supports and sit at the lower column top. Deleting a supporting column removes its connected beams in the same undo step. **Copy to top** remaps the connections. **Beams CSV** reports centre-to-centre lengths and gross volumes, including the overlap at supports.
+
+## Review and exchange
+
+Choose **View → Review model** to check each level for overlapping parallel walls, columns or beams obstructing openings, beams intersecting without shared supports, columns crossing beam interiors and unassigned room labels. Select a row to locate the issue. **Issues CSV** exports the report. These geometric checks exclude cross-level clashes and structural analysis.
 
 ## IFC4 exchange
 

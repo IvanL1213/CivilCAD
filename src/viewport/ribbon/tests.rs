@@ -353,3 +353,55 @@ fn manual_beam_chain_select_and_export() {
     key(&mut rt, Key::Delete);
     assert_eq!(rt.state.editor.plan.project.levels[0].beams.len(), 1);
 }
+#[test]
+fn review_finds_obstructed_window_and_opens_its_host() {
+    let mut rt = workspace("examples/openings.json");
+    let p = &mut rt.state.editor.plan.project;
+    assert!(p.place_column(
+        0,
+        crate::columns::Column {
+            center: [-13, 53],
+            height: 900,
+            ..Default::default()
+        }
+    ));
+    assert!(p.review().is_empty());
+    p.levels[0].columns[0].height = 2400;
+    assert!(
+        p.review_csv()
+            .contains("Window 2 on W1 intersects column C9")
+    );
+    let before = p.clone();
+    press(&mut rt, "tab-View");
+    press(&mut rt, "review-model");
+    press(&mut rt, "issue-0");
+    assert_eq!(rt.state.editor.plan.selected, Some(0));
+    assert!(rt.find("properties").is_some());
+    assert_eq!(rt.state.snap(rt.state.bounds.get().center()), [-13, 53]);
+    assert!(before == rt.state.editor.plan.project);
+}
+
+#[test]
+fn export_ribbon_writes_current_ifc_and_review_to_downloads() {
+    let mut rt = workspace("examples/frame.json");
+    let dir = std::env::temp_dir().join(format!(
+        "civilcad-bim-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    rt.state.downloads = Some(dir.clone());
+    press(&mut rt, "tab-Export");
+    press(&mut rt, "cmd-ifc");
+    let data = std::fs::read_to_string(dir.join("frame.model.ifc")).unwrap();
+    assert_eq!(data.matches("=IFCBEAM(").count(), 7);
+    press(&mut rt, "tab-View");
+    press(&mut rt, "cmd-issues");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("frame.issues.csv")).unwrap(),
+        "Level,X_m,Y_m,Issue\n"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

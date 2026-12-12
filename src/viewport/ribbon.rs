@@ -6,6 +6,7 @@ use rune::{
 mod icons;
 mod project;
 mod properties;
+mod review;
 mod rooms;
 mod structure;
 use project::*;
@@ -218,6 +219,7 @@ fn tools(v: &Viewport) -> El {
         "tools-{}-{:?}-{}-{}",
         match v.tool {
             Tool::Schedule => "rooms",
+            Tool::Review => "review",
             Tool::ColumnSchedule => "columns",
             Tool::Preview if v.direction.is_none() && v.cut.is_none() => "axon",
             Tool::Preview => "elevation",
@@ -574,6 +576,8 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
         table(v)
     } else if v.tool == Tool::ColumnSchedule && !v.closing && v.ui.form.is_none() {
         structure::table(v)
+    } else if v.tool == Tool::Review && !v.closing && v.ui.form.is_none() {
+        review::table(v)
     } else {
         v.bounds.set(Bounds {
             origin: Point::ZERO,
@@ -595,7 +599,7 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
     let level_label = if let Some(i) = v.reference_level().filter(|_| {
         !matches!(
             v.tool,
-            Tool::Schedule | Tool::ColumnSchedule | Tool::Preview
+            Tool::Schedule | Tool::ColumnSchedule | Tool::Preview | Tool::Review
         )
     }) {
         format!(

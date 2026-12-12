@@ -108,7 +108,7 @@ impl Wall {
         Ok([x * count as i32, y * count as i32])
     }
 
-    fn overlaps_parallel(&self, other: &Wall) -> bool {
+    pub(crate) fn overlaps_parallel(&self, other: &Wall) -> bool {
         let delta = |a: XY, b: XY| [0, 1].map(|i| i64::from(b[i] - a[i]));
         let [x, y] = delta(self.a, self.b);
         let [u, v] = delta(other.a, other.b);

@@ -59,6 +59,7 @@ enum Tool {
     Rooms,
     Schedule,
     ColumnSchedule,
+    Review,
     Measure,
     Grid(bool, Option<Grid>),
 }
@@ -228,6 +229,7 @@ impl Viewport {
             "rooms.csv" => crate::rooms::schedule(project).into_bytes(),
             "materials.csv" => project.material_schedule().into_bytes(),
             "openings.csv" => project.opening_schedule().into_bytes(),
+            "issues.csv" => project.review_csv().into_bytes(),
             "model.ifc" => crate::ifc::export(project, &self.path).into_bytes(),
             "beams.csv" => project.beam_schedule().into_bytes(),
             "columns.csv" => project.column_schedule().into_bytes(),
@@ -850,10 +852,11 @@ impl Viewport {
                     self.tool = Tool::Rooms;
                 }
             }
-            "ifc" | "beams" | "columns" | "csv" | "openings" | "materials" | "room-csv"
-            | "slabs" | "dim-csv" | "plans" | "elevations" | "section" | "sections"
-            | "table-csv" | "table-pdf" => {
+            "issues" | "ifc" | "beams" | "columns" | "csv" | "openings" | "materials"
+            | "room-csv" | "slabs" | "dim-csv" | "plans" | "elevations" | "section"
+            | "sections" | "table-csv" | "table-pdf" => {
                 let file = match key {
+                    "issues" => "issues.csv",
                     "ifc" => "model.ifc",
                     "beams" => "beams.csv",
                     "columns" => "columns.csv",

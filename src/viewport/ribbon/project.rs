@@ -195,6 +195,22 @@ pub(super) fn views(v: &Viewport, mut r: El) -> El {
             action("Fit plan", Viewport::fit_plan).key("fit-plan"),
         ));
     }
+    r = r.child(group(
+        "Coordination",
+        line()
+            .child(
+                button("Review model", v.tool == Tool::Review, true)
+                    .key("review-model")
+                    .on_press(|s: &mut Viewport| {
+                        let open = s.tool != Tool::Review;
+                        s.cancel();
+                        if open {
+                            s.tool = Tool::Review
+                        }
+                    }),
+            )
+            .child(cmd(v, "issues", "Issues CSV")),
+    ));
     for section in [false, true] {
         let mut a = line();
         for side in crate::elevation::DIRECTIONS {
