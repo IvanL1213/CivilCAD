@@ -81,6 +81,7 @@ pub struct Viewport {
     ortho: bool,
     pub editor: Editor,
     tool: Tool,
+    drawing_type: Option<usize>,
     schedule: crate::schedule::Options,
     search: Entity<InputState>,
     distance_input: String,
@@ -146,6 +147,7 @@ impl Viewport {
             start: None,
             pending: None,
             tool: Tool::Select,
+            drawing_type: None,
             schedule: Default::default(),
             search,
             distance_input: String::new(),
@@ -242,6 +244,7 @@ impl Viewport {
                 &self.schedule.rows(project, self.editor.plan.level),
             ),
             "rooms.csv" => crate::rooms::schedule(project),
+            "materials.csv" => project.material_schedule(),
             "openings.csv" => project.opening_schedule(),
             _ => project.schedule(),
         };
@@ -394,7 +397,11 @@ impl Viewport {
     fn preview(&self, end: XY) -> Option<Wall> {
         let selected = || self.editor.walls().get(self.editor.plan.selected?);
         match self.tool {
-            Tool::Wall => Wall::between(self.start?, end),
+            Tool::Wall => self
+                .editor
+                .plan
+                .project
+                .new_wall(self.start?, end, self.drawing_type),
             Tool::Move | Tool::Copy => selected()?.relocated(end),
             Tool::Resize => selected()?.resized(end),
             _ => None,
@@ -441,7 +448,7 @@ impl Viewport {
             let plan = &self.editor.plan;
             return Some((
                 index,
-                plan.project.levels[plan.level].joined_wall(selected, index),
+                plan.project.join_preview(plan.level, selected, index),
             ));
         };
         let result = walls[selected].trim_to(target, flip).and_then(|wall| {
@@ -652,6 +659,11 @@ impl Viewport {
             }
             self.tool = Tool::Select;
         }
+        if key == "t" && self.tool == Tool::Wall {
+            let next = self.drawing_type.map_or(0, |k| k + 1);
+            self.drawing_type = (next < self.editor.plan.project.wall_types.len()).then_some(next);
+            return;
+        }
         match key {
             "g" => {
                 if self.grid_mode().is_some() {
@@ -725,8 +737,8 @@ impl Viewport {
                     self.tool = Tool::Rooms;
                 }
             }
-            "csv" | "openings" | "room-csv" | "slabs" | "dim-csv" | "plans" | "elevations"
-            | "section" | "sections" | "table-csv" | "table-pdf" => {
+            "csv" | "openings" | "materials" | "room-csv" | "slabs" | "dim-csv" | "plans"
+            | "elevations" | "section" | "sections" | "table-csv" | "table-pdf" => {
                 let file = match key {
                     "openings" => "openings.csv",
                     "section" => "section.pdf",
@@ -736,6 +748,7 @@ impl Viewport {
                     "dim-csv" => "dimensions.csv",
                     "slabs" => "slabs.csv",
                     "room-csv" => "rooms.csv",
+                    "materials" => "materials.csv",
                     "table-pdf" => "room-view.pdf",
                     "table-csv" => "room-view.csv",
                     _ => "walls.csv",
@@ -760,6 +773,9 @@ impl Viewport {
             }
             "escape" | "v" => self.cancel(),
             "w" => {
+                if let Some(i) = self.editor.plan.selected {
+                    self.drawing_type = self.editor.walls()[i].wall_type;
+                }
                 self.cancel();
                 self.tool = Tool::Wall
             }
@@ -770,6 +786,9 @@ impl Viewport {
                 self.start = None;
                 self.pending = None;
                 self.editor.history(key == "y");
+                self.drawing_type = self
+                    .drawing_type
+                    .filter(|&k| k < self.editor.plan.project.wall_types.len());
                 if self.tool == Tool::Preview {
                     self.editor.plan.selected = None;
                     self.fit_preview();
@@ -891,6 +910,14 @@ impl Render for Viewport {
             };
             format!("Length  [ {value} mm ]   ·   {status}   ·   Esc to cancel")
         });
+        let interfaces: Vec<_> = self
+            .editor
+            .plan
+            .project
+            .wall_types
+            .iter()
+            .map(|t| t.interfaces())
+            .collect();
         let mut walls = typed
             .and_then(Result::ok)
             .unwrap_or_else(|| self.editor.walls().to_vec());
@@ -1234,6 +1261,25 @@ impl Render for Viewport {
                     })));
             }
         } else {
+            if self.tool == Tool::Wall && !self.editor.plan.project.wall_types.is_empty() {
+                let label = self.drawing_type.map_or_else(
+                    || "Independent · 200 mm".to_owned(),
+                    |i| {
+                        let t = &self.editor.plan.project.wall_types[i];
+                        format!("{} · {} mm", t.name, t.width)
+                    },
+                );
+                hint_bar = hint_bar.child(
+                    Button::new("next-wall-type")
+                        .small()
+                        .label(format!("{label}   ↻ (T)"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.command("t");
+                            this.focus.focus(window, cx);
+                            cx.notify();
+                        })),
+                );
+            }
             hint_bar = hint_bar.child(format!(
                 "{}   ·   {}    /    {}",
                 self.editor.plan.project.levels[level].title(level),
@@ -1685,6 +1731,15 @@ impl Render for Viewport {
                                 if let Ok(path)=path.build(){window.paint_path(path,rgb(shade));}
                             };
                             band(window,a,b,color);
+                            if let Some(k)=w.wall_type && half>=px(4.) {
+                                for offset in &interfaces[k] {
+                                    let delta=normal*(-2. * offset/f32::from(w.width));
+                                    let mut seam=gpui_kit::PathBuilder::stroke(px(1.));
+                                    seam.move_to(a+delta);
+                                    seam.line_to(b+delta);
+                                    if let Ok(path)=seam.build(){window.paint_path(path,rgb(0x405366));}
+                                }
+                            }
                             let offset_point =
                                 |offset: i32| a + (b - a) * (offset as f32 / (w.length() * 1000.));
                             let mut cut = |width: i32, offset: i32, shade,door:Option<&crate::model::Insert>| {

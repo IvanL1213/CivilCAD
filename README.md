@@ -31,6 +31,33 @@ Launch with an optional project path, for example `cargo run --locked -- ~/house
 
 Doors start at 900 × 2100 mm. Windows start at 1200 × 1200 mm with a 900 mm sill. Leave at least 100 mm of wall above each opening and a positive gap between openings and at both wall ends. Resizing keeps offsets measured from the start. Copying a wall assigns new IDs to the wall and its openings. Swing direction is relative to travel from the wall start toward its end. The 3D preview displays cutouts only.
 
+## Share wall widths across levels
+
+Open `examples/wall-types.json` to try two linked partitions. Select a wall and open **Wall type** under Properties. Choose **New type**, enter a unique name of up to 20 printable ASCII characters and choose **Create and assign**. The type starts with the selected wall’s width. Select another wall and choose the type to apply that width.
+
+**Shared width** shows how many walls will change across all floors. Use − or + to change them together, or choose **Detach · keep width** before changing just one wall. **Rename** updates the type throughout the project. Undo restores the entire change. Copies and split segments retain their type. Height, openings and top constraints remain specific to each wall.
+
+To draw more walls of the same type, select one and press **W**. While drawing, click the type button below the toolbar or press **T** to cycle through the project’s types and the independent 200 mm default. The preview uses the displayed width. You can switch between segments without breaking the chain. With no wall selected, **W** reuses the last drawing choice in this session.
+
+Projects with wall types include a **WallType** column in the wall CSV. Independent walls leave the field blank. Unused types remain available for reassignment.
+
+## Assign wall materials and calculate quantities
+
+Select a wall with a named type, open **Core material** and choose **New material**. Enter a unique name and optionally a whole-number density in kg/m³. Choose **Create and assign** to update all walls of this type across the project. Other types can reuse the same material. **Edit** updates the material everywhere it is used. Choose **Unassigned** to clear the assignment for just the current type.
+
+Open **Wall material takeoff** in Level quantities to see the current level grouped by material. **All levels · materials CSV** writes `.materials.csv` beside the project with one row per level and material. Walls without a material appear under Unassigned. Missing densities leave mass blank.
+
+The calculation deducts through-openings in proportion to each layer’s thickness and multiplies the net volume by density before rounding. A material used on both faces counts once per wall. Slabs and wall intersection corrections are excluded. The density in `examples/materials.json` is illustrative.
+
+## Build a compound wall
+
+Try `examples/compound-walls.json`. Select a partition and expand **3 layers · 290 mm** under Core material. The example has a 250 mm masonry core with 30 mm and 10 mm plaster layers. Changes apply to every wall of this type.
+
+- **+ Left** and **+ Right** add a 10 mm outer layer. Sides are relative to the drawing direction. The list runs from the core outward.
+- Click a side to switch it, use **−** and **+** for 5 mm changes, or **×** to remove the layer. The minimum layer is 5 mm, minimum core is 50 mm and maximum overall width is 1,000 mm.
+- Click the material under a layer to cycle through available materials. For a new finish, use **Core material → New material → Add to library only** first.
+- Zoom in to see internal boundaries on the floor plan. A3 plan exports include them too. The wall centreline stays fixed as the overall width changes. Compound walls must run in the same direction to join. Section cuts show the layers. The 3D preview shows the overall wall only.
+
 ## Place reference grids
 
 Open `examples/grids.json` or press **G** in a plan. Click to place numbered vertical axes. Press **R** or choose **Horizontal** to place lettered axes. Escape ends placement. In Grid mode the Project panel lists all axes. Choose **Move** and click a new position, or **Delete** to remove an axis. Undo and redo apply to grid changes.
@@ -77,7 +104,7 @@ The start piece keeps its ID. The end piece receives a new ID and becomes select
 
 Select the wall whose ID and direction you want to keep. Press **J** or choose **Join (J)**, then hover over the adjacent segment. Check the combined length and click the teal target. Escape cancels the edit.
 
-The two walls must form a straight line, share one endpoint, and match in width, height and top constraint. The join preserves opening positions to the nearest millimetre and keeps doors swinging in their original direction. Dimensions follow the outer endpoints. If a dimension refers to the shared endpoint, the join is blocked until that reference is removed.
+The two walls must form a straight line, share one endpoint, and match in type, width, height and top constraint. The join preserves opening positions to the nearest millimetre and keeps doors swinging in their original direction. Dimensions follow the outer endpoints. If a dimension refers to the shared endpoint, the join is blocked until that reference is removed.
 
 ## Export scaled A3 sheets
 
@@ -121,7 +148,9 @@ Open `examples/storeys.json` and choose **N**, **E**, **S** or **W** under **Ele
 
 ## Cut a building section
 
-In **Section**, choose the side you are looking from. Move the amber guide over the plan and click to place the vertical plane. **N** and **S** use the Y coordinate. **E** and **W** use X. Cut walls and slabs appear amber. The surfaces beyond the plane retain their elevation colours. Try **E** at X = −1.3 m in `examples/storeys.json` to cut through a window and see the sill and head.
+Open `examples/compound-sections.json` and select **S11** to see a window cut through an angled compound wall. Zoom in on the sill and head. The layers widen with the angle of the cut and stop at the opening. **S12** crosses a partition at right angles. **Export saved sections · PDF** prints the two views at the same scale, with teal bands for outer layers. The shades distinguish adjacent layers and do not identify materials.
+
+In **Section**, choose the side you are looking from. Move the amber guide over the plan and click to place the vertical plane. **N** and **S** use the Y coordinate. **E** and **W** use X. Cut wall cores and slabs appear amber. Outer layers alternate between orange and pale yellow. The surfaces beyond the plane retain their elevation colours. Try **E** at X = −1.3 m in `examples/storeys.json` to cut through a window and see the sill and head.
 
 Use **Export A3 section · PDF** while the section is open. The sheet records the side, coordinate and scale, with dark fill on cut material. Rename an existing `.section.pdf` before exporting again. Escape restores the plan. Cuts are axis-aligned. Choose **+ Save section view** to keep the position and direction, then save the project. Reopen a saved cut from the Project panel by its S number. **Remove** deletes the view and its plan marker. Undo and redo include saved views.
 
@@ -141,7 +170,7 @@ Select a wall and choose **Extend to next level**, or use **Extend all to next l
 
 Wall schedules report the base elevation in metres and the top level for linked walls. Opening schedules include both the host level elevation and the absolute bottom of each opening in metres. Sill height remains relative to the host level in millimetres.
 
-**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Version 8 files retain optional level names. Saving writes version 9 with room labels. Keep a separate copy if you need to open a project in an earlier build.
+**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Version 8 files retain optional level names. Version 9 files retain room labels. Version 10 files retain shared wall types. Earlier projects open with independent wall widths. Version 11 files retain materials. Older files start with unassigned materials. Saving writes version 12 with compound layers. Earlier wall types open with a single core. Keep a separate copy if you need to open a project in an earlier build.
 
 Undo (Z), redo (Y) and save (S) work while the drawing has focus. Undo retains up to 100 edits per session. Gross wall quantities count each segment independently, including overlaps. The fixed-angle 3D preview sorts solids approximately and can show incorrect occlusion. CivilCAD uses its own JSON format and cannot open RVT files.
 
