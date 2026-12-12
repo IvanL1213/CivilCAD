@@ -12,7 +12,7 @@ fn solids(building: &Project) -> Vec<Solid> {
     let mut solids = Vec::new();
     for (level, floor) in building.levels.iter().enumerate() {
         for wall in &floor.walls {
-            for [a, b, base, height] in wall.sections() {
+            for [a, b, base, height] in crate::rooms::render_sections(wall, &floor.walls) {
                 let z = floor.metres() + base;
                 let top = floor.metres() + height;
                 let corners = wall.footprint(a, b);
@@ -49,7 +49,23 @@ pub fn extents(building: &Project) -> Option<([f32; 2], [f32; 2])> {
     let mut points = solids(building)
         .into_iter()
         .flat_map(|(_, _, corners)| corners)
-        .map(project);
+        .map(project)
+        .chain(
+            building
+                .levels
+                .iter()
+                .filter_map(|floor| {
+                    floor
+                        .slab
+                        .as_ref()
+                        .map(|s| (floor, floor.metres() - s.thickness_mm as f32 / 1000.))
+                })
+                .flat_map(|(floor, z)| {
+                    floor.walls.iter().flat_map(move |w| {
+                        [w.a, w.b].map(|[x, y]| project([x as f32 / 10., y as f32 / 10., z]))
+                    })
+                }),
+        );
     let mut min = points.next()?;
     let mut max = min;
     for point in points {
@@ -61,6 +77,48 @@ pub fn extents(building: &Project) -> Option<([f32; 2], [f32; 2])> {
     Some((min, max))
 }
 
+fn paint_slab(
+    window: &mut Window,
+    floor: &crate::model::Level,
+    origin: Point<Pixels>,
+    scale: f32,
+    active: bool,
+) {
+    let Some(slab) = &floor.slab else { return };
+    let z = floor.metres();
+    let bottom = z - slab.thickness_mm as f32 / 1000.;
+    let at = |[x, y]: [f64; 2], h: f32| {
+        let [u, v] = project([x as f32 / 10., y as f32 / 10., h]);
+        origin + point(px(u * scale), px(v * scale))
+    };
+    let rooms = crate::rooms::detect(&floor.walls);
+    let mut surface = PathBuilder::fill();
+    for room in rooms {
+        for ring in room.rings {
+            surface.move_to(at(ring[0], z));
+            for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                surface.line_to(at(b, z));
+                if b[0] - a[0] + b[1] - a[1] <= 0. {
+                    continue;
+                }
+                let mut edge = PathBuilder::fill();
+                edge.move_to(at(a, z));
+                edge.line_to(at(a, bottom));
+                edge.line_to(at(b, bottom));
+                edge.line_to(at(b, z));
+                edge.close();
+                if let Ok(path) = edge.build() {
+                    window.paint_path(path, rgb(0x677787));
+                }
+            }
+            surface.close();
+        }
+    }
+    if let Ok(path) = surface.build() {
+        window.paint_path(path, rgb(if active { 0xb6c3ca } else { 0x8798a9 }));
+    }
+}
+
 pub fn paint(
     window: &mut Window,
     origin: Point<Pixels>,
@@ -69,8 +127,19 @@ pub fn paint(
     active: usize,
 ) {
     let mut solids = solids(building);
-    solids.sort_by(|a, b| a.0.total_cmp(&b.0));
+    solids.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.total_cmp(&b.0)));
+    let mut last = None;
     for (_, level, corners) in solids {
+        if last != Some(level) {
+            paint_slab(
+                window,
+                &building.levels[level],
+                origin,
+                scale,
+                level == active,
+            );
+            last = Some(level);
+        }
         let pts = corners.map(|p| {
             let [u, v] = project(p);
             origin + point(px(u * scale), px(v * scale))
