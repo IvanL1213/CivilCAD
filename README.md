@@ -47,6 +47,12 @@ The wall start and bearing stay fixed. Other wall ends at the same corner move w
 
 Check the junction warning before pressing Enter. A partition ending midway along another wall can become disconnected, changing room counts and slab areas. Try previewing 16000 mm on wall 6 in `examples/dimensions.json` to see this case.
 
+## Offset a parallel wall
+
+Select a wall, press **P** and type the centreline distance in whole millimetres. A teal preview shows the copy and a temporary dimension. Choose **Side** (F) to switch between left and right relative to the wall direction. Choose **Openings** (B) to include doors and windows. The default is a solid wall on the left. Click **Copy** or press Enter to place the new wall. Escape cancels.
+
+The copy keeps the host level and top constraint and receives fresh wall and opening IDs. Its endpoints must fit the model grid. The tool blocks overlapping parallel wall bodies. Check intersections with other walls and openings before accepting. In `examples/storeys.json`, offset the north wall 3000 mm to its right to divide the floor into two rooms.
+
 ## Trim or extend to another wall
 
 Select the wall to modify and press **T** or choose **Trim (T)**. Hover over a target wall to preview the resulting length. Teal indicates a valid target. Red indicates a blocked edit. For crossing walls, press **F** to switch which end is trimmed. Click to apply or press Escape to cancel.

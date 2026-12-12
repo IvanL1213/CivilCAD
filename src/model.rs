@@ -90,6 +90,40 @@ fn grid_steps([x, y]: [i64; 2]) -> i64 {
 }
 
 impl Wall {
+    fn grid_vector(&self, mm: u32) -> Result<XY, String> {
+        if mm == 0 || mm > 28_284_272 {
+            return Err("Distance outside model limits".into());
+        }
+        let [dx, dy] = [self.b[0] - self.a[0], self.b[1] - self.a[1]];
+        let gcd = grid_steps([i64::from(dx), i64::from(dy)]) as i32;
+        let (x, y) = (dx / gcd, dy / gcd);
+        let step = f64::from(x).hypot(f64::from(y)) * 100.;
+        let count = (f64::from(mm) / step).round().max(1.);
+        let nearest = (count * step).round() as u32;
+        if nearest != mm {
+            return Err(format!("Nearest distance on this bearing is {nearest} mm"));
+        }
+        Ok([x * count as i32, y * count as i32])
+    }
+
+    fn overlaps_parallel(&self, other: &Wall) -> bool {
+        let delta = |a: XY, b: XY| [0, 1].map(|i| i64::from(b[i] - a[i]));
+        let [x, y] = delta(self.a, self.b);
+        let [u, v] = delta(other.a, other.b);
+        if x * v != y * u {
+            return false;
+        }
+        let [dx, dy] = delta(self.a, other.a);
+        let norm = x * x + y * y;
+        let start = dx * x + dy * y;
+        let end = start + u * x + v * y;
+        if start.max(end) <= 0 || start.min(end) >= norm {
+            return false;
+        }
+        let separation = (x * dy - y * dx).abs() as f64 * 100. / (norm as f64).sqrt();
+        separation < (f64::from(self.width) + f64::from(other.width)) / 2.
+    }
+
     /// Project onto the original centreline. Only interior lattice points
     /// preserve its bearing without changing the model coordinate system.
     pub fn split_point(&self, cursor: [f32; 2]) -> Result<XY, &'static str> {
@@ -406,6 +440,28 @@ pub struct Level {
     pub walls: Vec<Wall>,
 }
 impl Level {
+    pub fn parallel_copy(
+        &self,
+        index: usize,
+        mm: u32,
+        right: bool,
+        openings: bool,
+    ) -> Result<Wall, String> {
+        let source = self.walls.get(index).ok_or("Select a wall")?;
+        let [x, y] = source.grid_vector(mm)?;
+        let [dx, dy] = if right { [y, -x] } else { [-y, x] };
+        let mut copy = source
+            .relocated([source.a[0] + dx, source.a[1] + dy])
+            .ok_or("Offset outside model limits")?;
+        if let Some(w) = self.walls.iter().find(|w| copy.overlaps_parallel(w)) {
+            return Err(format!("Overlaps wall #{}", w.id));
+        }
+        if !openings {
+            copy.inserts.clear();
+        }
+        Ok(copy)
+    }
+
     /// Preserve the selected wall's identity and direction. A dimension at
     /// the seam cannot be rebound to an endpoint once the seam disappears.
     pub fn joined_wall(&self, keep: usize, remove: usize) -> Result<Wall, &'static str> {
@@ -511,19 +567,8 @@ impl Level {
     /// vector preserve both the bearing and our 100 mm coordinate grid.
     pub fn length_preview(&self, index: usize, mm: u32) -> Result<Vec<Wall>, String> {
         let wall = self.walls.get(index).ok_or("Select a wall")?;
-        if mm == 0 || mm > 28_284_272 {
-            return Err("Length outside model limits".into());
-        }
-        let [dx, dy] = [wall.b[0] - wall.a[0], wall.b[1] - wall.a[1]];
-        let gcd = grid_steps([i64::from(dx), i64::from(dy)]) as i32;
-        let (x, y) = (dx / gcd, dy / gcd);
-        let step = f64::from(x).hypot(f64::from(y)) * 100.;
-        let count = (f64::from(mm) / step).round().max(1.);
-        let nearest = (count * step).round() as u32;
-        if nearest != mm {
-            return Err(format!("Nearest length on this bearing is {nearest} mm"));
-        }
-        let end = [wall.a[0] + x * count as i32, wall.a[1] + y * count as i32];
+        let [dx, dy] = wall.grid_vector(mm)?;
+        let end = [wall.a[0] + dx, wall.a[1] + dy];
         if end.iter().any(|p| p.unsigned_abs() > 100000) {
             return Err("End outside model limits".into());
         }
@@ -1876,5 +1921,78 @@ mod join_tests {
         let original = p.project.clone();
         p.join_selected(1);
         assert_eq!(p.project, original);
+    }
+}
+
+#[cfg(test)]
+mod offset_tests {
+    use super::*;
+    #[test]
+    fn offsets_are_perpendicular_and_preserve_the_bearing() {
+        let mut floor = Level::empty(0);
+        floor.walls.push(Wall::between([0, 0], [30, 40]).unwrap());
+        for (right, expected) in [(false, [-8, 6]), (true, [8, -6])] {
+            let copy = floor.parallel_copy(0, 1000, right, false).unwrap();
+            assert_eq!(copy.a, expected);
+            assert_eq!(copy.b, [30 + expected[0], 40 + expected[1]]);
+            assert_eq!(copy.angle(), floor.walls[0].angle());
+        }
+        assert!(
+            floor
+                .parallel_copy(0, 1100, false, false)
+                .unwrap_err()
+                .contains("1000")
+        );
+    }
+    #[test]
+    fn parallel_overlap_checks_respect_width_and_finite_length() {
+        let mut floor = Level::empty(0);
+        floor.walls.push(Wall::between([0, 0], [50, 0]).unwrap());
+        floor.walls.push(Wall::between([60, 20], [30, 20]).unwrap());
+        for mm in [0, 100, 1900, 2000, 2100, 10000100, u32::MAX] {
+            assert!(floor.parallel_copy(0, mm, false, false).is_err());
+        }
+        for mm in [200, 1800, 2200] {
+            assert!(floor.parallel_copy(0, mm, false, false).is_ok());
+        }
+        floor.walls[1].b = [50, 20];
+        assert!(floor.parallel_copy(0, 2000, false, false).is_ok());
+    }
+    #[test]
+    fn offset_copy_gets_new_ids_and_keeps_linked_height_and_opening_options() {
+        let mut e = Editor::default();
+        e.plan.project = Project::load(Path::new("examples/storeys.json")).unwrap();
+        let before = e.plan.project.clone();
+        let floor = &before.levels[0];
+        assert!(
+            floor
+                .parallel_copy(0, 3000, true, false)
+                .unwrap()
+                .inserts
+                .is_empty()
+        );
+        let copy = floor.parallel_copy(0, 3000, true, true).unwrap();
+        assert_eq!(copy.inserts, floor.walls[0].inserts);
+        e.edit(|p| p.project.append_wall(0, copy));
+        let w = e.walls().last().unwrap();
+        assert_eq!(w.a, [-69, 23]);
+        assert!(w.to_next);
+        assert_eq!(w.id, 17);
+        assert_eq!(
+            w.inserts.iter().map(|o| o.id).collect::<Vec<_>>(),
+            [18, 19, 20]
+        );
+        let rooms = crate::rooms::detect(e.walls());
+        assert_eq!(rooms.len(), 2);
+        assert!((rooms.iter().map(|r| r.area).sum::<f64>() - 85.8).abs() < 1e-6);
+        let after = e.plan.project.clone();
+        assert_eq!(
+            Project::decode(&serde_json::to_vec(&after).unwrap()).unwrap(),
+            after
+        );
+        e.history(false);
+        assert_eq!(e.plan.project, before);
+        e.history(true);
+        assert_eq!(e.plan.project, after);
     }
 }

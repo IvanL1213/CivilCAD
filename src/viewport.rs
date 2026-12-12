@@ -1,5 +1,6 @@
 use crate::dimensions::Dimension;
 use crate::elevation::{Direction, Elevation, Section};
+use gpui_kit::component::Disableable;
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::base::dock::{Panel, PanelEvent};
@@ -54,6 +55,7 @@ enum Tool {
     Split,
     Join,
     Length,
+    Offset { right: bool, openings: bool },
     Place(Opening),
     Preview,
     Section(Direction),
@@ -74,7 +76,7 @@ pub struct Viewport {
     ortho: bool,
     pub editor: Editor,
     tool: Tool,
-    length_input: String,
+    distance_input: String,
     cache: std::cell::RefCell<crate::rooms::Cache>,
     pub room: Option<usize>,
     start: Option<XY>,
@@ -121,7 +123,7 @@ impl Viewport {
             start: None,
             pending: None,
             tool: Tool::Select,
-            length_input: String::new(),
+            distance_input: String::new(),
             cache: Default::default(),
             room: None,
             focus,
@@ -489,36 +491,67 @@ impl Viewport {
         }
         self.cancel();
         self.editor.plan.selected = Some(index);
-        self.length_input.clear();
+        self.distance_input.clear();
         self.tool = Tool::Length;
+    }
+    fn typed_offset(&self, right: bool, openings: bool) -> Result<Wall, String> {
+        let p = &self.editor.plan;
+        let mm = self
+            .distance_input
+            .parse::<u32>()
+            .map_err(|_| "Type whole millimetres")?;
+        p.project.levels[p.level].parallel_copy(
+            p.selected.ok_or("Select a wall")?,
+            mm,
+            right,
+            openings,
+        )
     }
     fn typed_walls(&self) -> Result<Vec<Wall>, String> {
         let p = &self.editor.plan;
         let mm = self
-            .length_input
+            .distance_input
             .parse::<u32>()
             .map_err(|_| "Type whole millimetres")?;
         p.project.levels[p.level].length_preview(p.selected.ok_or("Select a wall")?, mm)
     }
     fn key_down(&mut self, key: &str) {
-        if self.tool != Tool::Length {
+        if !matches!(self.tool, Tool::Length | Tool::Offset { .. }) {
             self.command(key);
             return;
         }
         match key {
-            "backspace" => {
-                self.length_input.pop();
+            "f" => {
+                if let Tool::Offset { right, .. } = &mut self.tool {
+                    *right = !*right;
+                }
             }
-            "delete" => self.length_input.clear(),
-            "." | "," | "-" | "period" | "comma" | "minus" if self.length_input.len() < 9 => {
-                self.length_input.push(match key {
+            "b" => {
+                if let Tool::Offset { openings, .. } = &mut self.tool {
+                    *openings = !*openings;
+                }
+            }
+            "backspace" => {
+                self.distance_input.pop();
+            }
+            "delete" => self.distance_input.clear(),
+            "." | "," | "-" | "period" | "comma" | "minus" if self.distance_input.len() < 9 => {
+                self.distance_input.push(match key {
                     "minus" | "-" => '-',
                     _ => '.',
                 })
             }
             "escape" => self.tool = Tool::Select,
             "enter" | "return" => {
-                if let Ok(walls) = self.typed_walls() {
+                if let Tool::Offset { right, openings } = self.tool {
+                    if let Ok(copy) = self.typed_offset(right, openings) {
+                        self.editor.edit(|p| {
+                            p.selected = Some(p.project.levels[p.level].walls.len());
+                            p.project.append_wall(p.level, copy);
+                        });
+                        self.tool = Tool::Select;
+                    }
+                } else if let Ok(walls) = self.typed_walls() {
                     self.editor
                         .edit(|p| p.project.levels[p.level].walls = walls);
                     self.tool = Tool::Select;
@@ -526,15 +559,15 @@ impl Viewport {
             }
             k if k.len() == 1
                 && k.as_bytes()[0].is_ascii_digit()
-                && self.length_input.len() < 9 =>
+                && self.distance_input.len() < 9 =>
             {
-                self.length_input.push_str(k)
+                self.distance_input.push_str(k)
             }
             _ => {}
         }
     }
     pub fn command(&mut self, key: &str) {
-        if self.tool == Tool::Length {
+        if matches!(self.tool, Tool::Length | Tool::Offset { .. }) {
             self.tool = Tool::Select;
         }
 
@@ -548,6 +581,13 @@ impl Viewport {
             "d" => {
                 self.cancel();
                 self.tool = Tool::Measure;
+            }
+            "p" if self.editor.plan.selected.is_some() => {
+                self.distance_input.clear();
+                self.tool = Tool::Offset {
+                    right: false,
+                    openings: false,
+                };
             }
             "l" => {
                 if let Some(index) = self.editor.plan.selected {
@@ -738,10 +778,10 @@ impl Render for Viewport {
         let level = self.editor.plan.level;
         let typed = (self.tool == Tool::Length).then(|| self.typed_walls());
         let length_hint = typed.as_ref().map(|result| {
-            let value = if self.length_input.is_empty() {
+            let value = if self.distance_input.is_empty() {
                 "…"
             } else {
-                &self.length_input
+                &self.distance_input
             };
             let status = match result {
                 Ok(walls) => {
@@ -813,7 +853,30 @@ impl Render for Viewport {
         } else {
             None
         };
-        let preview = cursor.and_then(|c| self.preview(self.snap(c)));
+        let mut preview = cursor.and_then(|c| self.preview(self.snap(c)));
+        let mut offset_span = None;
+        let offset_hint = if let Tool::Offset { right, openings } = self.tool {
+            let status = match self.typed_offset(right, openings) {
+                Ok(copy) => {
+                    if let Some(i) = selected {
+                        offset_span = Some(if right {
+                            [copy.a, walls[i].a]
+                        } else {
+                            [walls[i].a, copy.a]
+                        });
+                    }
+                    preview = Some(copy);
+                    "Enter to copy".to_string()
+                }
+                Err(reason) => reason,
+            };
+            Some(format!(
+                "Offset [ {} mm ]   ·   {status}",
+                self.distance_input
+            ))
+        } else {
+            None
+        };
         let candidate = cursor.and_then(|at| self.candidate(at));
         let mut split_mark = None;
         let split_hint = if self.tool == Tool::Split {
@@ -844,6 +907,7 @@ impl Render for Viewport {
                         | Tool::Preview
                         | Tool::Place(_)
                         | Tool::Rooms
+                        | Tool::Offset { .. }
                         | Tool::Length
                         | Tool::Trim(_)
                         | Tool::Split
@@ -885,7 +949,7 @@ impl Render for Viewport {
         } else {
             None
         };
-        let hint = if let Some(text) = split_hint.or(target_hint).or(length_hint) {
+        let hint = if let Some(text) = offset_hint.or(split_hint).or(target_hint).or(length_hint) {
             text
         } else if let Some(side) = guide {
             let label = marker.map_or_else(
@@ -991,6 +1055,60 @@ impl Render for Viewport {
                     this.focus.focus(window, cx);
                     cx.notify();
                 }),
+            ));
+        }
+        let mut hint_bar = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .bg(cx.theme().secondary)
+            .text_xs();
+        if let Tool::Offset { right, openings } = self.tool {
+            hint_bar = hint_bar.child(hint);
+            for (id, label) in [
+                (
+                    "f",
+                    if right {
+                        "Side: Right (F)"
+                    } else {
+                        "Side: Left (F)"
+                    },
+                ),
+                (
+                    "b",
+                    if openings {
+                        "Openings: On (B)"
+                    } else {
+                        "Openings: Off (B)"
+                    },
+                ),
+                ("enter", "Copy"),
+                ("escape", "Cancel"),
+            ] {
+                let button = Button::new(format!("offset-{id}"))
+                    .small()
+                    .label(label)
+                    .disabled(id == "enter" && offset_span.is_none());
+                let button = if id == "enter" && offset_span.is_some() {
+                    button.primary()
+                } else {
+                    button
+                };
+                hint_bar =
+                    hint_bar.child(button.on_click(cx.listener(move |this, _, window, cx| {
+                        this.key_down(id);
+                        this.focus.focus(window, cx);
+                        cx.notify();
+                    })));
+            }
+        } else {
+            hint_bar = hint_bar.child(format!(
+                "Level {}   ·   {}    /    {}",
+                level + 1,
+                self.editor.plan.project.levels[level].label(),
+                hint
             ));
         }
         let close_bar = self.closing.then(|| {
@@ -1242,6 +1360,10 @@ impl Render for Viewport {
                         if let Some(w) = preview {
                             draw(&w, 0x53dec3, false);
                         }
+                        if let Some([a,b])=offset_span{
+                            let length=f64::from(b[0]-a[0]).hypot(f64::from(b[1]-a[1]))/10.;
+                            crate::dimensions::paint(window,cx,[screen(a),screen(b)],px(22.),length,true);
+                        }
                         for dim in dimensions{
                             if let Some(ends)=dim.points(&walls){
                                 crate::dimensions::paint(window,cx,ends.map(screen),px(dim.offset as f32*camera.scale/10.),dim.length(&walls).unwrap(),dim.id==0);
@@ -1328,19 +1450,7 @@ impl Render for Viewport {
                             )),
                     ),
             )
-            .child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .bg(cx.theme().secondary)
-                    .text_xs()
-                    .child(format!(
-                        "Level {}   ·   {}    /    {}",
-                        self.editor.plan.level + 1,
-                        self.editor.plan.project.levels[level].label(),
-                        hint
-                    )),
-            )
+            .child(hint_bar)
             .children(close_bar)
             .child(drawing)
             .child(

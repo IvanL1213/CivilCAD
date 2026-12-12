@@ -591,6 +591,18 @@ impl Render for Layers {
                 )));
             }
             panel = panel.child(cuts);
+            panel = panel.child(
+                Button::new("parallel-copy")
+                    .small()
+                    .label("Offset copy · mm   (P)")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.view.update(cx, |v, cx| {
+                            v.command("p");
+                            v.focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        })
+                    })),
+            );
             panel = panel.child(modify).child(
                 Button::new("dim-wall")
                     .small()
