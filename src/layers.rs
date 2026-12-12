@@ -233,7 +233,8 @@ impl Render for Layers {
             let w = &walls[i];
             panel = panel
                 .child(row("Wall", format!("#{}", w.id)))
-                .child(row("Length", format!("{:.2} m", w.length())));
+                .child(row("Length", format!("{:.2} m", w.length())))
+                .child(row("Angle", format!("{:.1}°", w.angle())));
             let mut modify = div().flex().gap_1().py_1();
             for (key, label) in [("m", "Move"), ("c", "Copy"), ("r", "Resize")] {
                 modify = modify.child(Button::new(key).small().label(label).on_click(cx.listener(

@@ -81,12 +81,15 @@ pub struct Wall {
     pub to_next: bool,
 }
 impl Wall {
-    pub fn between(a: XY, mut b: XY) -> Option<Self> {
+    pub fn orthogonal(a: XY, mut b: XY) -> XY {
         if a[0].abs_diff(b[0]) >= a[1].abs_diff(b[1]) {
             b[1] = a[1]
         } else {
             b[0] = a[0]
         }
+        b
+    }
+    pub fn between(a: XY, b: XY) -> Option<Self> {
         (a != b).then_some(Self {
             a,
             b,
@@ -106,25 +109,59 @@ impl Wall {
         };
         moved.valid().then_some(moved)
     }
-    pub fn resized(&self, point: XY) -> Option<Self> {
-        let axis = usize::from(self.a[0] == self.b[0]);
-        let mut b = self.b;
-        b[axis] = point[axis];
+    pub fn resized(&self, b: XY) -> Option<Self> {
         let resized = Self { b, ..self.clone() };
         resized.valid().then_some(resized)
     }
+    fn vector(&self) -> [f32; 2] {
+        [
+            (self.b[0] - self.a[0]) as f32,
+            (self.b[1] - self.a[1]) as f32,
+        ]
+    }
+    pub fn unit(&self) -> [f32; 2] {
+        let [x, y] = self.vector();
+        let norm = x.hypot(y);
+        [x / norm, y / norm]
+    }
+    pub fn angle(&self) -> f32 {
+        let [x, y] = self.vector();
+        y.atan2(x).to_degrees().rem_euclid(360.)
+    }
     pub fn length(&self) -> f32 {
-        (self.a[0].abs_diff(self.b[0]) + self.a[1].abs_diff(self.b[1])) as f32 / 10.
+        let [x, y] = self.vector();
+        x.hypot(y) / 10.
     }
     pub fn volume(&self) -> f32 {
         self.length() * self.width as f32 * self.height as f32 / 1e6
     }
     fn length_mm(&self) -> i32 {
-        (self.a[0].abs_diff(self.b[0]) + self.a[1].abs_diff(self.b[1])) as i32 * 100
+        (self.length() * 1000.).round() as i32
     }
-    pub fn offset_at(&self, point: XY) -> i32 {
-        let axis = usize::from(self.a[0] == self.b[0]);
-        (point[axis] - self.a[axis]) * (self.b[axis] - self.a[axis]).signum() * 100
+    /// Signed distance along the wall axis in grid units.
+    fn station(&self, p: [f32; 2]) -> f32 {
+        let [x, y] = self.unit();
+        (p[0] - self.a[0] as f32) * x + (p[1] - self.a[1] as f32) * y
+    }
+    pub fn offset_at(&self, p: [f32; 2]) -> i32 {
+        self.station(p).round() as i32 * 100
+    }
+    /// Counterclockwise footprint in metres of a span along this wall.
+    pub fn footprint(&self, start: f32, end: f32) -> [[f32; 2]; 4] {
+        let [x, y] = self.unit();
+        let half = self.width as f32 / 2000.;
+        let at = |t: f32, d: f32| {
+            [
+                self.a[0] as f32 / 10. + x * t - y * d,
+                self.a[1] as f32 / 10. + y * t + x * d,
+            ]
+        };
+        [
+            at(start, -half),
+            at(end, -half),
+            at(end, half),
+            at(start, half),
+        ]
     }
     pub fn minimum_height(&self) -> i32 {
         self.inserts
@@ -165,7 +202,7 @@ impl Wall {
                 .map(|o| o.width as f32 * o.height as f32 * self.width as f32 / 1e9)
                 .sum::<f32>()
     }
-    /// Rectangles measured from the minimum plan coordinate for axon rendering.
+    /// Rectangles measured from the first endpoint for axon rendering.
     pub fn sections(&self) -> Vec<[f32; 4]> {
         let mut parts = vec![];
         let h = self.height as f32 / 1000.;
@@ -174,11 +211,7 @@ impl Wall {
             .inserts
             .iter()
             .map(|o| {
-                let center = if self.a > self.b {
-                    self.length_mm() - o.offset
-                } else {
-                    o.offset
-                };
+                let center = o.offset;
                 let half = o.width / 2;
                 (center - half, center + half, o.sill, o.sill + o.height)
             })
@@ -198,19 +231,16 @@ impl Wall {
         parts
     }
     pub fn distance(&self, p: [f32; 2]) -> f32 {
-        let delta = |i: usize| {
-            let a = self.a[i] as f32;
-            let b = self.b[i] as f32;
-            p[i] - p[i].clamp(a.min(b), a.max(b))
-        };
-        delta(0).hypot(delta(1))
+        let [x, y] = self.unit();
+        let t = self.station(p).clamp(0., self.length() * 10.);
+        (p[0] - self.a[0] as f32 - x * t).hypot(p[1] - self.a[1] as f32 - y * t)
     }
     fn valid(&self) -> bool {
         self.a
             .into_iter()
             .chain(self.b)
             .all(|x| x.unsigned_abs() <= 100000)
-            && ((self.a[0] == self.b[0]) ^ (self.a[1] == self.b[1]))
+            && self.a != self.b
             && (50..=1000).contains(&self.width)
             && (100..=20000).contains(&self.height)
             && self.inserts.iter().all(|o| self.fits(o))
@@ -505,13 +535,13 @@ impl Project {
     pub fn schedule(&self) -> String {
         use std::fmt::Write;
         let mut out = String::from(
-            "Level,Elevation_m,WallID,Length_m,Width_mm,Height_mm,Gross_volume_m3,Openings,Net_volume_m3,TopLevel\n",
+            "Level,Elevation_m,WallID,Length_m,Width_mm,Height_mm,Gross_volume_m3,Openings,Net_volume_m3,TopLevel,Angle_deg\n",
         );
         for (level, floor) in self.levels.iter().enumerate() {
             for w in &floor.walls {
                 writeln!(
                     out,
-                    "{},{},{},{:.2},{},{},{:.4},{},{:.4},{}",
+                    "{},{},{},{:.2},{},{},{:.4},{},{:.4},{},{:.2}",
                     level + 1,
                     floor.metres(),
                     w.id,
@@ -525,7 +555,8 @@ impl Project {
                         (level + 2).to_string()
                     } else {
                         String::new()
-                    }
+                    },
+                    w.angle()
                 )
                 .unwrap();
             }
@@ -650,7 +681,7 @@ mod tests {
                 .lines()
                 .skip(1)
                 .take(4)
-                .all(|row| row.ends_with(",2") && row.contains(",3600,"))
+                .all(|row| row.split(',').nth(9) == Some("2") && row.contains(",3600,"))
         );
         assert!(openings.lines().any(|row| row.ends_with(",3.3,4.300")));
         let net = p.levels[0].walls.iter().map(Wall::net_volume).sum::<f32>();
@@ -703,7 +734,16 @@ mod tests {
         p.project.shift(1, 800);
         assert_eq!(p.project.levels[0].walls[0].height, 3800);
         assert_eq!(p.project.levels[1].walls[0].height, 2200);
-        assert!(p.project.schedule().lines().nth(1).unwrap().ends_with(",2"));
+        assert_eq!(
+            p.project
+                .schedule()
+                .lines()
+                .nth(1)
+                .unwrap()
+                .split(',')
+                .nth(9),
+            Some("2")
+        );
         let original = p.project.clone();
         p.project.shift(1, 100);
         p.project.shift(0, 3800);
@@ -777,8 +817,8 @@ mod tests {
         }
         assert_eq!(p, before);
         let w = &mut p.levels[0].walls[0];
-        assert_eq!(w.offset_at([0, 68]), 1200);
-        assert_eq!(w.sections()[0], [0., 2.4, 0., 3.]);
+        assert_eq!(w.offset_at([0., 68.]), 1200);
+        assert_eq!(w.sections()[0], [0., 0.75, 0., 3.]);
         assert!(w.resized([0, 25]).is_none());
         w.adjust(2, Property::Sill, 100);
         w.adjust(3, Property::Height, 900);
@@ -789,7 +829,7 @@ mod tests {
         w.adjust(3, Property::Height, 100);
         w.adjust(3, Property::Sill, 100);
         assert_eq!(w.minimum_height(), 2400);
-        assert_eq!(w.sections()[1], [2.25, 3.55, 2.3, 3.]);
+        assert_eq!(w.sections()[3], [4.45, 5.75, 2.3, 3.]);
         let volume = w
             .sections()
             .iter()
@@ -871,7 +911,7 @@ mod tests {
         p.append_wall(1, Wall::between([30, 0], [0, 0]).unwrap());
         assert_eq!(
             p.schedule().lines().nth(1),
-            Some("2,3,1,3.00,200,3000,1.8000,0,1.8000,")
+            Some("2,3,1,3.00,200,3000,1.8000,0,1.8000,,180.00")
         );
     }
     #[test]
@@ -894,13 +934,13 @@ mod tests {
         let w = Wall::between([0, 0], [0, 20]).unwrap();
         assert!(w.relocated([0, 99999]).is_none());
         assert_eq!(w.relocated([2, 1]).unwrap().b, [2, 21]);
-        assert!(w.resized([5, 0]).is_none());
-        assert_eq!(w.resized([5, -10]).unwrap().b, [0, -10]);
+        assert!(w.resized([0, 0]).is_none());
+        assert_eq!(w.resized([5, -10]).unwrap().b, [5, -10]);
     }
     #[test]
     fn geometry() {
         assert!(Wall::between([0, 0], [0, 0]).is_none());
-        let w = Wall::between([10, 0], [8, -50]).unwrap();
+        let w = Wall::between([10, 0], Wall::orthogonal([10, 0], [8, -50])).unwrap();
         assert_eq!(w.b, [10, -50]);
         assert_eq!(w.volume(), 3.);
         assert_eq!(w.distance([13., -54.]), 5.);
@@ -932,9 +972,34 @@ mod tests {
         p.append_wall(0, Wall::between([0, 0], [40, 0]).unwrap());
         p.save(&path).unwrap();
         assert_eq!(p, Project::load(&path).unwrap());
-        p.levels[0].walls[0].b = [1, 1];
+        p.levels[0].walls[0].b = [0, 0];
         fs::write(&path, serde_json::to_vec(&p).unwrap()).unwrap();
         assert!(Project::load(&path).is_err());
         fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn diagonal_walls_preserve_station_and_dimensions() {
+    for (a, b) in [
+        ([0, 0], [30, 40]),
+        ([30, 40], [0, 0]),
+        ([0, 40], [30, 0]),
+        ([30, 0], [0, 40]),
+    ] {
+        let mut w = Wall::between(a, b).unwrap();
+        assert_eq!(w.length(), 5.);
+        assert_eq!(w.volume(), 3.);
+        assert!(w.distance([15., 20.]) < 0.0001);
+        assert_eq!(w.offset_at([15., 20.]), 2500);
+        let outline = w.footprint(0., w.length());
+        assert!(
+            ((outline[0][0] - outline[3][0]).hypot(outline[0][1] - outline[3][1]) - 0.2).abs()
+                < 0.0001
+        );
+        w.inserts.push(Insert::new(1, Opening::Window, 3000));
+        assert_eq!(w.sections()[0], [0., 2.4, 0., 3.]);
+        assert!(w.resized([15, 20]).is_none());
+        assert_eq!(w.relocated([100, 100]).unwrap().inserts, w.inserts);
     }
 }

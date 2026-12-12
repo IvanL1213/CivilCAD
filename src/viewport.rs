@@ -59,6 +59,7 @@ pub struct Viewport {
     cursor: Option<Point<Pixels>>,
     drag: Option<(MouseButton, Point<Pixels>)>,
     space_held: bool,
+    ortho: bool,
     pub editor: Editor,
     tool: Tool,
     start: Option<XY>,
@@ -110,6 +111,7 @@ impl Viewport {
             cursor: None,
             drag: None,
             space_held: false,
+            ortho: true,
         }
     }
 
@@ -179,8 +181,17 @@ impl Viewport {
         [f32::from(d.x), -f32::from(d.y)]
     }
     fn snap(&self, at: Point<Pixels>) -> XY {
-        self.world(at)
-            .map(|v| v.round().clamp(-100000., 100000.) as i32)
+        let anchor = match self.tool {
+            Tool::Wall => self.start,
+            Tool::Resize => self.editor.plan.selected.map(|i| self.editor.walls()[i].a),
+            _ => None,
+        };
+        snap_point(
+            self.world(at),
+            self.camera.scale,
+            self.editor.walls(),
+            anchor.filter(|_| self.ortho),
+        )
     }
     fn preview(&self, end: XY) -> Option<Wall> {
         let selected = || self.editor.walls().get(self.editor.plan.selected?);
@@ -199,7 +210,7 @@ impl Viewport {
             return None;
         };
         let w = self.editor.walls().get(self.editor.plan.selected?)?;
-        let offset = w.offset_at(self.snap(at));
+        let offset = w.offset_at(self.world(at));
         if w.distance(self.world(at)) > w.width as f32 / 200. + 100. / self.camera.scale {
             return None;
         }
@@ -256,6 +267,7 @@ impl Viewport {
             self.tool = Tool::Select;
         }
         match key {
+            "o" => self.ortho = !self.ortho,
             "m" | "c" | "r" if self.editor.plan.selected.is_some() => {
                 self.tool = match key {
                     "m" => Tool::Move,
@@ -442,7 +454,11 @@ impl Render for Viewport {
                 preview.as_ref().map_or(0., Wall::length)
             )
         } else if let Some(w) = &preview {
-            format!("Finish wall   {:.2} m   ·   Esc to end", w.length())
+            format!(
+                "Finish wall   {:.2} m   ·   {:.1}°   ·   Esc to end",
+                w.length(),
+                w.angle()
+            )
         } else if self.tool == Tool::Wall {
             "Pick wall point   ·   100 mm snap   ·   Esc to end".into()
         } else {
@@ -452,16 +468,18 @@ impl Render for Viewport {
         for (key, label) in [
             ("v", "Select"),
             ("w", "Wall"),
+            ("o", if self.ortho { "Ortho" } else { "Free angle" }),
             ("3", "3D"),
             ("z", "Undo"),
             ("y", "Redo"),
             ("s", "Save"),
         ] {
             let button = Button::new(key).small().label(label);
-            let active = matches!(
-                (key, self.tool),
-                ("w", Tool::Wall) | ("3", Tool::Preview) | ("v", Tool::Select)
-            );
+            let active = key == "o" && self.ortho
+                || matches!(
+                    (key, self.tool),
+                    ("w", Tool::Wall) | ("3", Tool::Preview) | ("v", Tool::Select)
+                );
             tools = tools.child(if active { button.primary() } else { button }.on_click(
                 cx.listener(move |this, _, window, cx| {
                     this.command(key);
@@ -609,27 +627,25 @@ impl Render for Viewport {
                             let a = screen(w.a);
                             let b = screen(w.b);
                             let half = px((camera.scale * w.width as f32 / 2000.).max(1.));
-                            let x = if a.x == b.x { half } else { px(0.) };
-                            let y = if a.y == b.y { half } else { px(0.) };
-                            let rect = Bounds {
-                                origin: point(a.x.min(b.x) - x, a.y.min(b.y) - y),
-                                size: size((a.x - b.x).abs() + x * 2., (a.y - b.y).abs() + y * 2.),
+                            let [ux,uy]=w.unit();
+                            let normal=point(half*uy,half*ux);
+                            let band=|window:&mut Window,from:Point<Pixels>,to:Point<Pixels>,shade|{
+                                let mut path=gpui_kit::PathBuilder::fill();
+                                path.move_to(from-normal);
+                                path.line_to(to-normal);
+                                path.line_to(to+normal);
+                                path.line_to(from+normal);
+                                path.close();
+                                if let Ok(path)=path.build(){window.paint_path(path,rgb(shade));}
                             };
-                            window.paint_quad(fill(rect, rgb(color)));
+                            band(window,a,b,color);
                             let offset_point =
                                 |offset: i32| a + (b - a) * (offset as f32 / (w.length() * 1000.));
                             let mut cut = |width: i32, offset: i32, shade,door:Option<&crate::model::Insert>| {
                                 let gap = px(width as f32 * camera.scale / 1000.);
                                 let center = offset_point(offset);
-                                let mut opening = rect;
-                                if a.x == b.x {
-                                    opening.origin.y = center.y - gap * 0.5;
-                                    opening.size.height = gap;
-                                } else {
-                                    opening.origin.x = center.x - gap * 0.5;
-                                    opening.size.width = gap;
-                                }
-                                window.paint_quad(fill(opening, rgb(shade)));
+                                let radius=point(gap*ux,gap*(-uy))*0.5;
+                                band(window,center-radius,center+radius,shade);
                                 if let Some(o)=door.filter(|_|gap>=px(6.)){
                                     let along=(b-a)*(width as f32/(w.length()*1000.));
                                     let leaf=point(-along.y,along.x)*if o.swing_left{-1.}else{1.};
@@ -824,4 +840,26 @@ fn paint_grid(window: &mut Window, bounds: Bounds<Pixels>, camera: Camera) {
     if origin.y >= bounds.top() && origin.y < bounds.bottom() {
         window.paint_quad(fill(horizontal(origin.y), rgb(0xac666a)));
     }
+}
+
+/// Grid units are decimetres. Endpoint attraction stays within eight screen pixels.
+fn snap_point(p: [f32; 2], scale: f32, walls: &[Wall], anchor: Option<XY>) -> XY {
+    let constrain = |q| anchor.map_or(q, |a| Wall::orthogonal(a, q));
+    let grid = constrain(p.map(|v| v.round().clamp(-100000., 100000.) as i32));
+    let distance = |q: XY| (p[0] - q[0] as f32).hypot(p[1] - q[1] as f32);
+    walls
+        .iter()
+        .flat_map(|w| [w.a, w.b])
+        .filter(|&q| Some(q) != anchor && constrain(q) == q && distance(q) * scale <= 80.)
+        .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
+        .unwrap_or(grid)
+}
+
+#[test]
+fn endpoint_attraction_respects_pixel_tolerance_and_axis_lock() {
+    let w = [Wall::between([0, 0], [30, 40]).unwrap()];
+    assert_eq!(snap_point([31., 39.], 32., &w, None), [30, 40]);
+    assert_eq!(snap_point([31., 39.], 128., &w, None), [31, 39]);
+    assert_eq!(snap_point([31., 39.], 32., &w, Some([0, 0])), [0, 39]);
+    assert_eq!(snap_point([31., 39.], 32., &w, Some([30, 0])), [30, 40]);
 }
