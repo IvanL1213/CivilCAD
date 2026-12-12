@@ -1,0 +1,210 @@
+{
+  "sections": [],
+  "version": 6,
+  "next_id": 14,
+  "levels": [
+    {
+      "dimensions": [
+        {
+          "id": 11,
+          "anchors": [
+            {
+              "Endpoint": {
+                "wall": 6,
+                "end": true
+              }
+            },
+            {
+              "Endpoint": {
+                "wall": 6,
+                "end": false
+              }
+            }
+          ],
+          "offset": -18
+        },
+        {
+          "id": 12,
+          "anchors": [
+            {
+              "Endpoint": {
+                "wall": 2,
+                "end": false
+              }
+            },
+            {
+              "Endpoint": {
+                "wall": 2,
+                "end": true
+              }
+            }
+          ],
+          "offset": 21
+        },
+        {
+          "id": 13,
+          "anchors": [
+            {
+              "Endpoint": {
+                "wall": 5,
+                "end": false
+              }
+            },
+            {
+              "Endpoint": {
+                "wall": 5,
+                "end": true
+              }
+            }
+          ],
+          "offset": 16
+        }
+      ],
+      "slab": null,
+      "elevation_mm": 0,
+      "walls": [
+        {
+          "id": 1,
+          "a": [
+            -85,
+            -40
+          ],
+          "b": [
+            -75,
+            28
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [],
+          "to_next": false
+        },
+        {
+          "id": 2,
+          "a": [
+            -75,
+            28
+          ],
+          "b": [
+            -25,
+            66
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [
+            {
+              "id": 7,
+              "kind": "Door",
+              "offset": 1700,
+              "width": 900,
+              "height": 2100,
+              "sill": 0,
+              "hinge_at_end": false,
+              "swing_left": false
+            },
+            {
+              "id": 8,
+              "kind": "Window",
+              "offset": 4400,
+              "width": 1200,
+              "height": 1200,
+              "sill": 900,
+              "hinge_at_end": false,
+              "swing_left": false
+            }
+          ],
+          "to_next": false
+        },
+        {
+          "id": 3,
+          "a": [
+            -25,
+            66
+          ],
+          "b": [
+            25,
+            66
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [],
+          "to_next": false
+        },
+        {
+          "id": 4,
+          "a": [
+            25,
+            66
+          ],
+          "b": [
+            75,
+            28
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [],
+          "to_next": false
+        },
+        {
+          "id": 5,
+          "a": [
+            75,
+            28
+          ],
+          "b": [
+            75,
+            -40
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [],
+          "to_next": false
+        },
+        {
+          "id": 6,
+          "a": [
+            75,
+            -40
+          ],
+          "b": [
+            -85,
+            -40
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [],
+          "to_next": false
+        },
+        {
+          "id": 9,
+          "a": [
+            0,
+            66
+          ],
+          "b": [
+            0,
+            -40
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [],
+          "to_next": false
+        },
+        {
+          "id": 10,
+          "a": [
+            -75,
+            0
+          ],
+          "b": [
+            75,
+            0
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [],
+          "to_next": false
+        }
+      ]
+    }
+  ]
+}
