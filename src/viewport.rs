@@ -1,5 +1,6 @@
 use crate::dimensions::Dimension;
 use crate::elevation::{Direction, Elevation, Section};
+use crate::grids::Grid;
 use gpui_kit::component::Disableable;
 use std::{cell::Cell, rc::Rc};
 
@@ -61,6 +62,7 @@ enum Tool {
     Section(Direction),
     Rooms,
     Measure,
+    Grid(bool, Option<Grid>),
 }
 pub struct Viewport {
     focus: FocusHandle,
@@ -312,6 +314,24 @@ impl Viewport {
         let d = (at - self.camera.origin(self.bounds.get())) * (10. / self.camera.scale);
         [f32::from(d.x), -f32::from(d.y)]
     }
+    pub fn grid_mode(&self) -> Option<bool> {
+        if let Tool::Grid(horizontal, _) = self.tool {
+            Some(horizontal)
+        } else {
+            None
+        }
+    }
+    pub fn begin_grid(&mut self, horizontal: bool, moving: Option<Grid>) {
+        self.cancel();
+        self.tool = Tool::Grid(horizontal, moving);
+    }
+    fn grid_cursor(&self, at: Point<Pixels>) -> Option<Grid> {
+        let Tool::Grid(horizontal, moving) = self.tool else {
+            return None;
+        };
+        let next = moving.unwrap_or_else(|| self.editor.plan.project.next_grid(horizontal));
+        Some(next.at(self.snap(at)))
+    }
     fn snap(&self, at: Point<Pixels>) -> XY {
         let anchor = match self.tool {
             Tool::Wall => self.start,
@@ -322,6 +342,11 @@ impl Viewport {
             self.world(at),
             self.camera.scale,
             self.editor.walls(),
+            if self.grid_mode().is_some() {
+                &[]
+            } else {
+                &self.editor.plan.project.grids
+            },
             anchor.filter(|_| self.ortho),
         )
     }
@@ -393,6 +418,15 @@ impl Viewport {
         let end = self.snap(at);
         match self.tool {
             Tool::Preview => {}
+            Tool::Grid(horizontal, moving) => {
+                if let Some(g) = self.grid_cursor(at) {
+                    let mut placed = false;
+                    self.editor.edit(|p| placed = p.project.place_grid(g));
+                    if placed && moving.is_some() {
+                        self.begin_grid(horizontal, None);
+                    }
+                }
+            }
             Tool::Join => {
                 if let Some((index, Ok(_))) = self.target_candidate(at) {
                     self.editor.edit(|p| p.join_selected(index));
@@ -578,6 +612,14 @@ impl Viewport {
             self.tool = Tool::Select;
         }
         match key {
+            "g" => {
+                if self.grid_mode().is_some() {
+                    self.cancel();
+                } else {
+                    self.begin_grid(false, None);
+                }
+            }
+            "r" if self.grid_mode().is_some() => self.begin_grid(!self.grid_mode().unwrap(), None),
             "d" => {
                 self.cancel();
                 self.tool = Tool::Measure;
@@ -943,13 +985,42 @@ impl Render for Viewport {
             d.id = 0;
             dimensions.push(d);
         }
+        let grids = self.editor.plan.project.grids.clone();
+        let grid_cursor = cursor.and_then(|at| self.grid_cursor(at));
+        let grid_hint = self.grid_mode().map(|_| {
+            let label = grid_cursor.map_or_else(
+                || "Pick axis position".into(),
+                |g| {
+                    let occupied = grids.iter().any(|other| {
+                        other.horizontal == g.horizontal && other.coordinate == g.coordinate
+                    });
+                    format!(
+                        "{}   ·   {} {:+.1} m   ·   {}",
+                        g.label(),
+                        if g.horizontal { "Y" } else { "X" },
+                        g.coordinate as f32 / 10.,
+                        if occupied {
+                            "Already occupied"
+                        } else {
+                            "Click to place"
+                        }
+                    )
+                },
+            );
+            format!("Grid {label}   ·   R rotates   ·   Esc to finish")
+        });
         let saved_sections = self.editor.plan.project.sections.clone();
         let guide = if let Tool::Section(side) = self.tool {
             Some(side)
         } else {
             None
         };
-        let hint = if let Some(text) = offset_hint.or(split_hint).or(target_hint).or(length_hint) {
+        let hint = if let Some(text) = grid_hint
+            .or(offset_hint)
+            .or(split_hint)
+            .or(target_hint)
+            .or(length_hint)
+        {
             text
         } else if let Some(side) = guide {
             let label = marker.map_or_else(
@@ -1033,6 +1104,7 @@ impl Render for Viewport {
             ("w", "Wall"),
             ("o", if self.ortho { "Ortho" } else { "Free angle" }),
             ("d", "Measure"),
+            ("g", "Grid"),
             ("3", "3D"),
             ("z", "Undo"),
             ("y", "Redo"),
@@ -1044,7 +1116,8 @@ impl Render for Viewport {
                 && (key == "o" && self.ortho
                     || matches!(
                         (key, self.tool),
-                        ("d", Tool::Measure)
+                        ("g", Tool::Grid(..))
+                            | ("d", Tool::Measure)
                             | ("w", Tool::Wall)
                             | ("3", Tool::Preview)
                             | ("v", Tool::Select)
@@ -1369,6 +1442,12 @@ impl Render for Viewport {
                                 crate::dimensions::paint(window,cx,ends.map(screen),px(dim.offset as f32*camera.scale/10.),dim.length(&walls).unwrap(),dim.id==0);
                             }
                         }
+                        for g in grids{
+                            g.paint(window,cx,area,screen([g.coordinate;2]),false);
+                        }
+                        if let Some(g)=grid_cursor{
+                            g.paint(window,cx,area,screen([g.coordinate;2]),true);
+                        }
                         for section in saved_sections {
                             let a=section.cut.coordinate;
                             let anchor=screen([a,a]);
@@ -1515,7 +1594,7 @@ fn paint_grid(window: &mut Window, bounds: Bounds<Pixels>, camera: Camera) {
 }
 
 /// Grid units are decimetres. Endpoint attraction stays within eight screen pixels.
-fn snap_point(p: [f32; 2], scale: f32, walls: &[Wall], anchor: Option<XY>) -> XY {
+fn snap_point(p: [f32; 2], scale: f32, walls: &[Wall], axes: &[Grid], anchor: Option<XY>) -> XY {
     let constrain = |q| anchor.map_or(q, |a| Wall::orthogonal(a, q));
     let grid = constrain(p.map(|v| v.round().clamp(-100000., 100000.) as i32));
     let distance = |q: XY| (p[0] - q[0] as f32).hypot(p[1] - q[1] as f32);
@@ -1524,14 +1603,55 @@ fn snap_point(p: [f32; 2], scale: f32, walls: &[Wall], anchor: Option<XY>) -> XY
         .flat_map(|w| [w.a, w.b])
         .filter(|&q| Some(q) != anchor && constrain(q) == q && distance(q) * scale <= 80.)
         .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
-        .unwrap_or(grid)
+        .unwrap_or_else(|| {
+            let mut result = grid;
+            for k in 0..2 {
+                if anchor.is_some_and(|a| grid[k] == a[k]) {
+                    continue;
+                }
+                let distance = |g: &Grid| (p[k] - g.coordinate as f32).abs();
+                if let Some(near) = axes
+                    .iter()
+                    .filter(|g| g.axis() == k && distance(g) * scale <= 70.)
+                    .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+                {
+                    result[k] = near.coordinate;
+                }
+            }
+            result
+        })
 }
 
 #[test]
 fn endpoint_attraction_respects_pixel_tolerance_and_axis_lock() {
     let w = [Wall::between([0, 0], [30, 40]).unwrap()];
-    assert_eq!(snap_point([31., 39.], 32., &w, None), [30, 40]);
-    assert_eq!(snap_point([31., 39.], 128., &w, None), [31, 39]);
-    assert_eq!(snap_point([31., 39.], 32., &w, Some([0, 0])), [0, 39]);
-    assert_eq!(snap_point([31., 39.], 32., &w, Some([30, 0])), [30, 40]);
+    assert_eq!(snap_point([31., 39.], 32., &w, &[], None), [30, 40]);
+    assert_eq!(snap_point([31., 39.], 128., &w, &[], None), [31, 39]);
+    assert_eq!(snap_point([31., 39.], 32., &w, &[], Some([0, 0])), [0, 39]);
+    assert_eq!(
+        snap_point([31., 39.], 32., &w, &[], Some([30, 0])),
+        [30, 40]
+    );
+}
+
+#[test]
+fn grid_attraction_respects_zoom_endpoint_priority_and_ortho() {
+    let axes = [
+        Grid {
+            horizontal: false,
+            number: 1,
+            coordinate: 20,
+        },
+        Grid {
+            horizontal: true,
+            number: 1,
+            coordinate: 40,
+        },
+    ];
+    let p = [21., 39.];
+    assert_eq!(snap_point(p, 32., &[], &axes, None), [20, 40]);
+    assert_eq!(snap_point(p, 128., &[], &axes, None), [21, 39]);
+    assert_eq!(snap_point(p, 32., &[], &axes, Some([22, 0])), [22, 40]);
+    let w = [Wall::between([22, 39], [50, 39]).unwrap()];
+    assert_eq!(snap_point(p, 32., &w, &axes, None), [22, 39]);
 }

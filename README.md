@@ -31,6 +31,12 @@ Launch with an optional project path, for example `cargo run --locked -- ~/house
 
 Doors start at 900 × 2100 mm. Windows start at 1200 × 1200 mm with a 900 mm sill. Leave at least 100 mm of wall above each opening and a positive gap between openings and at both wall ends. Resizing keeps offsets measured from the start. Copying a wall assigns new IDs to the wall and its openings. Swing direction is relative to travel from the wall start toward its end. The 3D preview displays cutouts only.
 
+## Place reference grids
+
+Open `examples/grids.json` or press **G** in a plan. Click to place numbered vertical axes. Press **R** or choose **Horizontal** to place lettered axes. Escape ends placement. In Grid mode the Project panel lists all axes. Choose **Move** and click a new position, or **Delete** to remove an axis. Undo and redo apply to grid changes.
+
+Reference grids appear on every floor plan and A3 plan sheet. While drawing, points snap to nearby axes or their intersections. Nearby wall endpoints take priority. Grid positions are shared by all levels. Moving a grid leaves existing walls and dimensions in place. Check labels for overlap on closely spaced axes.
+
 ## Measure and annotate a plan
 
 Open `examples/dimensions.json` or choose **Measure** (D) in a plan. Click two points to read the distance, then press Escape to discard the measurement or click a third time to position a permanent aligned dimension. The grid interval is 100 mm. Labels show metres rounded to the nearest millimetre. The displayed precision does not change the snap interval.
@@ -111,7 +117,7 @@ Select a wall and choose **Extend to next level**, or use **Extend all to next l
 
 Wall schedules report the base elevation in metres and the top level for linked walls. Opening schedules include both the host level elevation and the absolute bottom of each opening in metres. Sill height remains relative to the host level in millimetres.
 
-**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Saving writes version 6 with saved section views. Keep a separate copy if you need to open a project in an earlier build.
+**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Saving writes version 7 with project-wide reference grids. Keep a separate copy if you need to open a project in an earlier build.
 
 Undo (Z), redo (Y) and save (S) work while the drawing has focus. Undo retains up to 100 edits per session. Gross wall quantities count each segment independently, including overlaps. The fixed-angle 3D preview sorts solids approximately and can show incorrect occlusion. CivilCAD uses its own JSON format and cannot open RVT files.
 

@@ -97,10 +97,10 @@ impl Drawing {
         }
         d
     }
-    fn frame(&self) -> (Pt, u32) {
+    fn frame(&self, axes: &[crate::grids::Grid]) -> (Pt, u32) {
         let mut lo = [f64::INFINITY; 2];
         let mut hi = [f64::NEG_INFINITY; 2];
-        if self.paths.is_empty() {
+        if self.paths.is_empty() && axes.is_empty() {
             return ([0., 0.], 100);
         }
         for (path, width, _) in &self.paths {
@@ -109,6 +109,18 @@ impl Drawing {
                     lo[k] = lo[k].min(p[k] - width / 2.);
                     hi[k] = hi[k].max(p[k] + width / 2.);
                 }
+            }
+        }
+        for axis in axes {
+            let k = axis.axis();
+            let v = f64::from(axis.coordinate) / 10.;
+            lo[k] = lo[k].min(v);
+            hi[k] = hi[k].max(v);
+        }
+        for k in 0..2 {
+            if !lo[k].is_finite() {
+                lo[k] = -5.;
+                hi[k] = 5.;
             }
         }
         let center = [(lo[0] + hi[0]) / 2., (lo[1] + hi[1]) / 2.];
@@ -143,10 +155,42 @@ fn standard_scale(need: f64) -> u32 {
 fn page(project: &Project, index: usize, count: usize) -> String {
     let floor = &project.levels[index];
     let drawing = Drawing::plan(floor);
-    let (center, scale) = drawing.frame();
+    let (center, scale) = drawing.frame(&project.grids);
     let unit = 1000. / scale as f64;
     let place = |[x, y]: Pt| [210. + (x - center[0]) * unit, 164. + (y - center[1]) * unit];
     let mut out = sheet_frame();
+    for g in &project.grids {
+        let [x, y] = place([f64::from(g.coordinate) / 10.; 2]);
+        let (x1, y1, x2, y2) = if g.horizontal {
+            (23., y, 397., y)
+        } else {
+            (x, 52., x, 276.)
+        };
+        writeln!(
+            out,
+            "q 0.29 0.41 0.56 RG 0.15 w [4 1 0.7 1] 0 d {x1:.3} {y1:.3} m {x2:.3} {y2:.3} l S Q"
+        )
+        .unwrap();
+        let label = g.label();
+        let w = (label.len() as f64 * 2.2 + 2.).max(7.);
+        let (tx, ty) = if g.horizontal { (399., y) } else { (x, 52.) };
+        writeln!(
+            out,
+            "q 1 1 1 rg {ACCENT} RG 0.25 w {:.3} {:.3} {w:.2} 6 re B Q",
+            tx - w / 2.,
+            ty - 3.
+        )
+        .unwrap();
+        text(
+            &mut out,
+            tx - label.len() as f64 * 0.93,
+            ty - 1.1,
+            3.2,
+            true,
+            ACCENT,
+            &label,
+        );
+    }
     for (path, width, color) in &drawing.paths {
         writeln!(
             out,
@@ -221,7 +265,7 @@ fn page(project: &Project, index: usize, count: usize) -> String {
         .unwrap();
         text(&mut out, x - width / 2., y - 1., 3., true, ACCENT, label);
     }
-    if drawing.paths.is_empty() {
+    if drawing.paths.is_empty() && project.grids.is_empty() {
         text(&mut out, 195., 164., 4., false, INK, "Empty level");
     }
     out.push_str(
@@ -626,7 +670,7 @@ mod tests {
     fn annotations_fit_the_scaled_drawing_frame() {
         let p = Project::load(std::path::Path::new("examples/dimensions.json")).unwrap();
         let drawing = Drawing::plan(&p.levels[0]);
-        let (center, scale) = drawing.frame();
+        let (center, scale) = drawing.frame(&[]);
         assert_eq!(scale, 75);
         for (path, width, _) in drawing.paths {
             for point in path {

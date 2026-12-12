@@ -95,6 +95,54 @@ impl Render for Layers {
                 })),
             );
         }
+        if let Some(horizontal) = self.view.read(cx).grid_mode() {
+            levels = levels.child(heading("REFERENCE GRIDS"));
+            let mut axes = div().flex().gap_1();
+            for (h, label) in [(false, "Vertical"), (true, "Horizontal")] {
+                let button = Button::new(label).small().label(label);
+                let button = if horizontal == h {
+                    button.primary()
+                } else {
+                    button
+                };
+                axes = axes.child(button.on_click(cx.listener(move |this, _, window, cx| {
+                    this.view.update(cx, |v, cx| {
+                        v.begin_grid(h, None);
+                        v.focus_handle(cx).focus(window, cx);
+                        cx.notify();
+                    })
+                })));
+            }
+            levels = levels.child(axes);
+            for (i, &axis) in p.project.grids.iter().enumerate() {
+                let mut line = div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(div().flex_1().child(format!(
+                        "{}  {:+.1} m",
+                        axis.label(),
+                        axis.coordinate as f32 / 10.
+                    )));
+                for label in ["Move", "Delete"] {
+                    line = line.child(Button::new((label, i)).small().label(label).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.view.update(cx, |v, cx| {
+                                if label == "Move" {
+                                    v.begin_grid(axis.horizontal, Some(axis));
+                                } else {
+                                    v.editor.edit(|p| p.project.grids.retain(|g| *g != axis));
+                                    v.begin_grid(axis.horizontal, None);
+                                }
+                                v.focus_handle(cx).focus(window, cx);
+                                cx.notify();
+                            })
+                        }),
+                    ));
+                }
+                levels = levels.child(line);
+            }
+        }
         for section in [false, true] {
             let mut sides = div().flex().gap_1().items_center().child(
                 div()
