@@ -146,6 +146,7 @@ impl Viewport {
         let mut f = std::fs::File::create_new(&path)?;
         let project = &self.editor.plan.project;
         let data = match file {
+            "slabs.csv" => project.slab_schedule(),
             "rooms.csv" => crate::rooms::schedule(project),
             "openings.csv" => project.opening_schedule(),
             _ => project.schedule(),
@@ -307,9 +308,10 @@ impl Viewport {
                     self.tool = Tool::Rooms;
                 }
             }
-            "csv" | "openings" | "room-csv" => {
+            "csv" | "openings" | "room-csv" | "slabs" => {
                 let file = match key {
                     "openings" => "openings.csv",
+                    "slabs" => "slabs.csv",
                     "room-csv" => "rooms.csv",
                     _ => "walls.csv",
                 };
@@ -453,9 +455,11 @@ impl Render for Viewport {
                     },
                 )
             });
-        let rooms = self.viewing_rooms().then(|| self.rooms());
+        let show_labels = self.viewing_rooms();
+        let rooms = (show_labels || self.editor.plan.project.levels[level].slab.is_some())
+            .then(|| self.rooms());
         let picked = self.room;
-        let hint = if let Some(rooms) = &rooms {
+        let hint = if let Some(rooms) = rooms.as_ref().filter(|_| show_labels) {
             if rooms.is_empty() {
                 "No closed wall boundaries on this level".to_string()
             } else {
@@ -660,7 +664,8 @@ impl Render for Viewport {
                                     for &p in &ring[1..]{fill.line_to(at(p));}
                                     fill.close();
                                 }
-                                if let Ok(path)=fill.build(){window.paint_path(path,rgb(if picked==Some(index){0x207166}else{[0x254051,0x3c384e,0x254644][index%3]}));}
+                                if let Ok(path)=fill.build(){window.paint_path(path,rgb(if !show_labels{0x243042}else if picked==Some(index){0x207166}else{[0x254051,0x3c384e,0x254644][index%3]}));}
+                                if !show_labels{continue;}
                                 let ([x,y],radius)=room.label;
                                 let clearance=radius as f32*camera.scale/10.;
                                 if clearance>18.{

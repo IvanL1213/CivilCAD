@@ -250,7 +250,20 @@ const FLOOR_STEP: i32 = 3000;
 const MAX_Z: i32 = 10_000_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Slab {
+    pub id: u64,
+    pub thickness_mm: u16,
+}
+impl Slab {
+    pub fn volume(&self, area: f64) -> f64 {
+        area * self.thickness_mm as f64 / 1000.
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Level {
+    #[serde(default)]
+    pub slab: Option<Slab>,
     pub elevation_mm: i32,
     pub walls: Vec<Wall>,
 }
@@ -258,6 +271,7 @@ impl Level {
     fn empty(elevation_mm: i32) -> Self {
         Self {
             elevation_mm,
+            slab: None,
             walls: vec![],
         }
     }
@@ -277,7 +291,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 3,
+            version: 4,
             next_id: 1,
             levels: vec![Level::empty(0)],
         }
@@ -351,6 +365,7 @@ impl Project {
     pub fn can_remove(&self, i: usize) -> bool {
         self.levels.len() > 1
             && self.levels[i].walls.is_empty()
+            && self.levels[i].slab.is_none()
             && (i == 0 || self.levels[i - 1].walls.iter().all(|w| !w.to_next))
     }
     pub fn can_add_level(&self) -> bool {
@@ -370,6 +385,46 @@ impl Project {
             .collect())
     }
 
+    pub fn add_slab(&mut self, level: usize, thickness_mm: u16) {
+        if self.levels[level].slab.is_none() && (50..=1000).contains(&thickness_mm) {
+            self.levels[level].slab = Some(Slab {
+                id: self.next_id,
+                thickness_mm,
+            });
+            self.next_id += 1;
+        }
+    }
+    pub fn slab_schedule(&self) -> String {
+        use std::fmt::Write;
+        let mut out =
+            String::from("Level,SlabID,Top_m,Bottom_m,Thickness_mm,Area_m2,Volume_m3,Status\n");
+        for (i, floor) in self.levels.iter().enumerate() {
+            if let Some(s) = &floor.slab {
+                let area = crate::rooms::detect(&floor.walls)
+                    .iter()
+                    .map(|r| r.area)
+                    .sum::<f64>();
+                writeln!(
+                    out,
+                    "{},{},{},{:.3},{},{:.3},{:.3},{}",
+                    i + 1,
+                    s.id,
+                    floor.metres(),
+                    (floor.elevation_mm - i32::from(s.thickness_mm)) as f64 / 1000.,
+                    s.thickness_mm,
+                    area,
+                    s.volume(area),
+                    if area > 0. {
+                        "OK"
+                    } else {
+                        "No closed boundary"
+                    }
+                )
+                .unwrap();
+            }
+        }
+        out
+    }
     pub fn append_wall(&mut self, level: usize, mut wall: Wall) {
         wall.id = self.next_id;
         self.next_id += 1;
@@ -463,7 +518,11 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3 => serde_json::from_slice(bytes)?,
+            3 | 4 => {
+                let mut p: Self = serde_json::from_slice(bytes)?;
+                p.version = 4;
+                p
+            }
             _ => return Err(invalid()),
         };
         let mut ids = std::collections::HashSet::new();
@@ -476,6 +535,11 @@ impl Project {
                 .iter()
                 .flat_map(|l| &l.walls)
                 .all(|w| unique(w.id) && w.inserts.iter().all(|o| unique(o.id)) && w.valid())
+            || !project
+                .levels
+                .iter()
+                .filter_map(|l| l.slab.as_ref())
+                .all(|s| unique(s.id) && (50..=1000).contains(&s.thickness_mm))
             || !project.levels.iter().enumerate().all(|(i, l)| {
                 project.accepts_elevation(i, l.elevation_mm)
                     && l.walls
@@ -595,6 +659,9 @@ impl Plan {
         self.project.levels.push(Level::empty(top + FLOOR_STEP));
         self.selected = None;
         if copy {
+            if let Some(s) = &self.project.levels[source].slab {
+                self.project.add_slab(self.level, s.thickness_mm);
+            }
             for mut wall in self.project.levels[source].walls.clone() {
                 wall.to_next = false;
                 self.project.append_wall(self.level, wall);
@@ -660,7 +727,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 3);
+        assert_eq!(p.version, 4);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -787,7 +854,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 3);
+        assert_eq!(p.version, 4);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -1001,5 +1068,51 @@ fn diagonal_walls_preserve_station_and_dimensions() {
         assert_eq!(w.sections()[0], [0., 2.4, 0., 3.]);
         assert!(w.resized([15, 20]).is_none());
         assert_eq!(w.relocated([100, 100]).unwrap().inserts, w.inserts);
+    }
+}
+
+#[test]
+fn slab_follows_boundaries_and_level_copy() {
+    let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
+    assert_eq!(project.version, 4);
+    assert!(
+        project
+            .slab_schedule()
+            .contains("1,11,0,-0.250,250,140.000,35.000,OK")
+    );
+    let mut e = Editor::default();
+    e.plan.project = project.clone();
+    e.edit(|p| p.add_level(true));
+    assert_eq!(e.plan.project.levels[1].slab.as_ref().unwrap().id, 12);
+    e.edit(|p| p.project.levels[1].walls.clear());
+    assert!(
+        e.plan
+            .project
+            .slab_schedule()
+            .contains("No closed boundary")
+    );
+    assert!(!e.plan.project.can_remove(1));
+    e.history(false);
+    assert!(
+        e.plan
+            .project
+            .slab_schedule()
+            .contains("2,12,3,2.750,250,140.000,35.000,OK")
+    );
+    e.history(false);
+    assert_eq!(e.plan.project, project);
+    e.history(true);
+    assert_eq!(
+        e.plan.project,
+        Project::decode(&serde_json::to_vec(&e.plan.project).unwrap()).unwrap()
+    );
+}
+
+#[test]
+fn slab_rejects_duplicate_id_or_invalid_thickness() {
+    let mut project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
+    for (id, thickness_mm) in [(1, 200), (11, 0), (11, 1001)] {
+        project.levels[0].slab = Some(Slab { id, thickness_mm });
+        assert!(Project::decode(&serde_json::to_vec(&project).unwrap()).is_err());
     }
 }

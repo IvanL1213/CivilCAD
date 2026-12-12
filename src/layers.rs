@@ -209,6 +209,78 @@ impl Render for Layers {
                 })
             })),
         );
+        let slab_area = rooms.iter().map(|r| r.area).sum::<f64>();
+        if let Some(slab) = &current.slab {
+            levels = levels.child(heading("FLOOR SLAB"));
+            let mut controls = div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child("Thickness");
+            for delta in [-25, 25] {
+                if delta > 0 {
+                    controls = controls.child(format!("{} mm", slab.thickness_mm));
+                }
+                let thickness = slab.thickness_mm as i32 + delta;
+                controls = controls.child(
+                    Button::new(format!("thickness-{delta}"))
+                        .small()
+                        .label(if delta < 0 { "−" } else { "+" })
+                        .disabled(!(50..=1000).contains(&thickness))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.view.update(cx, |v, cx| {
+                                v.editor.edit(|p| {
+                                    if let Some(s) = &mut p.project.levels[p.level].slab {
+                                        s.thickness_mm = thickness as u16;
+                                    }
+                                });
+                                v.focus_handle(cx).focus(window, cx);
+                                cx.notify();
+                            })
+                        })),
+                );
+            }
+            levels = levels.child(controls);
+            if rooms.is_empty() {
+                levels = levels.child("No closed boundary");
+            } else {
+                levels = levels.child(row(
+                    "Slab volume",
+                    format!("{:.3} m³", slab.volume(slab_area)),
+                ));
+            }
+            levels = levels.child(div().flex().gap_1().children(
+                [("slabs", "Slab CSV"), ("remove-slab", "Remove")].map(|(key, label)| {
+                    Button::new(key).small().label(label).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.view.update(cx, |v, cx| {
+                                if key == "slabs" {
+                                    v.command(key);
+                                } else {
+                                    v.editor.edit(|p| p.project.levels[p.level].slab = None);
+                                }
+                                v.focus_handle(cx).focus(window, cx);
+                                cx.notify();
+                            })
+                        },
+                    ))
+                }),
+            ));
+        } else {
+            levels = levels.child(
+                Button::new("add-slab")
+                    .small()
+                    .label("+ Slab under all rooms")
+                    .disabled(rooms.is_empty())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.view.update(cx, |v, cx| {
+                            v.editor.edit(|p| p.project.add_slab(p.level, 200));
+                            v.focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        })
+                    })),
+            );
+        }
         panel = panel
             .child(levels)
             .child(heading("LEVEL QUANTITIES"))

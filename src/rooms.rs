@@ -104,40 +104,68 @@ impl Room {
     }
 }
 
+fn split_points(w: &Wall, walls: &[Wall]) -> BTreeSet<Node> {
+    let mut cuts = BTreeSet::from([node(w.a), node(w.b)]);
+    let a = w.a.map(f64::from);
+    let u = sub(w.b.map(f64::from), a);
+    for other in walls {
+        if (0..2).any(|k| {
+            w.a[k].max(w.b[k]) < other.a[k].min(other.b[k])
+                || other.a[k].max(other.b[k]) < w.a[k].min(w.b[k])
+        }) {
+            continue;
+        }
+        let c = other.a.map(f64::from);
+        let v = sub(other.b.map(f64::from), c);
+        let den = cross(u, v);
+        let diff = sub(c, a);
+        if den == 0. {
+            if cross(diff, u) == 0. {
+                for p in [other.a, other.b] {
+                    if (0..2).all(|k| (w.a[k].min(w.b[k])..=w.a[k].max(w.b[k])).contains(&p[k])) {
+                        cuts.insert(node(p));
+                    }
+                }
+            }
+        } else {
+            let t = cross(diff, v) / den;
+            let s = cross(diff, u) / den;
+            if (0. ..=1.).contains(&t) && (0. ..=1.).contains(&s) {
+                cuts.insert([0, 1].map(|k| ((a[k] + t * u[k]) * SCALE).round() as i64));
+            }
+        }
+    }
+    cuts
+}
+
+/// Divide only rendered faces at junctions to keep near spans in front of far spans.
+pub fn render_sections(w: &Wall, walls: &[Wall]) -> Vec<[f32; 4]> {
+    let mut stations = split_points(w, walls)
+        .into_iter()
+        .filter(|&p| p != node(w.a) && p != node(w.b))
+        .map(|p| {
+            let [x, y] = sub(point(p), w.a.map(f64::from));
+            (x.hypot(y) / 10.) as f32
+        })
+        .collect::<Vec<_>>();
+    stations.sort_by(f32::total_cmp);
+    let mut result = vec![];
+    for [mut a, b, z, top] in w.sections() {
+        for &s in &stations {
+            if s > a && s < b {
+                result.push([a, s, z, top]);
+                a = s;
+            }
+        }
+        result.push([a, b, z, top]);
+    }
+    result
+}
+
 fn graph(walls: &[Wall]) -> BTreeMap<Node, Vec<Node>> {
     let mut graph: BTreeMap<Node, Vec<Node>> = BTreeMap::new();
     for w in walls {
-        let mut cuts = BTreeSet::from([node(w.a), node(w.b)]);
-        let a = w.a.map(f64::from);
-        let u = sub(w.b.map(f64::from), a);
-        for other in walls {
-            if (0..2).any(|k| {
-                w.a[k].max(w.b[k]) < other.a[k].min(other.b[k])
-                    || other.a[k].max(other.b[k]) < w.a[k].min(w.b[k])
-            }) {
-                continue;
-            }
-            let c = other.a.map(f64::from);
-            let v = sub(other.b.map(f64::from), c);
-            let den = cross(u, v);
-            let diff = sub(c, a);
-            if den == 0. {
-                if cross(diff, u) == 0. {
-                    for p in [other.a, other.b] {
-                        if (0..2).all(|k| (w.a[k].min(w.b[k])..=w.a[k].max(w.b[k])).contains(&p[k]))
-                        {
-                            cuts.insert(node(p));
-                        }
-                    }
-                }
-            } else {
-                let t = cross(diff, v) / den;
-                let s = cross(diff, u) / den;
-                if (0. ..=1.).contains(&t) && (0. ..=1.).contains(&s) {
-                    cuts.insert([0, 1].map(|k| ((a[k] + t * u[k]) * SCALE).round() as i64));
-                }
-            }
-        }
+        let cuts = split_points(w, walls);
         for (&a, &b) in cuts.iter().zip(cuts.iter().skip(1)) {
             graph.entry(a).or_default().push(b);
             graph.entry(b).or_default().push(a);
@@ -309,4 +337,15 @@ fn example_schedule_and_cache_follow_boundary_edits() {
     project.levels[0].walls.pop();
     assert_eq!(cache.get(&project.levels[0].walls).len(), 2);
     assert_eq!(schedule(&project).lines().count(), 3);
+}
+
+#[test]
+fn crossed_walls_are_split_for_display_only() {
+    let project = Project::load(std::path::Path::new("examples/rooms.json")).unwrap();
+    let walls = &project.levels[0].walls;
+    assert_eq!(
+        render_sections(&walls[7], walls),
+        vec![[0., 7.5, 0., 3.], [7.5, 15., 0., 3.]]
+    );
+    assert_eq!(walls[7].length(), 15.);
 }
