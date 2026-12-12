@@ -109,6 +109,12 @@ Use **Export A3 section · PDF** while the section is open. The sheet records th
 
 Open `examples/sections.json` to see two saved sections. **Export saved sections · PDF** creates a `.sections.pdf` with one common scale and sheets numbered from A-301. The plan PDF references the corresponding sheet for each cut within the drawing frame. Removing a view renumbers subsequent sheets while retaining their S numbers. Regenerate both PDFs together after changes. Check nearby marker labels for overlap.
 
+## Rename a level
+
+Choose a floor in **Project**, click **Rename level**, enter a name and press Enter or choose **Apply**. **Reset** restores automatic numbering. Names are unique regardless of case. Use up to 20 printable ASCII characters. Automatic names such as “Level 2” are reserved, and names cannot begin with =, +, - or @.
+
+Names appear in the project panel, plan and elevation views, sections and PDF sheets. With at least one named level, CSV schedules append a **LevelName** column and retain the original numerical level references. Newly copied floors receive automatic names. Rename, reset and undo leave wall constraints and elevations intact.
+
 ## Coordinate floor elevations and wall heights
 
 Open the two-storey example with `cargo run --locked -- examples/storeys.json`. Select a floor in **Project** and use the elevation buttons to move it in 100 mm increments. Negative elevations are supported. Floors must stay in ascending order. Removing an empty, unreferenced level renumbers higher levels and keeps their elevations unchanged.
@@ -117,7 +123,7 @@ Select a wall and choose **Extend to next level**, or use **Extend all to next l
 
 Wall schedules report the base elevation in metres and the top level for linked walls. Opening schedules include both the host level elevation and the absolute bottom of each opening in metres. Sill height remains relative to the host level in millimetres.
 
-**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Saving writes version 7 with project-wide reference grids. Keep a separate copy if you need to open a project in an earlier build.
+**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Saving writes version 8 with optional level names. Keep a separate copy if you need to open a project in an earlier build.
 
 Undo (Z), redo (Y) and save (S) work while the drawing has focus. Undo retains up to 100 edits per session. Gross wall quantities count each segment independently, including overlaps. The fixed-angle 3D preview sorts solids approximately and can show incorrect occlusion. CivilCAD uses its own JSON format and cannot open RVT files.
 

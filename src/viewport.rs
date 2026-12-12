@@ -271,13 +271,20 @@ impl Viewport {
             let size = self.bounds.get().size;
             let [x, z] = scene.min;
             let [right, top] = scene.max;
-            let scale = ((f32::from(size.width) - 164.).max(10.) / (right - x).max(0.01))
+            let extra = scene
+                .names
+                .iter()
+                .map(|n| n.len().saturating_sub(2))
+                .max()
+                .unwrap_or(0) as f32
+                * 10.;
+            let scale = ((f32::from(size.width) - 164. - extra).max(10.) / (right - x).max(0.01))
                 .min((f32::from(size.height) - 100.).max(10.) / (top - z).max(0.01))
                 .clamp(0.001, 256.);
             self.camera = Camera {
                 scale,
                 offset: point(
-                    px(-46. - (x + right) * scale / 2.),
+                    px(-46. - extra / 2. - (x + right) * scale / 2.),
                     px((z + top) * scale / 2.),
                 ),
             };
@@ -1178,8 +1185,8 @@ impl Render for Viewport {
             }
         } else {
             hint_bar = hint_bar.child(format!(
-                "Level {}   ·   {}    /    {}",
-                level + 1,
+                "{}   ·   {}    /    {}",
+                self.editor.plan.project.levels[level].title(level),
                 self.editor.plan.project.levels[level].label(),
                 hint
             ));

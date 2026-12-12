@@ -245,11 +245,11 @@ pub fn detect(walls: &[Wall]) -> Vec<Room> {
 }
 pub fn schedule(project: &Project) -> String {
     let mut out = "Level,Elevation_m,Room,CentrelineArea_m2,CentrelinePerimeter_m\n".to_string();
-    for (level, floor) in project.levels.iter().enumerate() {
+    for (level, floor, suffix) in project.schedule_levels(&mut out) {
         for (i, r) in detect(&floor.walls).iter().enumerate() {
             writeln!(
                 out,
-                "{},{},{},{:.3},{:.3}",
+                "{},{},{},{:.3},{:.3}{suffix}",
                 level + 1,
                 floor.metres(),
                 i + 1,

@@ -1,7 +1,9 @@
 use crate::model::{Opening, Property};
 use crate::viewport::Viewport;
+use gpui_kit::AppContext;
 use gpui_kit::base::dock::{Panel, PanelEvent};
 use gpui_kit::component::Disableable;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, dock};
 use gpui_kit::component::{
     Sizable,
@@ -17,15 +19,67 @@ pub struct Layers {
     focus: FocusHandle,
     view: Entity<Viewport>,
     expanded: Option<u64>,
+    naming: Option<(usize, Entity<InputState>)>,
 }
 
 impl Layers {
+    fn finish_name(&mut self, action: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((index, input)) = &self.naming else {
+            return;
+        };
+        let index = *index;
+        let plan = &self.view.read(cx).editor.plan;
+        let text = input.read(cx).value().trim().to_owned();
+        if index == plan.level && action != "Cancel" {
+            if action == "Apply" && plan.project.check_name(index, &text).is_err() {
+                return;
+            }
+            self.view.update(cx, |v, cx| {
+                v.editor
+                    .edit(|p| p.project.levels[index].name = (action == "Apply").then_some(text));
+                v.fit_preview();
+                cx.notify();
+            });
+        }
+        self.naming = None;
+        self.view.read(cx).focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    fn edit_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let p = &self.view.read(cx).editor.plan;
+        let index = p.level;
+        let current = p.project.levels[index].name.clone().unwrap_or_default();
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(current)
+                .placeholder("Level name")
+        });
+        cx.subscribe_in(
+            &input,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.finish_name("Apply", window, cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        )
+        .detach();
+        input.update(cx, |state, cx| {
+            state.focus(window, cx);
+            state.select_all(window, cx);
+        });
+        self.naming = Some((index, input));
+        cx.notify();
+    }
+
     pub fn new(view: Entity<Viewport>, cx: &mut Context<Self>) -> Self {
         cx.observe(&view, |_, _, cx| cx.notify()).detach();
         Self {
             focus: cx.focus_handle(),
             view,
             expanded: None,
+            naming: None,
         }
     }
 }
@@ -75,8 +129,8 @@ impl Render for Layers {
         let mut levels = div().flex().flex_col().gap_1().mt_2();
         for (i, level) in p.project.levels.iter().enumerate().rev() {
             let button = Button::new(("level", i)).small().label(format!(
-                "Level {}     ·     {}",
-                i + 1,
+                "{}   ·   {}",
+                level.title(i),
                 level.label()
             ));
             levels = levels.child(
@@ -93,6 +147,37 @@ impl Render for Layers {
                         cx.notify();
                     })
                 })),
+            );
+        }
+        if self.naming.as_ref().is_some_and(|(i, _)| *i != p.level) {
+            self.naming = None;
+        }
+        if let Some((i, input)) = &self.naming {
+            let value = input.read(cx).value();
+            let error = p.project.check_name(*i, value.trim()).err();
+            levels = levels.child(Input::new(input).small());
+            if let Some(error) = error {
+                levels = levels.child(div().text_color(cx.theme().muted_foreground).child(error));
+            }
+            let mut actions = div().flex().gap_1();
+            for action in ["Apply", "Reset", "Cancel"] {
+                actions = actions.child(
+                    Button::new(action)
+                        .small()
+                        .label(action)
+                        .disabled(action == "Apply" && error.is_some())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.finish_name(action, window, cx)
+                        })),
+                );
+            }
+            levels = levels.child(actions);
+        } else {
+            levels = levels.child(
+                Button::new("rename-level")
+                    .small()
+                    .label("Rename level")
+                    .on_click(cx.listener(|this, _, window, cx| this.edit_name(window, cx))),
             );
         }
         if let Some(horizontal) = self.view.read(cx).grid_mode() {

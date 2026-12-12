@@ -428,6 +428,7 @@ fn visible(faces: &[Face]) -> Vec<Panel> {
 pub struct Elevation {
     pub panels: Vec<Panel>,
     pub levels: Vec<f32>,
+    pub names: Vec<String>,
     pub min: [f32; 2],
     pub max: [f32; 2],
 }
@@ -457,6 +458,12 @@ impl Elevation {
         Self {
             panels,
             levels,
+            names: project
+                .levels
+                .iter()
+                .enumerate()
+                .map(|(i, l)| l.datum(i))
+                .collect(),
             min,
             max,
         }
@@ -541,7 +548,7 @@ impl Elevation {
                 continue;
             }
             previous = z;
-            let text = format!("L{}  {z:+.2} m", i + 1);
+            let text = format!("{}  {z:+.2} m", self.names[i]);
             let run = TextRun {
                 len: text.len(),
                 font: Default::default(),

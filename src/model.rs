@@ -432,6 +432,8 @@ impl Slab {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Level {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(default)]
     pub dimensions: Vec<Dimension>,
     #[serde(default)]
@@ -440,6 +442,17 @@ pub struct Level {
     pub walls: Vec<Wall>,
 }
 impl Level {
+    pub fn title(&self, index: usize) -> String {
+        self.name
+            .clone()
+            .unwrap_or_else(|| format!("Level {}", index + 1))
+    }
+    pub fn datum(&self, index: usize) -> String {
+        self.name
+            .clone()
+            .unwrap_or_else(|| format!("L{}", index + 1))
+    }
+
     pub fn parallel_copy(
         &self,
         index: usize,
@@ -596,6 +609,7 @@ impl Level {
 
     fn empty(elevation_mm: i32) -> Self {
         Self {
+            name: None,
             elevation_mm,
             slab: None,
             dimensions: vec![],
@@ -628,7 +642,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 7,
+            version: 8,
             grids: vec![],
             sections: vec![],
             next_id: 1,
@@ -637,6 +651,53 @@ impl Default for Project {
     }
 }
 impl Project {
+    pub fn check_name(&self, index: usize, name: &str) -> Result<(), &'static str> {
+        if name.is_empty() || name.len() > 20 || name.trim() != name {
+            return Err("Use 1 to 20 characters");
+        }
+        if !name.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+            || name.starts_with(['=', '+', '-', '@'])
+        {
+            return Err("Use printable ASCII and a safe first character");
+        }
+        let lower = name.to_ascii_lowercase();
+        if lower
+            .strip_prefix("level ")
+            .is_some_and(|tail| !tail.is_empty() && tail.bytes().all(|c| c.is_ascii_digit()))
+        {
+            return Err("Level numbers are reserved");
+        }
+        if self.levels.iter().enumerate().any(|(i, l)| {
+            i != index
+                && l.name
+                    .as_ref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(name))
+        }) {
+            return Err("That name is already in use");
+        }
+        Ok(())
+    }
+    /// Keep the legacy schema for projects with automatic level names only.
+    pub fn schedule_levels<'a>(
+        &'a self,
+        header: &mut String,
+    ) -> impl Iterator<Item = (usize, &'a Level, String)> + use<'a> {
+        let named = self.levels.iter().any(|l| l.name.is_some());
+        if named {
+            header.pop();
+            header.push_str(",LevelName\n");
+        }
+        self.levels.iter().enumerate().map(move |(i, floor)| {
+            let suffix = if named {
+                let escaped = floor.title(i).replace('"', "\"\"");
+                format!(",\"{escaped}\"")
+            } else {
+                String::new()
+            };
+            (i, floor, suffix)
+        })
+    }
+
     pub fn section_id(&self, cut: crate::elevation::Section) -> Option<u64> {
         self.sections.iter().find(|s| s.cut == cut).map(|s| s.id)
     }
@@ -751,7 +812,7 @@ impl Project {
         use std::fmt::Write;
         let mut out =
             String::from("Level,SlabID,Top_m,Bottom_m,Thickness_mm,Area_m2,Volume_m3,Status\n");
-        for (i, floor) in self.levels.iter().enumerate() {
+        for (i, floor, suffix) in self.schedule_levels(&mut out) {
             if let Some(s) = &floor.slab {
                 let area = crate::rooms::detect(&floor.walls)
                     .iter()
@@ -759,7 +820,7 @@ impl Project {
                     .sum::<f64>();
                 writeln!(
                     out,
-                    "{},{},{},{:.3},{},{:.3},{:.3},{}",
+                    "{},{},{},{:.3},{},{:.3},{:.3},{}{suffix}",
                     i + 1,
                     s.id,
                     floor.metres(),
@@ -883,9 +944,9 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3..=7 => {
+            3..=8 => {
                 let mut p: Self = serde_json::from_slice(bytes)?;
-                p.version = 7;
+                p.version = 8;
                 p
             }
             _ => return Err(invalid()),
@@ -919,7 +980,10 @@ impl Project {
                 })
             })
             || !project.levels.iter().enumerate().all(|(i, l)| {
-                project.accepts_elevation(i, l.elevation_mm)
+                l.name
+                    .as_ref()
+                    .is_none_or(|n| project.check_name(i, n).is_ok())
+                    && project.accepts_elevation(i, l.elevation_mm)
                     && l.walls
                         .iter()
                         .all(|w| !w.to_next || project.gap(i) == Some(w.height as i32))
@@ -937,12 +1001,12 @@ impl Project {
         let mut out = String::from(
             "Level,WallID,OpeningID,Type,Offset_mm,Width_mm,Height_mm,Sill_mm,Hinge,Swing,LevelElevation_m,BottomElevation_m\n",
         );
-        for (level, floor) in self.levels.iter().enumerate() {
+        for (level, floor, suffix) in self.schedule_levels(&mut out) {
             for w in &floor.walls {
                 for o in &w.inserts {
                     writeln!(
                         out,
-                        "{},{},{},{:?},{},{},{},{},{},{},{},{:.3}",
+                        "{},{},{},{:?},{},{},{},{},{},{},{},{:.3}{suffix}",
                         level + 1,
                         w.id,
                         o.id,
@@ -979,11 +1043,11 @@ impl Project {
         let mut out = String::from(
             "Level,Elevation_m,WallID,Length_m,Width_mm,Height_mm,Gross_volume_m3,Openings,Net_volume_m3,TopLevel,Angle_deg\n",
         );
-        for (level, floor) in self.levels.iter().enumerate() {
+        for (level, floor, suffix) in self.schedule_levels(&mut out) {
             for w in &floor.walls {
                 writeln!(
                     out,
-                    "{},{},{},{:.2},{},{},{:.4},{},{:.4},{},{:.2}",
+                    "{},{},{},{:.2},{},{},{:.4},{},{:.4},{},{:.2}{suffix}",
                     level + 1,
                     floor.metres(),
                     w.id,
@@ -1162,7 +1226,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 7);
+        assert_eq!(p.version, 8);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -1289,7 +1353,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 7);
+        assert_eq!(p.version, 8);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -1613,7 +1677,7 @@ fn diagonal_walls_preserve_station_and_dimensions() {
 #[test]
 fn slab_follows_boundaries_and_level_copy() {
     let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
-    assert_eq!(project.version, 7);
+    assert_eq!(project.version, 8);
     assert!(
         project
             .slab_schedule()
@@ -2000,5 +2064,81 @@ mod offset_tests {
         assert_eq!(e.plan.project, before);
         e.history(true);
         assert_eq!(e.plan.project, after);
+    }
+}
+
+#[cfg(test)]
+mod level_name_tests {
+    use super::*;
+
+    #[test]
+    fn level_name_validation_and_history() {
+        let mut e = Editor::default();
+        e.plan.project = Project::load(Path::new("examples/grids.json")).unwrap();
+        let original = e.plan.project.clone();
+        assert!(original.check_name(0, "Main (East)").is_ok());
+        e.edit(|p| p.project.levels[0].name = Some("Main (East)".into()));
+        let renamed = e.plan.project.clone();
+        for name in [
+            "",
+            " main",
+            "main (EAST)",
+            "Level 4",
+            "=1+2",
+            "@bad",
+            "longer than twenty characters",
+            "a\nb",
+        ] {
+            assert!(renamed.check_name(1, name).is_err(), "{name}");
+            let mut invalid = renamed.clone();
+            invalid.levels[1].name = Some(name.into());
+            assert!(Project::decode(&serde_json::to_vec(&invalid).unwrap()).is_err());
+        }
+        assert_eq!(
+            Project::decode(&serde_json::to_vec(&renamed).unwrap()).unwrap(),
+            renamed
+        );
+        e.history(false);
+        assert_eq!(e.plan.project, original);
+        e.history(true);
+        assert_eq!(e.plan.project, renamed);
+        e.edit(|p| p.add_level(true));
+        assert_eq!(e.plan.project.levels[2].title(2), "Level 3");
+    }
+    #[test]
+    fn names_are_escaped_in_all_schedules_and_pdf_views() {
+        let mut p = Project::load(Path::new("examples/storeys.json")).unwrap();
+        p.add_slab(0, 200);
+        let d = Dimension::wall(&p.levels[0].walls[0]);
+        p.add_dimension(0, d);
+        assert!(!p.schedule().contains("LevelName"));
+        p.levels[0].name = Some(r#"Floor (A), "East""#.into());
+        for csv in [
+            p.schedule(),
+            p.opening_schedule(),
+            p.slab_schedule(),
+            crate::rooms::schedule(&p),
+            crate::dimensions::schedule(&p),
+        ] {
+            assert!(csv.lines().next().unwrap().ends_with(",LevelName"));
+            assert!(
+                csv.lines()
+                    .nth(1)
+                    .unwrap()
+                    .ends_with(r#","Floor (A), ""East""""#)
+            );
+        }
+        let cut = crate::elevation::Section::at(crate::elevation::Direction::North, [0, 0]);
+        for doc in [
+            crate::sheets::pdf(&p),
+            crate::sheets::elevations(&p),
+            crate::sheets::section(&p, cut),
+        ] {
+            assert!(
+                String::from_utf8(doc)
+                    .unwrap()
+                    .contains(r#"Floor \(A\), "East""#)
+            );
+        }
     }
 }

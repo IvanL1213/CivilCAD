@@ -284,10 +284,10 @@ fn page(project: &Project, index: usize, count: usize) -> String {
         &mut out,
         16.,
         18.,
-        8.,
+        (95. / floor.title(index).len() as f64).min(8.),
         true,
         INK,
-        &format!("Level {}", index + 1),
+        &floor.title(index),
     );
     text(&mut out, 124., 32., 3., true, ACCENT, "PLAN DATUM");
     text(
@@ -459,10 +459,10 @@ fn vertical_pages(views: &[Elevation], cuts: &[(Option<u64>, Section)], first: u
                     &mut out,
                     x(view.max[0]) + 6.,
                     height - 1.,
-                    3.,
+                    (52. / (view.names[n].len() + 10) as f64).min(3.),
                     true,
                     ACCENT,
-                    &format!("L{}   {z:+.2} m", n + 1),
+                    &format!("{}   {z:+.2} m", view.names[n]),
                 );
                 prior = height;
             }
