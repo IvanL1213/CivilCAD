@@ -81,7 +81,102 @@ pub struct Wall {
     #[serde(default)]
     pub to_next: bool,
 }
+fn grid_steps([x, y]: [i64; 2]) -> i64 {
+    let (mut a, mut b) = (x.abs(), y.abs());
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
 impl Wall {
+    /// Intersect the source line with the finite target. Keep the source's
+    /// bearing and choose the closest point on its lattice that reaches the
+    /// centreline. If it overshoots, it must still be inside the target.
+    pub fn trim_to(&self, target: &Wall, flip: bool) -> Result<Self, &'static str> {
+        let delta = |a: XY, b: XY| [i64::from(b[0] - a[0]), i64::from(b[1] - a[1])];
+        let cross = |a: [i64; 2], b: [i64; 2]| a[0] * b[1] - a[1] * b[0];
+        let u = delta(self.a, self.b);
+        let v = delta(target.a, target.b);
+        let diff = delta(self.a, target.a);
+        let det = cross(u, v);
+        if det == 0 {
+            return Err("Walls are parallel");
+        }
+        let den = det.abs();
+        let t = cross(diff, v) * det.signum();
+        let s = cross(diff, u) * det.signum();
+        if !(0..=den).contains(&s) {
+            return Err("Intersection beyond target wall");
+        }
+        if t == 0 || t == den {
+            return Err("Already joined");
+        }
+        let inside = (0..den).contains(&t);
+        let start = (2 * t < den) ^ (inside && flip);
+        let steps = grid_steps(u);
+        let n = if start {
+            (t * steps).div_euclid(den)
+        } else {
+            -(-t * steps).div_euclid(den)
+        };
+        let point = [0, 1].map(|i| i64::from(self.a[i]) + u[i] / steps * n);
+        if point.iter().any(|p| p.abs() > 100000) {
+            return Err("Outside model limits");
+        }
+        let point = point.map(|p| p as i32);
+        if point == self.a || point == self.b {
+            return Err("Already at nearest grid point");
+        }
+        let d = delta(target.a, point);
+        let dot = d[0] * v[0] + d[1] * v[1];
+        let norm = v[0] * v[0] + v[1] * v[1];
+        let length = (norm as f64).sqrt();
+        if !(0..=norm).contains(&dot)
+            || cross(d, v).abs() as f64 * 200. > length * f64::from(target.width)
+        {
+            return Err("No grid point inside target wall");
+        }
+        let station = s as f64 / den as f64 * length * 100.;
+        let sine = den as f64 / length / (u[0] as f64).hypot(u[1] as f64);
+        let clearance = (f64::from(self.width)
+            + f64::from(target.width) * (1. - sine * sine).max(0.).sqrt())
+            / (2. * sine);
+        if target
+            .inserts
+            .iter()
+            .any(|o| (f64::from(o.offset) - station).abs() <= clearance + f64::from(o.width) / 2.)
+        {
+            return Err("Target opening blocks the junction");
+        }
+        let mut wall = self.clone();
+        if start {
+            wall.a = point;
+            let shift =
+                (n as f64 / steps as f64 * (u[0] as f64).hypot(u[1] as f64) * 100.).round() as i32;
+            for opening in &mut wall.inserts {
+                opening.offset -= shift;
+            }
+        } else {
+            wall.b = point;
+        }
+        if !wall.valid() {
+            return Err("Trim would remove or cut an opening");
+        }
+        let junction = t as f64 / den as f64 * (u[0] as f64).hypot(u[1] as f64) * 100.;
+        let clearance = (f64::from(target.width)
+            + f64::from(self.width) * (1. - sine * sine).max(0.).sqrt())
+            / (2. * sine);
+        if self
+            .inserts
+            .iter()
+            .any(|o| (f64::from(o.offset) - junction).abs() <= clearance + f64::from(o.width) / 2.)
+        {
+            return Err("Opening too close to the junction");
+        }
+        Ok(wall)
+    }
+
     pub fn orthogonal(a: XY, mut b: XY) -> XY {
         if a[0].abs_diff(b[0]) >= a[1].abs_diff(b[1]) {
             b[1] = a[1]
@@ -271,15 +366,25 @@ pub struct Level {
     pub walls: Vec<Wall>,
 }
 impl Level {
-    /// Check endpoint-on-segment contacts involving a changed wall, including
-    /// the case where the moving endpoint itself rests on a stationary host.
+    pub fn collapses_dimension(&self, walls: &[Wall]) -> bool {
+        self.dimensions.iter().any(|d| {
+            d.points(walls).is_some_and(|[a, b]| a == b)
+                && d.points(&self.walls).is_some_and(|[a, b]| a != b)
+        })
+    }
+
+    /// Check finite centreline contacts, including crossings between grid points.
     pub fn loses_contact(&self, preview: &[Wall]) -> bool {
-        fn touches(w: &Wall, p: XY) -> bool {
-            let dx = i64::from(w.b[0] - w.a[0]);
-            let dy = i64::from(w.b[1] - w.a[1]);
-            let x = i64::from(p[0] - w.a[0]);
-            let y = i64::from(p[1] - w.a[1]);
-            dx * y == dy * x && (0..=dx * dx + dy * dy).contains(&(dx * x + dy * y))
+        fn intersects(a: &Wall, b: &Wall) -> bool {
+            fn side(w: &Wall, p: XY) -> i64 {
+                (i64::from(w.b[0] - w.a[0]) * i64::from(p[1] - w.a[1])
+                    - i64::from(w.b[1] - w.a[1]) * i64::from(p[0] - w.a[0]))
+                .signum()
+            }
+            (0..2).all(|i| {
+                a.a[i].min(a.b[i]) <= b.a[i].max(b.b[i]) && b.a[i].min(b.b[i]) <= a.a[i].max(a.b[i])
+            }) && side(a, b.a) * side(a, b.b) <= 0
+                && side(b, a.a) * side(b, a.b) <= 0
         }
         for (i, (before, after)) in self.walls.iter().zip(preview).enumerate() {
             if before == after {
@@ -289,11 +394,7 @@ impl Level {
                 if i == j {
                     continue;
                 }
-                if (touches(before, other.a) && !touches(after, next.a))
-                    || (touches(before, other.b) && !touches(after, next.b))
-                    || (touches(other, before.a) && !touches(next, after.a))
-                    || (touches(other, before.b) && !touches(next, after.b))
-                {
+                if intersects(before, other) && !intersects(after, next) {
                     return true;
                 }
             }
@@ -308,10 +409,7 @@ impl Level {
             return Err("Length outside model limits".into());
         }
         let [dx, dy] = [wall.b[0] - wall.a[0], wall.b[1] - wall.a[1]];
-        let (mut gcd, mut r) = (dx.abs(), dy.abs());
-        while r != 0 {
-            (gcd, r) = (r, gcd % r);
-        }
+        let gcd = grid_steps([i64::from(dx), i64::from(dy)]) as i32;
         let (x, y) = (dx / gcd, dy / gcd);
         let step = f64::from(x).hypot(f64::from(y)) * 100.;
         let count = (f64::from(mm) / step).round().max(1.);
@@ -339,10 +437,7 @@ impl Level {
                 return Err(format!("Opening no longer fits wall #{}", w.id));
             }
         }
-        if self.dimensions.iter().any(|d| {
-            d.points(&walls).is_some_and(|[a, b]| a == b)
-                && d.points(&self.walls).is_some_and(|[a, b]| a != b)
-        }) {
+        if self.collapses_dimension(&walls) {
             return Err("Would collapse an existing dimension".into());
         }
         Ok(walls)
@@ -1357,5 +1452,93 @@ fn slab_rejects_duplicate_id_or_invalid_thickness() {
     for (id, thickness_mm) in [(1, 200), (11, 0), (11, 1001)] {
         project.levels[0].slab = Some(Slab { id, thickness_mm });
         assert!(Project::decode(&serde_json::to_vec(&project).unwrap()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod junction_tests {
+    use super::*;
+    fn target(x: i32) -> Wall {
+        Wall::between([x, -20], [x, 20]).unwrap()
+    }
+    #[test]
+    fn trim_flips_the_retained_side_and_extends_either_end() {
+        let w = Wall::between([0, 0], [50, 0]).unwrap();
+        let a = w.trim_to(&target(10), false).unwrap();
+        let b = w.trim_to(&target(10), true).unwrap();
+        assert_eq!((a.a, a.b), ([10, 0], [50, 0]));
+        assert_eq!((b.a, b.b), ([0, 0], [10, 0]));
+        assert_eq!(w.trim_to(&target(-20), false).unwrap().a, [-20, 0]);
+        assert_eq!(w.trim_to(&target(60), true).unwrap().b, [60, 0]);
+        let reverse = Wall::between([50, 0], [0, 0]).unwrap();
+        assert_eq!(reverse.trim_to(&target(-20), false).unwrap().b, [-20, 0]);
+        assert_eq!(reverse.trim_to(&target(10), false).unwrap().b, [10, 0]);
+    }
+
+    #[test]
+    fn preserves_opening_positions_and_rejects_blocked_junctions() {
+        let mut w = Wall::between([0, 0], [50, 0]).unwrap();
+        w.inserts.push(Insert::new(7, Opening::Door, 2000));
+        for x in [-20, 10] {
+            let edited = w.trim_to(&target(x), false).unwrap();
+            assert_eq!(edited.inserts[0].offset + x * 100, 2000);
+            assert_eq!(edited.inserts[0].id, 7);
+        }
+        assert!(w.trim_to(&target(20), false).is_err());
+        assert!(w.trim_to(&target(15), false).is_err());
+        assert!(w.trim_to(&target(10), true).is_err());
+        let mut blocked = target(60);
+        blocked.inserts.push(Insert::new(8, Opening::Window, 2000));
+        assert_eq!(
+            w.trim_to(&blocked, false).unwrap_err(),
+            "Target opening blocks the junction"
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_targets_and_unreachable_grid_points() {
+        let w = Wall::between([0, 0], [50, 0]).unwrap();
+        for other in [
+            target(0),
+            target(50),
+            Wall::between([0, 10], [20, 10]).unwrap(),
+            Wall::between([60, 5], [60, 35]).unwrap(),
+        ] {
+            assert!(w.trim_to(&other, false).is_err());
+        }
+        let mut target = Wall::between([51, -1], [52, 4]).unwrap();
+        target.width = 50;
+        assert!(w.trim_to(&target, false).is_err());
+        target.width = 200;
+        assert_eq!(w.trim_to(&target, false).unwrap().b, [52, 0]);
+    }
+
+    #[test]
+    fn extension_restores_enclosure_and_preserves_model_history() {
+        let mut editor = Editor::default();
+        editor.plan.project = Project::load(Path::new("examples/junction.json")).unwrap();
+        let original = editor.plan.project.clone();
+        let rooms = crate::rooms::detect(editor.walls());
+        assert_eq!(rooms.len(), 3);
+        let partition = editor.walls().iter().position(|w| w.id == 10).unwrap();
+        let replacement = editor.walls()[partition]
+            .trim_to(&editor.walls()[0], false)
+            .unwrap();
+        assert_eq!(replacement.a, [-80, 0]);
+        editor.edit(|p| p.project.levels[0].walls[partition] = replacement);
+        assert!(editor.plan.project.levels[0].loses_contact(&original.levels[0].walls));
+        let closed = crate::rooms::detect(editor.walls());
+        assert_eq!(closed.len(), 4);
+        let area = |r: &[crate::rooms::Room]| r.iter().map(|room| room.area).sum::<f64>();
+        assert!((area(&closed) - area(&rooms)).abs() < 0.001);
+        let saved = editor.plan.project.clone();
+        assert_eq!(
+            Project::decode(&serde_json::to_vec(&saved).unwrap()).unwrap(),
+            saved
+        );
+        editor.history(false);
+        assert_eq!(editor.plan.project, original);
+        editor.history(true);
+        assert_eq!(editor.plan.project, saved);
     }
 }

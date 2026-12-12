@@ -578,6 +578,18 @@ impl Render for Layers {
                         })
                     })),
             );
+            panel = panel.child(
+                Button::new("trim-wall")
+                    .small()
+                    .label("Trim / Extend   (T)")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.view.update(cx, |v, cx| {
+                            v.command("t");
+                            v.focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        })
+                    })),
+            );
             panel = panel.child(modify).child(
                 Button::new("dim-wall")
                     .small()

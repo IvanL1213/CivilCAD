@@ -47,6 +47,14 @@ The wall start and bearing stay fixed. Other wall ends at the same corner move w
 
 Check the junction warning before pressing Enter. A partition ending midway along another wall can become disconnected, changing room counts and slab areas. Try previewing 16000 mm on wall 6 in `examples/dimensions.json` to see this case.
 
+## Trim or extend to another wall
+
+Select the wall to modify and press **T** or choose **Trim / Extend**. Hover over a target wall to preview the resulting length. Teal indicates a valid target. Red indicates a blocked edit. For crossing walls, press **F** to switch which end is trimmed. Click to apply or press Escape to cancel.
+
+Try `examples/junction.json`. Select the horizontal partition (wall 10), press T and click the sloping wall on the left. The partition extends to 15.50 m and closes the fourth room. Undo restores the gap.
+
+The target stays fixed. The selected centreline must meet the finite target segment. When the crossing falls between grid points, the endpoint advances to the first grid point along the same bearing that reaches the centreline and lies inside the target. This can leave a small overlap. A junction through a door or window is blocked. Moving the start adjusts opening offsets to retain their positions to the nearest millimetre. Check warnings about other junctions before applying.
+
 ## Export scaled A3 sheets
 
 Use **Export A3 plans · PDF** in the Project panel. CivilCAD writes a sibling file ending in `.plans.pdf` with one landscape A3 sheet per level. Each sheet automatically fits a standard scale to the plan and its dimensions. The title block shows the level elevation, drawing scale, scale bar and sheet number. Choose actual size (100%) when printing. Check room and dimension labels for overlap before issuing a drawing. An existing export must be renamed before repeating the export.
