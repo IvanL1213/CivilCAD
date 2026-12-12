@@ -1,5 +1,6 @@
 //! Orthographic elevations. Depth increases toward the observer. Vertical
 //! faces project to rectangles whose depth varies linearly across the page.
+use crate::drawing::*;
 use crate::model::{Opening, Project};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
@@ -160,21 +161,14 @@ impl Direction {
 }
 
 impl Section {
-    pub fn paint_marker(
-        self,
-        window: &mut Window,
-        cx: &mut App,
-        area: Bounds<Pixels>,
-        anchor: Point<Pixels>,
-        id: u64,
-    ) {
+    pub fn paint_marker(self, window: &mut Drawing, area: Bounds, anchor: Point, id: u64) {
         let horizontal = self.side.horizontal();
         let (offset, length, limit) = if horizontal {
             (anchor.y - area.origin.y, area.size.width, area.size.height)
         } else {
             (anchor.x - area.origin.x, area.size.height, area.size.width)
         };
-        if offset < px(0.) || offset > limit {
+        if offset < 0. || offset > limit {
             return;
         }
         let position = |along, across| {
@@ -185,69 +179,54 @@ impl Section {
                     point(offset + across, along)
                 }
         };
-        let mut along = px(0.);
+        let mut along = 0.;
         while along < length {
-            let dash = (length - along).min(px(9.));
-            window.paint_quad(fill(
+            let dash = (length - along).min(9.);
+            window.rect(
                 Bounds {
-                    origin: position(along, px(0.)),
+                    origin: position(along, 0.),
                     size: if horizontal {
-                        size(dash, px(1.))
+                        size(dash, 1.)
                     } else {
-                        size(px(1.), dash)
+                        size(1., dash)
                     },
                 },
-                rgb(0xb38c58),
-            ));
-            along += px(17.);
+                rgb(0x878787),
+            );
+            along += 17.;
         }
         let text = format!("S{id}  {}", &self.side.name()[..1]);
-        let run = TextRun {
-            len: text.len(),
-            font: Default::default(),
-            color: rgb(0xffcf8a).into(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let line = window
-            .text_system()
-            .shape_line(text.into(), px(12.), &[run], None);
-        let width = line.width + px(12.);
+        let ink = rgb(0xc8c8c8);
+        let font = 12.;
+        let label_width = Drawing::label_width(&text, font);
+        let width = label_width + 12.;
         let origin = if horizontal {
             position(
                 if self.side == Direction::South {
-                    length - width - px(8.)
+                    length - width - 8.
                 } else {
-                    px(8.)
+                    8.
                 },
-                px(-10.),
+                -10.,
             )
         } else {
             position(
                 if self.side == Direction::West {
-                    length - px(28.)
+                    length - 28.
                 } else {
-                    px(8.)
+                    8.
                 },
                 width * (-0.5),
             )
         };
-        window.paint_quad(fill(
+        window.rect(
             Bounds {
                 origin,
-                size: size(width, px(20.)),
+                size: size(width, 20.),
             },
-            rgb(0x463720),
-        ));
-        let _ = line.paint(
-            origin + point(px(6.), px(0.)),
-            px(20.),
-            TextAlign::Left,
-            None,
-            window,
-            cx,
+            rgb(0x343434),
         );
+        window.label(text, origin + point(6., 0.), font, ink);
     }
     pub fn at(side: Direction, point: crate::model::XY) -> Self {
         Self {
@@ -282,7 +261,7 @@ impl Section {
         for (level, floor) in project.levels.iter().enumerate() {
             let mut cap = |xs: &mut Vec<f32>, bottom: f32, top: f32, material: Material| {
                 xs.sort_by(f32::total_cmp);
-                for pair in xs.chunks_exact(2) {
+                for pair in xs.as_chunks::<2>().0 {
                     if pair[1] > pair[0] {
                         result.push(Face {
                             rect: Panel {
@@ -500,28 +479,17 @@ impl Elevation {
     }
 }
 
-use gpui_kit::{
-    App, Bounds, Pixels, Point, TextAlign, TextRun, Window, fill, point, px, rgb, size,
-};
-
 impl Elevation {
-    pub fn paint(
-        &self,
-        window: &mut Window,
-        cx: &mut App,
-        origin: Point<Pixels>,
-        scale: f32,
-        active: usize,
-    ) {
-        let screen = |x: f32, z: f32| origin + point(px(x * scale), px(-z * scale));
-        let mut rect = |p: Point<Pixels>, w: f32, h: f32, c| {
-            window.paint_quad(fill(
+    pub fn paint(&self, window: &mut Drawing, origin: Point, scale: f32, active: usize) {
+        let screen = |x: f32, z: f32| origin + point(x * scale, -z * scale);
+        let mut rect = |p: Point, w: f32, h: f32, c| {
+            window.rect(
                 Bounds {
                     origin: p,
-                    size: size(px(w), px(h)),
+                    size: size(w, h),
                 },
                 rgb(c),
-            ));
+            );
         };
         for p in &self.panels {
             let upper = screen(p.left, p.top);
@@ -530,55 +498,55 @@ impl Elevation {
             let color = match p.material {
                 Material::Wall => {
                     if p.level == active {
-                        0x559993
+                        0xbbbbbb
                     } else {
-                        0x657b91
+                        0x747474
                     }
                 }
                 Material::Return => {
                     if p.level == active {
-                        0x387573
+                        0x949494
                     } else {
-                        0x48596d
+                        0x494949
                     }
                 }
-                Material::Window => 0x96d5e8,
-                Material::Door => 0x293a48,
-                Material::Slab => 0xbac4cc,
-                Material::Cut => 0xffbf69,
+                Material::Window => 0xc6c6c6,
+                Material::Door => 0x393939,
+                Material::Slab => 0xc3c3c3,
+                Material::Cut => 0xffffff,
                 Material::Finish(depth) => {
                     if depth % 2 == 1 {
-                        0xcc692f
+                        0x444444
                     } else {
-                        0xffe5b8
+                        0xdedede
                     }
                 }
             };
             rect(upper, w, h, color);
             if matches!(p.material, Material::Window | Material::Door) && w > 4. && h > 4. {
-                rect(upper, w, 1.5, 0xc4e3ed);
-                rect(upper, 1.5, h, 0xc4e3ed);
-                rect(upper + point(px(w - 1.5), px(0.)), 1.5, h, 0xc4e3ed);
+                rect(upper, w, 1.5, 0xdcdcdc);
+                rect(upper, 1.5, h, 0xdcdcdc);
+                rect(upper + point(w - 1.5, 0.), 1.5, h, 0xdcdcdc);
                 if p.material == Material::Window {
-                    rect(upper + point(px(0.), px(h - 1.5)), w, 1.5, 0xc4e3ed);
+                    rect(upper + point(0., h - 1.5), w, 1.5, 0xdcdcdc);
                     if w > 20. {
-                        rect(upper + point(px(w * 0.5), px(0.)), 1.5, h, 0x4a8594);
+                        rect(upper + point(w * 0.5, 0.), 1.5, h, 0x767676);
                     }
                 }
             }
         }
         let mut previous = f32::NEG_INFINITY;
         for (i, &z) in self.levels.iter().enumerate() {
-            let color = if i == active { 0x8ceed9 } else { 0xc1ceda };
+            let color = if i == active { 0xc6c6c6 } else { 0xcdcdcd };
             let at = screen(self.max[0], z);
             let start = screen(self.min[0], z);
-            window.paint_quad(fill(
+            window.rect(
                 Bounds {
-                    origin: start - point(px(10.), px(0.)),
-                    size: size(at.x - start.x + px(26.), px(1.)),
+                    origin: start - point(10., 0.),
+                    size: size(at.x - start.x + 26., 1.),
                 },
                 rgb(color),
-            ));
+            );
             if i != active
                 && ((z - previous) * scale < 18. || (z - self.levels[active]).abs() * scale < 18.)
             {
@@ -586,25 +554,9 @@ impl Elevation {
             }
             previous = z;
             let text = format!("{}  {z:+.2} m", self.names[i]);
-            let run = TextRun {
-                len: text.len(),
-                font: Default::default(),
-                color: rgb(color).into(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let line = window
-                .text_system()
-                .shape_line(text.into(), px(12.), &[run], None);
-            let _ = line.paint(
-                at + point(px(22.), px(-9.)),
-                px(18.),
-                TextAlign::Left,
-                None,
-                window,
-                cx,
-            );
+            let ink = rgb(color);
+            let font = 12.;
+            window.label(text, at + point(22., -9.), font, ink);
         }
     }
 }

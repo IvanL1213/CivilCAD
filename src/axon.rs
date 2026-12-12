@@ -1,6 +1,6 @@
 //! Orthographic preview looking toward the north-west from above.
+use crate::drawing::*;
 use crate::model::Project;
-use gpui_kit::{PathBuilder, Pixels, Point, Window, point, px, rgb};
 
 fn project([x, y, z]: [f32; 3]) -> [f32; 2] {
     [(x + y) * 0.8660254, (x - y) * 0.5 - z]
@@ -78,9 +78,9 @@ pub fn extents(building: &Project) -> Option<([f32; 2], [f32; 2])> {
 }
 
 fn paint_slab(
-    window: &mut Window,
+    window: &mut Drawing,
     floor: &crate::model::Level,
-    origin: Point<Pixels>,
+    origin: Point,
     scale: f32,
     active: bool,
 ) {
@@ -89,43 +89,33 @@ fn paint_slab(
     let bottom = z - slab.thickness_mm as f32 / 1000.;
     let at = |[x, y]: [f64; 2], h: f32| {
         let [u, v] = project([x as f32 / 10., y as f32 / 10., h]);
-        origin + point(px(u * scale), px(v * scale))
+        origin + point(u * scale, v * scale)
     };
     let rooms = crate::rooms::detect(&floor.walls);
-    let mut surface = PathBuilder::fill();
+    let mut surface = rune::shape::Path::new();
     for room in rooms {
         for ring in room.rings {
-            surface.move_to(at(ring[0], z));
+            surface = surface.move_to((at(ring[0], z)).to_array());
             for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-                surface.line_to(at(b, z));
+                surface = surface.line_to((at(b, z)).to_array());
                 if b[0] - a[0] + b[1] - a[1] <= 0. {
                     continue;
                 }
-                let mut edge = PathBuilder::fill();
-                edge.move_to(at(a, z));
-                edge.line_to(at(a, bottom));
-                edge.line_to(at(b, bottom));
-                edge.line_to(at(b, z));
-                edge.close();
-                if let Ok(path) = edge.build() {
-                    window.paint_path(path, rgb(0x677787));
-                }
+                let mut edge = rune::shape::Path::new();
+                edge = edge.move_to((at(a, z)).to_array());
+                edge = edge.line_to((at(a, bottom)).to_array());
+                edge = edge.line_to((at(b, bottom)).to_array());
+                edge = edge.line_to((at(b, z)).to_array());
+                edge = edge.close();
+                window.path(edge, None, rgb(0x777777));
             }
-            surface.close();
+            surface = surface.close();
         }
     }
-    if let Ok(path) = surface.build() {
-        window.paint_path(path, rgb(if active { 0xb6c3ca } else { 0x8798a9 }));
-    }
+    window.path(surface, None, rgb(if active { 0xc1c1c1 } else { 0x989898 }));
 }
 
-pub fn paint(
-    window: &mut Window,
-    origin: Point<Pixels>,
-    scale: f32,
-    building: &Project,
-    active: usize,
-) {
+pub fn paint(window: &mut Drawing, origin: Point, scale: f32, building: &Project, active: usize) {
     let mut solids = solids(building);
     solids.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.total_cmp(&b.0)));
     let mut last = None;
@@ -142,26 +132,24 @@ pub fn paint(
         }
         let pts = corners.map(|p| {
             let [u, v] = project(p);
-            origin + point(px(u * scale), px(v * scale))
+            origin + point(u * scale, v * scale)
         });
         let palette = if level == active {
-            [0x478b92, 0x30636f, 0x8ee8d4]
+            [0xbbbbbb, 0x888888, 0xffffff]
         } else {
-            [0x73879e, 0x48596d, 0xb4c6da]
+            [0x707070, 0x494949, 0xaaaaaa]
         };
         for ([a, b, c, d], color) in [[0, 1, 4, 3], [1, 2, 5, 4], [3, 4, 5, 6]]
             .into_iter()
             .zip(palette)
         {
-            let mut path = PathBuilder::fill();
-            path.move_to(pts[a]);
+            let mut path = rune::shape::Path::new();
+            path = path.move_to((pts[a]).to_array());
             for i in [b, c, d] {
-                path.line_to(pts[i]);
+                path = path.line_to((pts[i]).to_array());
             }
-            path.close();
-            if let Ok(path) = path.build() {
-                window.paint_path(path, rgb(color));
-            }
+            path = path.close();
+            window.path(path, None, rgb(color));
         }
     }
 }
