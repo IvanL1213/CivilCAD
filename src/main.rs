@@ -5,6 +5,7 @@ mod dimensions;
 mod layers;
 mod model;
 mod rooms;
+mod sheets;
 mod viewport;
 
 use gpui_kit::component::{

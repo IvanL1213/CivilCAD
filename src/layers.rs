@@ -307,7 +307,7 @@ impl Render for Layers {
                         ),
                     )),
             )
-            .child(heading("EXPORT CSV"))
+            .child(heading("EXPORT"))
             .child(
                 div().flex().gap_1().py_1().children(
                     [
@@ -327,6 +327,18 @@ impl Render for Layers {
                         ))
                     }),
                 ),
+            )
+            .child(
+                Button::new("plans")
+                    .small()
+                    .label("Export A3 plans · PDF")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.view.update(cx, |v, cx| {
+                            v.command("plans");
+                            v.focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        })
+                    })),
             )
             .child(heading("PROPERTIES"));
         if view.measuring() {

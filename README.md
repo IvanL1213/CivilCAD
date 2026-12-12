@@ -39,6 +39,10 @@ For a specific wall, select it and choose **Dimension wall**, then click to plac
 
 Choose **Measure** to move or flip annotation lines, remove individual dimensions, or export the project’s `.dimensions.csv`. The signed offset is positive to the left of the direction from the first point to the second. Dimensions report measurements and do not constrain geometry.
 
+## Export scaled A3 sheets
+
+Use **Export A3 plans · PDF** in the Project panel. CivilCAD writes a sibling file ending in `.plans.pdf` with one landscape A3 sheet per level. Each sheet automatically fits a standard scale to the plan and its dimensions. The title block shows the level elevation, drawing scale, scale bar and sheet number. Choose actual size (100%) when printing. Check room and dimension labels for overlap before issuing a drawing. An existing export must be renamed before repeating the export.
+
 ## Review enclosed rooms
 
 Open `examples/rooms.json` and choose **Rooms** below the elevation controls. Click a coloured region or its entry in the sidebar to inspect its area and perimeter. Labels hide when there is insufficient space. Press Escape to return to editing. Under **Export CSV**, choose **Rooms** for a project-wide `.rooms.csv` file.

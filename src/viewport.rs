@@ -172,6 +172,9 @@ impl Viewport {
         let path = self.path.with_extension(file);
         let mut f = std::fs::File::create_new(&path)?;
         let project = &self.editor.plan.project;
+        if file == "plans.pdf" {
+            return f.write_all(&crate::sheets::pdf(project));
+        }
         let data = match file {
             "dimensions.csv" => crate::dimensions::schedule(project),
             "slabs.csv" => project.slab_schedule(),
@@ -370,9 +373,10 @@ impl Viewport {
                     self.tool = Tool::Rooms;
                 }
             }
-            "csv" | "openings" | "room-csv" | "slabs" | "dim-csv" => {
+            "csv" | "openings" | "room-csv" | "slabs" | "dim-csv" | "plans" => {
                 let file = match key {
                     "openings" => "openings.csv",
+                    "plans" => "plans.pdf",
                     "dim-csv" => "dimensions.csv",
                     "slabs" => "slabs.csv",
                     "room-csv" => "rooms.csv",
