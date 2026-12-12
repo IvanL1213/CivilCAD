@@ -2,6 +2,8 @@ use crate::dimensions::Dimension;
 use crate::elevation::{Direction, Elevation, Section};
 use crate::grids::Grid;
 use gpui_kit::component::Disableable;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::{AppContext, Entity};
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::base::dock::{Panel, PanelEvent};
@@ -61,6 +63,7 @@ enum Tool {
     Preview,
     Section(Direction),
     Rooms,
+    Schedule,
     Measure,
     Grid(bool, Option<Grid>),
 }
@@ -78,6 +81,9 @@ pub struct Viewport {
     ortho: bool,
     pub editor: Editor,
     tool: Tool,
+    drawing_type: Option<usize>,
+    schedule: crate::schedule::Options,
+    search: Entity<InputState>,
     distance_input: String,
     cache: std::cell::RefCell<crate::rooms::Cache>,
     pub room: Option<usize>,
@@ -96,6 +102,22 @@ impl Viewport {
             this.space_held = false;
             this.drag = None;
         })
+        .detach();
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Find room name, number or level"));
+        cx.subscribe_in(
+            &search,
+            window,
+            |this, input, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    this.schedule.query = input.read(cx).value().to_string();
+                    this.message.clear();
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => this.focus.focus(window, cx),
+                _ => {}
+            },
+        )
         .detach();
         let path = std::env::args_os()
             .nth(1)
@@ -125,6 +147,9 @@ impl Viewport {
             start: None,
             pending: None,
             tool: Tool::Select,
+            drawing_type: None,
+            schedule: Default::default(),
+            search,
             distance_input: String::new(),
             cache: Default::default(),
             room: None,
@@ -195,6 +220,13 @@ impl Viewport {
         let path = self.path.with_extension(file);
         let mut f = std::fs::File::create_new(&path)?;
         let project = &self.editor.plan.project;
+        if file == "room-view.pdf" {
+            return f.write_all(&crate::sheets::room_schedule(
+                project,
+                &self.schedule,
+                self.editor.plan.level,
+            ));
+        }
         if file == "sections.pdf" {
             return f.write_all(&crate::sheets::sections(project));
         }
@@ -207,7 +239,12 @@ impl Viewport {
         let data = match file {
             "dimensions.csv" => crate::dimensions::schedule(project),
             "slabs.csv" => project.slab_schedule(),
+            "room-view.csv" => crate::schedule::csv(
+                project,
+                &self.schedule.rows(project, self.editor.plan.level),
+            ),
             "rooms.csv" => crate::rooms::schedule(project),
+            "materials.csv" => project.material_schedule(),
             "openings.csv" => project.opening_schedule(),
             _ => project.schedule(),
         };
@@ -360,7 +397,11 @@ impl Viewport {
     fn preview(&self, end: XY) -> Option<Wall> {
         let selected = || self.editor.walls().get(self.editor.plan.selected?);
         match self.tool {
-            Tool::Wall => Wall::between(self.start?, end),
+            Tool::Wall => self
+                .editor
+                .plan
+                .project
+                .new_wall(self.start?, end, self.drawing_type),
             Tool::Move | Tool::Copy => selected()?.relocated(end),
             Tool::Resize => selected()?.resized(end),
             _ => None,
@@ -407,7 +448,7 @@ impl Viewport {
             let plan = &self.editor.plan;
             return Some((
                 index,
-                plan.project.levels[plan.level].joined_wall(selected, index),
+                plan.project.join_preview(plan.level, selected, index),
             ));
         };
         let result = walls[selected].trim_to(target, flip).and_then(|wall| {
@@ -618,6 +659,11 @@ impl Viewport {
             }
             self.tool = Tool::Select;
         }
+        if key == "t" && self.tool == Tool::Wall {
+            let next = self.drawing_type.map_or(0, |k| k + 1);
+            self.drawing_type = (next < self.editor.plan.project.wall_types.len()).then_some(next);
+            return;
+        }
         match key {
             "g" => {
                 if self.grid_mode().is_some() {
@@ -679,6 +725,11 @@ impl Viewport {
                     Tool::Place(kind)
                 };
             }
+            "schedule" => {
+                self.cancel();
+                self.tool = Tool::Schedule;
+                self.message.clear();
+            }
             "rooms" => {
                 let show = !self.viewing_rooms();
                 self.cancel();
@@ -686,8 +737,8 @@ impl Viewport {
                     self.tool = Tool::Rooms;
                 }
             }
-            "csv" | "openings" | "room-csv" | "slabs" | "dim-csv" | "plans" | "elevations"
-            | "section" | "sections" => {
+            "csv" | "openings" | "materials" | "room-csv" | "slabs" | "dim-csv" | "plans"
+            | "elevations" | "section" | "sections" | "table-csv" | "table-pdf" => {
                 let file = match key {
                     "openings" => "openings.csv",
                     "section" => "section.pdf",
@@ -697,6 +748,9 @@ impl Viewport {
                     "dim-csv" => "dimensions.csv",
                     "slabs" => "slabs.csv",
                     "room-csv" => "rooms.csv",
+                    "materials" => "materials.csv",
+                    "table-pdf" => "room-view.pdf",
+                    "table-csv" => "room-view.csv",
                     _ => "walls.csv",
                 };
                 self.message = match self.export(file) {
@@ -719,6 +773,9 @@ impl Viewport {
             }
             "escape" | "v" => self.cancel(),
             "w" => {
+                if let Some(i) = self.editor.plan.selected {
+                    self.drawing_type = self.editor.walls()[i].wall_type;
+                }
                 self.cancel();
                 self.tool = Tool::Wall
             }
@@ -729,6 +786,9 @@ impl Viewport {
                 self.start = None;
                 self.pending = None;
                 self.editor.history(key == "y");
+                self.drawing_type = self
+                    .drawing_type
+                    .filter(|&k| k < self.editor.plan.project.wall_types.len());
                 if self.tool == Tool::Preview {
                     self.editor.plan.selected = None;
                     self.fit_preview();
@@ -850,6 +910,14 @@ impl Render for Viewport {
             };
             format!("Length  [ {value} mm ]   ·   {status}   ·   Esc to cancel")
         });
+        let interfaces: Vec<_> = self
+            .editor
+            .plan
+            .project
+            .wall_types
+            .iter()
+            .map(|t| t.interfaces())
+            .collect();
         let mut walls = typed
             .and_then(Result::ok)
             .unwrap_or_else(|| self.editor.walls().to_vec());
@@ -1193,6 +1261,25 @@ impl Render for Viewport {
                     })));
             }
         } else {
+            if self.tool == Tool::Wall && !self.editor.plan.project.wall_types.is_empty() {
+                let label = self.drawing_type.map_or_else(
+                    || "Independent · 200 mm".to_owned(),
+                    |i| {
+                        let t = &self.editor.plan.project.wall_types[i];
+                        format!("{} · {} mm", t.name, t.width)
+                    },
+                );
+                hint_bar = hint_bar.child(
+                    Button::new("next-wall-type")
+                        .small()
+                        .label(format!("{label}   ↻ (T)"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.command("t");
+                            this.focus.focus(window, cx);
+                            cx.notify();
+                        })),
+                );
+            }
             hint_bar = hint_bar.child(format!(
                 "{}   ·   {}    /    {}",
                 self.editor.plan.project.levels[level].title(level),
@@ -1237,6 +1324,269 @@ impl Render for Viewport {
                         })),
                 )
         });
+        if self.tool == Tool::Schedule {
+            use crate::schedule::{Column, Status};
+            let project = &self.editor.plan.project;
+            let options = &self.schedule;
+            let rows = options.rows(project, level);
+            let (count, area, pending) = crate::schedule::totals(&rows);
+            let mut filters = div().flex().items_center().gap_2();
+            for (i, status) in [
+                None,
+                Some(Status::Placed),
+                Some(Status::Unnamed),
+                Some(Status::Review),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let button = Button::new(("room-filter", i))
+                    .small()
+                    .label(status.map_or("All", Status::label));
+                filters = filters.child(
+                    if status == options.filter {
+                        button.primary()
+                    } else {
+                        button
+                    }
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.schedule.filter = status;
+                        this.focus.focus(window, cx);
+                        cx.notify();
+                    })),
+                );
+            }
+            let scope = Button::new("schedule-floor")
+                .small()
+                .label(format!("Only {}", project.levels[level].title(level)));
+            filters = filters.child(
+                if options.current_only {
+                    scope.primary()
+                } else {
+                    scope
+                }
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.schedule.current_only = !this.schedule.current_only;
+                    this.focus.focus(window, cx);
+                    cx.notify();
+                })),
+            );
+            let columns = [
+                (Column::Level, "Level", 132.),
+                (Column::Number, "Number", 96.),
+                (Column::Name, "Name", 164.),
+                (Column::Area, "Area (m²)", 105.),
+                (Column::Perimeter, "Perimeter (m)", 124.),
+                (Column::Status, "Status", 100.),
+            ];
+            let mut header = div()
+                .flex()
+                .items_center()
+                .px_2()
+                .py_2()
+                .bg(cx.theme().secondary);
+            for (i, (col, name, width)) in columns.iter().copied().enumerate() {
+                let suffix = if col != options.sort {
+                    ""
+                } else if options.reverse {
+                    " ↓"
+                } else {
+                    " ↑"
+                };
+                header = header.child(
+                    div().w(px(width)).flex().flex_none().child(
+                        Button::new(("sort", i))
+                            .small()
+                            .label(format!("{name}{suffix}"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.schedule.reverse =
+                                    this.schedule.sort == col && !this.schedule.reverse;
+                                this.schedule.sort = col;
+                                this.focus.focus(window, cx);
+                                cx.notify();
+                            })),
+                    ),
+                );
+            }
+            let mut body = div()
+                .id("room-table")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll();
+            if rows.is_empty() {
+                body = body.child(
+                    div()
+                        .p_4()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("No rooms match this view."),
+                );
+            }
+            for (i, r) in rows.into_iter().enumerate() {
+                let mut row = div()
+                    .id(("space", i))
+                    .flex()
+                    .items_center()
+                    .px_2()
+                    .py_3()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(cx.theme().secondary));
+                let name = r.display_name();
+                let number = if r.number.is_empty() {
+                    "—".into()
+                } else {
+                    r.number
+                };
+                let measure = |n: Option<f64>| n.map_or_else(|| "—".into(), |v| format!("{v:.2}"));
+                let values = [
+                    project.levels[r.level].title(r.level),
+                    number,
+                    name,
+                    measure(r.area),
+                    measure(r.perimeter),
+                    r.status.label().to_owned(),
+                ];
+                for (k, value) in values.into_iter().enumerate() {
+                    let mut cell = div().w(px(columns[k].2)).px_2().flex_none().child(value);
+                    if k == 5 {
+                        cell = cell.text_color(match r.status {
+                            Status::Placed => rgb(0x6bdebb),
+                            Status::Review => rgb(0xffbe72),
+                            Status::Unnamed => rgb(0xb2c2d5),
+                        });
+                    }
+                    row = row.child(cell);
+                }
+                let (floor, room) = (r.level, r.room);
+                body = body.child(row.on_click(cx.listener(move |this, _, window, cx| {
+                    this.cancel();
+                    this.editor.plan.level = floor;
+                    this.tool = Tool::Rooms;
+                    this.room = room;
+                    if let Some(region) = room.and_then(|j| this.rooms().get(j).map(|r| r.label)) {
+                        let ([x, y], radius) = region;
+                        let scale = (1250. / radius.max(0.1) as f32).clamp(0.01, 256.);
+                        this.camera = Camera {
+                            scale,
+                            offset: point(px(-x as f32), px(y as f32)) * (scale / 10.),
+                        };
+                    }
+                    this.focus.focus(window, cx);
+                    cx.notify();
+                })));
+            }
+            let mut actions = div().flex().gap_2();
+            for (key, label) in [
+                ("table-csv", "Export visible CSV"),
+                ("table-pdf", "Export A3 PDF"),
+                ("escape", "Back to plan"),
+            ] {
+                actions = actions.child(Button::new(key).small().label(label).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        this.command(key);
+                        this.focus.focus(window, cx);
+                        cx.notify();
+                    }),
+                ));
+            }
+            let table = div()
+                .id("schedule-width")
+                .overflow_x_scroll()
+                .flex_1()
+                .min_h_0()
+                .border_1()
+                .border_color(cx.theme().border)
+                .rounded_md()
+                .child(
+                    div()
+                        .min_w(px(745.))
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .child(header)
+                        .child(body),
+                );
+            let totals = format!(
+                "{count} room{}    ·    {area:.2} m²    ·    {pending} unplaced label{}",
+                if count == 1 { "" } else { "s" },
+                if pending == 1 { "" } else { "s" }
+            );
+            let layout = div()
+                .id("schedule-view")
+                .track_focus(&self.focus)
+                .on_key_down(
+                    cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
+                        let key = &event.keystroke;
+                        if key.key == "f" && (key.modifiers.control || key.modifiers.platform) {
+                            this.search.update(cx, |input, cx| {
+                                input.focus(window, cx);
+                                input.select_all(window, cx);
+                            });
+                        } else if key.key == "escape" {
+                            if this.search.read(cx).focus_handle(cx).is_focused(window) {
+                                this.focus.focus(window, cx);
+                            } else {
+                                this.command("escape");
+                            }
+                        }
+                        cx.notify();
+                    }),
+                )
+                .flex()
+                .flex_col()
+                .size_full()
+                .p_4()
+                .gap_3()
+                .text_sm()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(div().text_xl().child("Room schedule"))
+                        .child(actions),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(filters)
+                        .child(div().text_xs().child(self.message.clone())),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(Input::new(&self.search).small().cleanable(true)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Ctrl+F"),
+                        ),
+                )
+                .child(table)
+                .child(
+                    div().flex().justify_between().child(totals).child(
+                        div()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Click a row to open its plan"),
+                    ),
+                );
+            return div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .children(close_bar)
+                .child(layout);
+        }
         let drawing = div()
             .id("drawing-canvas")
             .flex_1()
@@ -1381,6 +1731,15 @@ impl Render for Viewport {
                                 if let Ok(path)=path.build(){window.paint_path(path,rgb(shade));}
                             };
                             band(window,a,b,color);
+                            if let Some(k)=w.wall_type && half>=px(4.) {
+                                for offset in &interfaces[k] {
+                                    let delta=normal*(-2. * offset/f32::from(w.width));
+                                    let mut seam=gpui_kit::PathBuilder::stroke(px(1.));
+                                    seam.move_to(a+delta);
+                                    seam.line_to(b+delta);
+                                    if let Ok(path)=seam.build(){window.paint_path(path,rgb(0x405366));}
+                                }
+                            }
                             let offset_point =
                                 |offset: i32| a + (b - a) * (offset as f32 / (w.length() * 1000.));
                             let mut cut = |width: i32, offset: i32, shade,door:Option<&crate::model::Insert>| {

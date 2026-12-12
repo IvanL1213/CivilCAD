@@ -72,6 +72,8 @@ impl Insert {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Wall {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wall_type: Option<usize>,
     pub id: u64,
     pub a: XY,
     pub b: XY,
@@ -263,6 +265,7 @@ impl Wall {
         (a != b).then_some(Self {
             a,
             b,
+            wall_type: None,
             width: 200,
             height: 3000,
             id: 0,
@@ -318,20 +321,18 @@ impl Wall {
     }
     /// Counterclockwise footprint in metres of a span along this wall.
     pub fn footprint(&self, start: f32, end: f32) -> [[f32; 2]; 4] {
-        let [x, y] = self.unit();
         let half = self.width as f32 / 2000.;
+        self.layer_footprint(start, end, -half, half)
+    }
+    pub fn layer_footprint(&self, start: f32, end: f32, low: f32, high: f32) -> [[f32; 2]; 4] {
+        let [x, y] = self.unit();
         let at = |t: f32, d: f32| {
             [
                 self.a[0] as f32 / 10. + x * t - y * d,
                 self.a[1] as f32 / 10. + y * t + x * d,
             ]
         };
-        [
-            at(start, -half),
-            at(end, -half),
-            at(end, half),
-            at(start, half),
-        ]
+        [at(start, low), at(end, low), at(end, high), at(start, high)]
     }
     pub fn minimum_height(&self) -> i32 {
         self.inserts
@@ -496,6 +497,9 @@ impl Level {
         if x * v != y * u || x * u + y * v >= 0 {
             return Err("Choose adjacent walls on one straight line");
         }
+        if a.wall_type != b.wall_type {
+            return Err("Match wall types first");
+        }
         if a.width != b.width || a.height != b.height || a.to_next != b.to_next {
             return Err("Match wall width, height and top constraint first");
         }
@@ -633,7 +637,22 @@ pub struct SavedSection {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WallType {
+    #[serde(default)]
+    pub layers: Vec<crate::compound::Layer>,
+    #[serde(default)]
+    pub material: Option<usize>,
+    pub name: String,
+    pub width: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default)]
+    pub materials: Vec<crate::materials::Material>,
+    // Append-only. Indices remain stable across renames and model copies.
+    #[serde(default)]
+    pub wall_types: Vec<WallType>,
     #[serde(default)]
     pub grids: Vec<crate::grids::Grid>,
     #[serde(default)]
@@ -645,7 +664,9 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 9,
+            version: 12,
+            materials: vec![],
+            wall_types: vec![],
             grids: vec![],
             sections: vec![],
             next_id: 1,
@@ -654,6 +675,70 @@ impl Default for Project {
     }
 }
 impl Project {
+    pub fn check_type_name(&self, except: Option<usize>, name: &str) -> Result<(), &'static str> {
+        if name.is_empty()
+            || name.len() > 20
+            || name.trim() != name
+            || !name.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+            || name.starts_with(['=', '+', '-', '@'])
+        {
+            return Err("Use 1–20 safe ASCII characters");
+        }
+        if self
+            .wall_types
+            .iter()
+            .enumerate()
+            .any(|(i, t)| Some(i) != except && t.name.eq_ignore_ascii_case(name))
+        {
+            return Err("Type name already used");
+        }
+        Ok(())
+    }
+    pub fn create_type(&mut self, level: usize, wall: usize, name: String) {
+        if self.check_type_name(None, &name).is_err() {
+            return;
+        }
+        let w = &mut self.levels[level].walls[wall];
+        w.wall_type = Some(self.wall_types.len());
+        self.wall_types.push(WallType {
+            layers: vec![],
+            material: None,
+            name,
+            width: w.width,
+        });
+    }
+    pub fn new_wall(&self, a: XY, b: XY, kind: Option<usize>) -> Option<Wall> {
+        let mut wall = Wall::between(a, b)?;
+        if let Some(index) = kind {
+            wall.width = self.wall_types.get(index)?.width;
+            wall.wall_type = kind;
+        }
+        Some(wall)
+    }
+
+    pub fn assign_type(&mut self, level: usize, wall: usize, kind: Option<usize>) {
+        let w = &mut self.levels[level].walls[wall];
+        if let Some(index) = kind {
+            w.width = self.wall_types[index].width;
+        }
+        w.wall_type = kind;
+    }
+    pub fn set_width(&mut self, level: usize, wall: usize, width: u16) {
+        if !(50..=1000).contains(&width) {
+            return;
+        }
+        let w = &mut self.levels[level].walls[wall];
+        if let Some(kind) = w.wall_type {
+            let t = &self.wall_types[kind];
+            if width < t.width - t.core() + 50 {
+                return;
+            }
+            self.wall_types[kind].width = width;
+            self.sync_width(kind);
+        } else {
+            w.width = width;
+        }
+    }
     pub fn check_name(&self, index: usize, name: &str) -> Result<(), &'static str> {
         if name.is_empty() || name.len() > 20 || name.trim() != name {
             return Err("Use 1 to 20 characters");
@@ -906,6 +991,7 @@ impl Project {
                 for (level, walls) in old.levels.into_iter().enumerate() {
                     for old in walls {
                         let mut w = Wall {
+                            wall_type: None,
                             id: 0,
                             a: old.a,
                             b: old.b,
@@ -948,9 +1034,9 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3..=9 => {
+            3..=12 => {
                 let mut p: Self = serde_json::from_slice(bytes)?;
-                p.version = 9;
+                p.version = 12;
                 p
             }
             _ => return Err(invalid()),
@@ -958,18 +1044,30 @@ impl Project {
         let mut ids = std::collections::HashSet::new();
         let mut unique = |id| id > 0 && id < project.next_id && ids.insert(id);
         let mut positions = std::collections::HashSet::new();
-        if !crate::grids::valid(&project.grids)
+        if !project.valid_materials()
+            || !project.wall_types.iter().enumerate().all(|(i, t)| {
+                t.valid_layers(project.materials.len())
+                    && (50..=1000).contains(&t.width)
+                    && project.check_type_name(Some(i), &t.name).is_ok()
+            })
+            || !crate::grids::valid(&project.grids)
             || !project.sections.iter().all(|s| {
                 unique(s.id) && s.cut.coordinate.unsigned_abs() <= 100000 && positions.insert(s.cut)
             })
             || project.levels.is_empty()
             || project.next_id == 0
             || project.next_id > i64::MAX as u64
-            || !project
-                .levels
-                .iter()
-                .flat_map(|l| &l.walls)
-                .all(|w| unique(w.id) && w.inserts.iter().all(|o| unique(o.id)) && w.valid())
+            || !project.levels.iter().flat_map(|l| &l.walls).all(|w| {
+                unique(w.id)
+                    && w.wall_type.is_none_or(|i| {
+                        project
+                            .wall_types
+                            .get(i)
+                            .is_some_and(|t| t.width == w.width)
+                    })
+                    && w.inserts.iter().all(|o| unique(o.id))
+                    && w.valid()
+            })
             || !project
                 .levels
                 .iter()
@@ -1048,11 +1146,21 @@ impl Project {
         let mut out = String::from(
             "Level,Elevation_m,WallID,Length_m,Width_mm,Height_mm,Gross_volume_m3,Openings,Net_volume_m3,TopLevel,Angle_deg\n",
         );
+        if !self.wall_types.is_empty() {
+            out.pop();
+            out.push_str(",WallType\n");
+        }
         for (level, floor, suffix) in self.schedule_levels(&mut out) {
             for w in &floor.walls {
+                let kind = if self.wall_types.is_empty() {
+                    String::new()
+                } else {
+                    let name = w.wall_type.map_or("", |i| self.wall_types[i].name.as_str());
+                    format!(",\"{}\"", name.replace('"', "\"\""))
+                };
                 writeln!(
                     out,
-                    "{},{},{},{:.2},{},{},{:.4},{},{:.4},{},{:.2}{suffix}",
+                    "{},{},{},{:.2},{},{},{:.4},{},{:.4},{},{:.2}{kind}{suffix}",
                     level + 1,
                     floor.metres(),
                     w.id,
@@ -1100,10 +1208,10 @@ impl Plan {
         let Some(keep) = self.selected else {
             return;
         };
-        let floor = &mut self.project.levels[self.level];
-        let Ok(joined) = floor.joined_wall(keep, remove) else {
+        let Ok(joined) = self.project.join_preview(self.level, keep, remove) else {
             return;
         };
+        let floor = &mut self.project.levels[self.level];
         let other = &floor.walls[remove];
         for anchor in floor.dimensions.iter_mut().flat_map(|d| &mut d.anchors) {
             if let Anchor::Endpoint { wall, end } = anchor
@@ -1198,6 +1306,8 @@ impl Editor {
         change(&mut next);
         if next.project.levels == self.plan.project.levels
             && next.project.grids == self.plan.project.grids
+            && next.project.wall_types == self.plan.project.wall_types
+            && next.project.materials == self.plan.project.materials
             && next.project.sections == self.plan.project.sections
         {
             return;
@@ -1232,7 +1342,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 9);
+        assert_eq!(p.version, 12);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -1359,7 +1469,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 9);
+        assert_eq!(p.version, 12);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -1683,7 +1793,7 @@ fn diagonal_walls_preserve_station_and_dimensions() {
 #[test]
 fn slab_follows_boundaries_and_level_copy() {
     let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
-    assert_eq!(project.version, 9);
+    assert_eq!(project.version, 12);
     assert!(
         project
             .slab_schedule()
@@ -2146,5 +2256,134 @@ mod level_name_tests {
                     .contains(r#"Floor \(A\), "East""#)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod wall_type_tests {
+    use super::*;
+
+    fn sample() -> Project {
+        Project::load(Path::new("examples/wall-types.json")).unwrap()
+    }
+    #[test]
+    fn shared_width_copies_across_floors_and_reverts_in_one_edit() {
+        let mut editor = Editor::default();
+        editor.plan.project = sample();
+        editor.edit(|p| p.add_level(true));
+        editor.edit(|p| p.project.set_width(1, 6, 300));
+        for l in &editor.plan.project.levels {
+            assert_eq!(l.walls[0].width, 200);
+            assert_eq!(l.walls[6].width, 300);
+            assert_eq!(l.walls[7].volume(), 13.5);
+        }
+        editor.history(false);
+        assert_eq!(editor.plan.project.wall_types[0].width, 250);
+        assert_eq!(editor.plan.project.levels[0].walls[7].width, 250);
+        editor.history(true);
+        editor.edit(|p| p.project.wall_types[0].name = "Interior".into());
+        assert_eq!(
+            editor.plan.project.schedule().matches("Interior").count(),
+            4
+        );
+        editor.history(false);
+        assert_eq!(editor.plan.project.wall_types[0].name, "Partition");
+        assert_eq!(editor.plan.project.wall_types[0].width, 300);
+    }
+
+    #[test]
+    fn detaching_preserves_width_and_reassignment_updates_it() {
+        let mut p = sample();
+        p.assign_type(0, 6, None);
+        p.set_width(0, 7, 400);
+        assert_eq!(p.levels[0].walls[6].width, 250);
+        p.assign_type(0, 6, Some(0));
+        assert_eq!(p.levels[0].walls[6].width, 400);
+        p.create_type(0, 6, "Core, \"A\"".into());
+        p.levels[0].name = Some("Lobby".into());
+        assert!(p.schedule().contains("\"Core, \"\"A\"\"\",\"Lobby\""));
+        assert_eq!(
+            Project::decode(&serde_json::to_vec(&p).unwrap()).unwrap(),
+            p
+        );
+    }
+
+    #[test]
+    fn invalid_type_metadata_is_rejected() {
+        let mut p = sample();
+        for name in [
+            "",
+            "partition",
+            "=bad",
+            "Trailing ",
+            "012345678901234567890",
+        ] {
+            assert!(p.check_type_name(None, name).is_err());
+        }
+        let invalid = |p: &Project| Project::decode(&serde_json::to_vec(p).unwrap()).is_err();
+        p.levels[0].walls[6].wall_type = Some(99);
+        assert!(invalid(&p));
+        p.levels[0].walls[6].wall_type = Some(0);
+        p.wall_types[0].width = 150;
+        assert!(invalid(&p));
+        p.wall_types[0].width = 250;
+        p.wall_types.push(p.wall_types[0].clone());
+        assert!(invalid(&p));
+    }
+
+    #[test]
+    fn split_inherits_type_and_join_requires_same_type() {
+        let mut plan = Plan::default();
+        plan.project
+            .append_wall(0, Wall::between([0, 0], [80, 0]).unwrap());
+        plan.project.create_type(0, 0, "Core".into());
+        plan.selected = Some(0);
+        plan.split_selected([40, 0]);
+        assert_eq!(
+            plan.project.levels[0].joined_wall(0, 1).unwrap().wall_type,
+            Some(0)
+        );
+        plan.project.assign_type(0, 1, None);
+        assert!(plan.project.levels[0].joined_wall(0, 1).is_err());
+    }
+
+    #[test]
+    fn chained_walls_can_switch_types_without_retroactive_changes() {
+        let mut editor = Editor::default();
+        editor.plan.project = sample();
+        for (i, kind) in [Some(0), None, Some(0)].into_iter().enumerate() {
+            let x = i as i32 * 40;
+            let wall = editor
+                .plan
+                .project
+                .new_wall([x, 200], [x + 40, 200], kind)
+                .unwrap();
+            editor.edit(|p| p.project.append_wall(0, wall));
+        }
+        assert_eq!(
+            editor.walls()[8..]
+                .iter()
+                .map(|w| w.width)
+                .collect::<Vec<_>>(),
+            vec![250, 200, 250]
+        );
+        editor.history(false);
+        assert_eq!(editor.walls().last().unwrap().wall_type, None);
+        editor.history(true);
+        assert_eq!(editor.walls().last().unwrap().wall_type, Some(0));
+        assert!(
+            editor
+                .plan
+                .project
+                .new_wall([0, 0], [0, 0], Some(0))
+                .is_none()
+        );
+        assert!(
+            editor
+                .plan
+                .project
+                .new_wall([0, 0], [10, 0], Some(1))
+                .is_none()
+        );
     }
 }

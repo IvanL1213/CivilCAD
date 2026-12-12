@@ -2,7 +2,6 @@
 //! so a partition crossing a host does not change host or opening IDs.
 use crate::model::{Project, Wall, XY};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write;
 
 type Node = [i64; 2];
 type Point = [f64; 2];
@@ -342,53 +341,10 @@ impl Assignments {
 }
 
 pub fn schedule(project: &Project) -> String {
-    let named = project.levels.iter().any(|l| !l.tags.is_empty());
-    let mut out = "Level,Elevation_m,Room,CentrelineArea_m2,CentrelinePerimeter_m".to_string();
-    if named {
-        out.push_str(",RoomNumber,RoomName,Status");
-    }
-    out.push('\n');
-    for (level, floor, suffix) in project.schedule_levels(&mut out) {
-        let rooms = detect(&floor.walls);
-        let assignments = Assignments::new(&rooms, &floor.tags);
-        let fields = |index: usize, status: &str| {
-            let tag = &floor.tags[index];
-            format!(
-                ",{},\"{}\",{}",
-                tag.number,
-                tag.name.replace('"', "\"\""),
-                status
-            )
-        };
-        for (i, r) in rooms.iter().enumerate() {
-            let data = if named {
-                assignments.slots[i].map_or_else(|| ",,,Unnamed".into(), |j| fields(j, "Placed"))
-            } else {
-                String::new()
-            };
-            writeln!(
-                out,
-                "{},{},{},{:.3},{:.3}{data}{suffix}",
-                level + 1,
-                floor.metres(),
-                i + 1,
-                r.area,
-                r.perimeter()
-            )
-            .unwrap();
-        }
-        for j in assignments.unresolved {
-            writeln!(
-                out,
-                "{},{},,,{}{suffix}",
-                level + 1,
-                floor.metres(),
-                fields(j, "Review")
-            )
-            .unwrap();
-        }
-    }
-    out
+    crate::schedule::csv(
+        project,
+        &crate::schedule::Options::default().rows(project, 0),
+    )
 }
 
 #[derive(Default)]
@@ -522,7 +478,7 @@ mod tag_tests {
         assert_eq!(labels.unresolved, [0, 1]);
         assert_eq!(labels.conflict.iter().filter(|&&c| c).count(), 1);
         let csv = schedule(&e.plan.project);
-        assert_eq!(csv.matches(",Review").count(), 2);
+        assert_eq!(csv.matches(",Review").count(), 3);
         assert_eq!(
             csv.lines()
                 .skip(1)
