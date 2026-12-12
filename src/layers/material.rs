@@ -20,7 +20,7 @@ impl Layers {
             .child(
                 div()
                     .text_color(cx.theme().muted_foreground)
-                    .child("TYPE MATERIAL"),
+                    .child("CORE MATERIAL"),
             )
             .child(
                 Button::new("material")
@@ -55,13 +55,23 @@ impl Layers {
                     panel = panel.child(*reason);
                 }
             }
-            return panel.child(
-                Button::new("apply-material")
+            for assign in [true, false] {
+                if !assign && index.is_some() {
+                    break;
+                }
+                let result = result.clone();
+                panel = panel.child(
+                    Button::new(if assign {
+                        "apply-material"
+                    } else {
+                        "store-material"
+                    })
                     .small()
-                    .primary()
                     .disabled(result.is_err())
                     .label(if index.is_some() {
                         "Update all types"
+                    } else if !assign {
+                        "Add to library only"
                     } else {
                         "Create and assign"
                     })
@@ -73,8 +83,10 @@ impl Layers {
                                 if let Some(k) = index {
                                     project.materials[k] = m.clone();
                                 } else {
-                                    project.wall_types[kind].material =
-                                        Some(project.materials.len());
+                                    if assign {
+                                        project.wall_types[kind].material =
+                                            Some(project.materials.len());
+                                    }
                                     project.materials.push(m.clone());
                                 }
                             });
@@ -84,7 +96,9 @@ impl Layers {
                         this.material_menu = None;
                         this.material_form = None;
                     })),
-            );
+                );
+            }
+            return panel;
         }
         panel = panel.child("Applies to all walls of this type");
         for choice in std::iter::once(None).chain((0..project.materials.len()).map(Some)) {

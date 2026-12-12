@@ -1,4 +1,4 @@
-//! Single-material wall types. Unassigned walls still contribute to volume.
+//! Material takeoffs. Unassigned walls still contribute to volume.
 use crate::model::Project;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt::Write};
@@ -74,11 +74,23 @@ impl Project {
     pub fn takeoff(&self, level: usize) -> BTreeMap<Option<usize>, Quantity> {
         let mut rows = BTreeMap::<_, Quantity>::new();
         for w in &self.levels[level].walls {
-            let key = w.wall_type.and_then(|k| self.wall_types[k].material);
-            let q = rows.entry(key).or_default();
-            q.count += 1;
-            q.gross += f64::from(w.volume());
-            q.net += f64::from(w.net_volume());
+            let mut widths = BTreeMap::<Option<usize>, u16>::new();
+            if let Some(k) = w.wall_type {
+                let t = &self.wall_types[k];
+                widths.insert(t.material, t.core());
+                for layer in &t.layers {
+                    *widths.entry(layer.material).or_default() += layer.width;
+                }
+            } else {
+                widths.insert(None, w.width);
+            }
+            for (key, width) in widths {
+                let fraction = f64::from(width) / f64::from(w.width);
+                let q = rows.entry(key).or_default();
+                q.count += 1;
+                q.gross += f64::from(w.volume()) * fraction;
+                q.net += f64::from(w.net_volume()) * fraction;
+            }
         }
         rows
     }

@@ -27,7 +27,7 @@ struct Drawing {
     tags: Vec<(Pt, String, f64)>,
 }
 impl Drawing {
-    fn plan(floor: &Level) -> Self {
+    fn plan(floor: &Level, project: &Project) -> Self {
         let mut d = Self {
             paths: vec![],
             tags: vec![],
@@ -38,6 +38,13 @@ impl Drawing {
             let (u, n) = axes(a, b);
             let thickness = w.width as f64 / 1000.;
             d.paths.push((vec![a, b], thickness, INK));
+            if let Some(k) = w.wall_type {
+                for offset in project.wall_types[k].interfaces() {
+                    let d_m = f64::from(offset) / 1000.;
+                    d.paths
+                        .push((vec![plus(a, n, d_m), plus(b, n, d_m)], 0.003, WHITE));
+                }
+            }
             for o in &w.inserts {
                 let half = o.width as f64 / 2000.;
                 let center = plus(a, u, o.offset as f64 / 1000.);
@@ -158,7 +165,7 @@ fn standard_scale(need: f64) -> u32 {
 }
 fn page(project: &Project, index: usize, count: usize) -> String {
     let floor = &project.levels[index];
-    let drawing = Drawing::plan(floor);
+    let drawing = Drawing::plan(floor, project);
     let (center, scale) = drawing.frame(&project.grids);
     let unit = 1000. / scale as f64;
     let place = |[x, y]: Pt| [210. + (x - center[0]) * unit, 164. + (y - center[1]) * unit];
@@ -673,7 +680,7 @@ mod tests {
     #[test]
     fn annotations_fit_the_scaled_drawing_frame() {
         let p = Project::load(std::path::Path::new("examples/dimensions.json")).unwrap();
-        let drawing = Drawing::plan(&p.levels[0]);
+        let drawing = Drawing::plan(&p.levels[0], &p);
         let (center, scale) = drawing.frame(&[]);
         assert_eq!(scale, 75);
         for (path, width, _) in drawing.paths {
