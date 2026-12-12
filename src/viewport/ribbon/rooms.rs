@@ -110,24 +110,36 @@ pub(super) fn rooms(v: &Viewport, mut r: El) -> El {
                 && rooms[i].label.1 > 0.
         })
         .map(|i| rooms[i].label.0);
-    for &k in &assigned.unresolved {
-        let mut a = line();
+    if !assigned.unresolved.is_empty() {
+        let i = v.ui.unresolved_index.min(assigned.unresolved.len() - 1);
+        let k = assigned.unresolved[i];
+        let labels = assigned
+            .unresolved
+            .iter()
+            .map(|&i| l.tags[i].title())
+            .collect();
+        let mut a = line().child(picker("label-picker", labels, Some(i), "Label", |s, i| {
+            s.ui.unresolved_index = i
+        }));
         if let Some(point) = destination {
             a = a.child(action("Assign here", move |s| {
                 s.editor
                     .edit(|p| p.project.levels[p.level].tags[k].point = point)
             }))
         }
-        r = r.child(group(
-            format!("Review · {}", l.tags[k].title()),
-            a.child(remove_tag(k, "Remove")),
-        ))
+        r = r.child(group("Unassigned labels", a.child(remove_tag(k, "Remove"))))
     }
-    for (i, room) in rooms.iter().enumerate() {
+    if !rooms.is_empty() {
+        let labels = rooms
+            .iter()
+            .enumerate()
+            .map(|(i, room)| format!("{} · {:.2} m²", assigned.title(&l.tags, i), room.area))
+            .collect();
         r = r.child(group(
-            format!("{:.2} m² · {:.2} m perimeter", room.area, room.perimeter()),
-            button(assigned.title(&l.tags, i), v.room == Some(i), true)
-                .on_press(move |s: &mut Viewport| s.room = Some(i)),
+            "Selected room",
+            picker("room-picker", labels, v.room, "Choose room", |s, i| {
+                s.room = Some(i)
+            }),
         ))
     }
     r

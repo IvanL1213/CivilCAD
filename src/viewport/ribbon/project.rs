@@ -21,21 +21,29 @@ pub(super) fn levels(v: &Viewport, mut r: El) -> El {
     let p = &v.editor.plan;
     let project = &p.project;
     let current = &project.levels[p.level];
-    let mut floors = line();
-    for (i, l) in project.levels.iter().enumerate() {
-        floors = floors.child(
-            button(l.title(i), i == p.level, true)
-                .key(format!("level-{i}"))
-                .on_press(move |s: &mut Viewport| {
+    r = r.child(group(
+        "Active level",
+        picker(
+            "active-level",
+            project
+                .levels
+                .iter()
+                .enumerate()
+                .map(|(i, l)| l.title(i))
+                .collect(),
+            Some(p.level),
+            "Level",
+            |s, i| {
+                if s.editor.plan.level != i {
                     s.switch_floor();
                     s.editor.plan.level = i;
                     if s.isolate_floor && s.direction.is_none() && s.cut.is_none() {
                         s.fit_preview()
                     }
-                }),
-        )
-    }
-    r = r.child(group("Active level", floors));
+                }
+            },
+        ),
+    ));
     if project.levels.len() > 1 {
         let mut reference = line();
         for (label, mode, enabled) in [
@@ -129,123 +137,93 @@ pub(super) fn levels(v: &Viewport, mut r: El) -> El {
 }
 pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
     let p = &v.editor.plan;
-    r = r
-        .child(group(
-            "Dimensions",
-            commands(
-                v,
-                &[
-                    ("d", "Measure"),
-                    ("o", if v.ortho { "Ortho" } else { "Free angle" }),
-                    ("dimension-wall", "Dimension wall"),
-                ],
-            ),
-        ))
-        .child(group(
-            "Reference grids",
-            line()
-                .child(cmd(v, "g", "Grid"))
-                .child(action("Horizontal", |s| s.begin_grid(true, None)))
-                .child(action("Vertical", |s| s.begin_grid(false, None))),
+    let dims = &p.project.levels[p.level].dimensions;
+    r = r.child(group(
+        "Dimensions",
+        commands(v, &[("d", "Measure"), ("dimension-wall", "Dimension wall")]),
+    ));
+    let mut grid = line().child(cmd(v, "g", "Grid"));
+    if let Some(horizontal) = v.grid_mode() {
+        grid = grid.child(picker(
+            "grid-direction",
+            vec!["Vertical".into(), "Horizontal".into()],
+            Some(usize::from(horizontal)),
+            "Orientation",
+            |s, i| s.begin_grid(i == 1, None),
         ));
-    for d in &p.project.levels[p.level].dimensions {
-        let id = d.id;
-        let mut a = line();
-        for n in ["Move", "Flip", "Remove"] {
-            a = a.child(action(n, move |s| {
-                if n == "Move" {
-                    s.command("d")
-                }
-                s.edit_dimension(id, n)
-            }))
-        }
-        if let Some(i) = d.wall_index(v.editor.walls()) {
-            a = a.child(action("Set length", move |s| s.begin_length(i)))
-        }
-        r = r.child(group(
-            format!(
-                "#{id}  ·  {:.3} m",
-                d.length(v.editor.walls()).unwrap_or_default()
-            ),
-            a,
-        ))
     }
-    for &g in &p.project.grids {
-        r = r.child(group(
-            format!("{}  ·  {:+.1} m", g.label(), g.coordinate as f32 / 10.),
-            line()
-                .child(action("Move", move |s| s.begin_grid(g.horizontal, Some(g))))
-                .child(action("Remove", move |s| {
-                    s.cancel();
-                    s.editor.edit(|p| p.project.grids.retain(|a| *a != g))
-                })),
-        ))
+    r = r.child(group("Reference", grid));
+    let axes = &p.project.grids;
+    let labels = dims
+        .iter()
+        .map(|d| {
+            format!(
+                "Dimension #{} · {:.3} m",
+                d.id,
+                d.length(v.editor.walls()).unwrap_or_default()
+            )
+        })
+        .chain(
+            axes.iter()
+                .map(|g| format!("Grid {} · {:+.1} m", g.label(), g.coordinate as f32 / 10.)),
+        )
+        .collect::<Vec<_>>();
+    if !labels.is_empty() {
+        let k = v.ui.annotation_index.min(labels.len() - 1);
+        let mut a = line().child(picker(
+            "annotation-picker",
+            labels,
+            Some(k),
+            "Annotation",
+            |s, i| s.ui.annotation_index = i,
+        ));
+        if let Some(d) = dims.get(k) {
+            let id = d.id;
+            for name in ["Move", "Flip", "Remove"] {
+                a = a.child(action(name, move |s| {
+                    if name == "Move" {
+                        s.command("d")
+                    }
+                    s.edit_dimension(id, name)
+                }))
+            }
+            if let Some(i) = d.wall_index(v.editor.walls()) {
+                a = a.child(action("Set length", move |s| s.begin_length(i)))
+            }
+        } else {
+            let g = axes[k - dims.len()];
+            a = a
+                .child(
+                    action("Move", move |s| s.begin_grid(g.horizontal, Some(g))).key("move-grid"),
+                )
+                .child(
+                    action("Remove", move |s| {
+                        s.cancel();
+                        s.editor.edit(|p| p.project.grids.retain(|x| *x != g))
+                    })
+                    .key("remove-grid"),
+                );
+        }
+        r = r.child(group("Edit annotation", a))
     }
     r
 }
 pub(super) fn views(v: &Viewport, mut r: El) -> El {
+    let side = side(v);
     r = r.child(group(
-        "Navigate",
-        line()
-            .child(cmd(v, "v", "Plan"))
-            .child(cmd(v, "3", "3D"))
-            .child(reset(v)),
-    ));
-    r = orbit(v, r);
-    if v.tool != Tool::Preview {
-        r = r.child(group(
-            "Zoom",
-            action("Fit plan", Viewport::fit_plan).key("fit-plan"),
-        ));
-    }
-    r = r.child(group(
-        "Coordination",
+        "Vertical views",
         line()
             .child(
-                button("Review model", v.tool == Tool::Review, true)
-                    .key("review-model")
-                    .on_press(|s: &mut Viewport| {
-                        let open = s.tool != Tool::Review;
-                        s.cancel();
-                        if open {
-                            s.tool = Tool::Review
-                        }
-                    }),
+                button("Elevation", v.direction.is_some(), true)
+                    .key("elevation")
+                    .on_press(move |s: &mut Viewport| s.show_elevation(side)),
             )
-            .child(cmd(v, "issues", "Issues CSV")),
+            .child(
+                button("Cut section", matches!(v.tool, Tool::Section(_)), true)
+                    .key("cut-section")
+                    .on_press(move |s: &mut Viewport| s.start_section(side)),
+            ),
     ));
-    for section in [false, true] {
-        let mut a = line();
-        for side in crate::elevation::DIRECTIONS {
-            a = a.child(
-                button(
-                    side.name(),
-                    Some(side)
-                        == if section {
-                            v.section_side()
-                        } else {
-                            v.direction
-                        },
-                    true,
-                )
-                .on_press(move |s: &mut Viewport| {
-                    if section {
-                        s.start_section(side)
-                    } else {
-                        s.show_elevation(side)
-                    }
-                }),
-            )
-        }
-        r = r.child(group(
-            if section {
-                "Cut section from"
-            } else {
-                "Elevation"
-            },
-            a,
-        ))
-    }
     let project = &v.editor.plan.project;
     if let Some(cut) = v.cut
         && project.section_id(cut).is_none()
@@ -254,45 +232,41 @@ pub(super) fn views(v: &Viewport, mut r: El) -> El {
             s.editor.edit(|p| p.project.save_section(cut))
         }))
     }
-    for section in &project.sections {
-        let (id, cut) = (section.id, section.cut);
+    let sections = &project.sections;
+    if !sections.is_empty() {
+        let k = v.ui.section_index.min(sections.len() - 1);
+        let (id, cut) = (sections[k].id, sections[k].cut);
+        let labels = sections
+            .iter()
+            .map(|s| format!("S{} · {}", s.id, s.cut.label()))
+            .collect();
         r = r.child(group(
-            cut.label(),
+            "Saved sections",
             line()
-                .child(
-                    action(format!("S{id}"), move |s| s.open_section(cut))
-                        .key(format!("section-{id}")),
-                )
+                .child(picker(
+                    "section-picker",
+                    labels,
+                    Some(k),
+                    "Select section",
+                    |s, i| s.ui.section_index = i,
+                ))
+                .child(action("Open", move |s| s.open_section(cut)).key(format!("section-{id}")))
                 .child(action("Remove", move |s| {
                     s.editor.edit(|p| p.project.sections.retain(|c| c.id != id))
                 })),
-        ))
-    }
-    r
-}
-
-pub(super) fn orbit(v: &Viewport, r: El) -> El {
-    if v.tool != Tool::Preview || v.direction.is_some() || v.cut.is_some() {
-        return r;
-    }
-    let mut controls = line();
-    for (label, step) in [("↶ 90°", 3), ("↷ 90°", 1)] {
-        controls = controls.child(
-            action(label, move |s| {
-                s.turns = (s.turns + step) % 4;
-                s.fit_preview()
-            })
-            .key(format!("orbit-{step}")),
-        );
+        ));
     }
     r.child(group(
-        "3D view",
-        controls.child(
-            button("Active level only", v.isolate_floor, true)
-                .key("isolate-level")
+        "Coordination",
+        line().child(
+            button("Review model", v.tool == Tool::Review, true)
+                .key("review-model")
                 .on_press(|s: &mut Viewport| {
-                    s.isolate_floor = !s.isolate_floor;
-                    s.fit_preview()
+                    let open = s.tool != Tool::Review;
+                    s.cancel();
+                    if open {
+                        s.tool = Tool::Review
+                    }
                 }),
         ),
     ))

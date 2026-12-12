@@ -20,6 +20,11 @@ fn press(rt: &mut Runtime<Viewport>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
     tap(rt, x, y);
 }
+fn pick(rt: &mut Runtime<Viewport>, key: &str, i: usize) {
+    press(rt, key);
+    rt.resolve_popup(Some(&i.to_string())).unwrap();
+    rt.frame(0.02);
+}
 fn key(rt: &mut Runtime<Viewport>, key: Key) {
     rt.key(KeyEvent {
         key,
@@ -210,7 +215,7 @@ fn underlay_is_read_only_and_supports_snapping_and_aligned_copy() {
     let mut rt = workspace("examples/columns.json");
     rt.state.editor.plan.project.grids.clear();
     press(&mut rt, "tab-Levels");
-    press(&mut rt, "level-1");
+    pick(&mut rt, "active-level", 1);
     press(&mut rt, "underlay-Below");
     assert_eq!(rt.state.reference_level(), Some(0));
     let (x, y) = rt.find("drawing").unwrap();
@@ -220,7 +225,7 @@ fn underlay_is_read_only_and_supports_snapping_and_aligned_copy() {
     assert_eq!(rt.state.snap(near), [0, 30]);
     press(&mut rt, "underlay-Off");
     assert_ne!(rt.state.snap(near), [0, 30]);
-    press(&mut rt, "level-0");
+    pick(&mut rt, "active-level", 0);
     tap(&mut rt, x, y - 96.);
     assert!(rt.find("properties").is_some());
     press(&mut rt, "column-copy-above");
@@ -235,6 +240,7 @@ fn underlay_is_read_only_and_supports_snapping_and_aligned_copy() {
 #[test]
 fn column_placement_copy_and_delete() {
     let mut rt = workspace("examples/empty-test.json");
+    press(&mut rt, "tab-Structure");
     press(&mut rt, "cmd-k");
     let (x, y) = rt.find("drawing").unwrap();
     tap(&mut rt, x, y);
@@ -274,7 +280,7 @@ fn fit_plan_centres_remote_columns_without_editing() {
 fn column_schedule_locates_selected_instance_after_sorting() {
     let mut rt = workspace("examples/columns.json");
     press(&mut rt, "tab-Levels");
-    press(&mut rt, "level-1");
+    pick(&mut rt, "active-level", 1);
     press(&mut rt, "tab-Structure");
     press(&mut rt, "column-schedule");
     press(&mut rt, "column-sort-0");
@@ -293,15 +299,15 @@ fn orbit_and_isolation_follow_active_floor_without_changing_model() {
     let before = rt.state.editor.plan.project.clone();
     press(&mut rt, "tab-View");
     press(&mut rt, "cmd-3");
-    press(&mut rt, "orbit-1");
+    pick(&mut rt, "orbit", 1);
     assert_eq!(rt.state.turns, 1);
-    press(&mut rt, "orbit-3");
+    pick(&mut rt, "orbit", 0);
     assert_eq!(rt.state.turns, 0);
     press(&mut rt, "isolate-level");
     assert!(rt.state.isolate_floor);
     assert!(crate::axon::extents(&before, rt.state.axon_view()).is_some());
     press(&mut rt, "tab-Levels");
-    press(&mut rt, "level-1");
+    pick(&mut rt, "active-level", 1);
     assert_eq!(rt.state.editor.plan.level, 1);
     assert!(crate::axon::extents(&before, rt.state.axon_view()).is_none());
     key(&mut rt, Key::Escape);
@@ -344,6 +350,8 @@ fn manual_beam_chain_select_and_export() {
     assert!(rt.find("properties").is_some());
     let dir = std::env::temp_dir().join(format!("civilcad-frame-{}", std::process::id()));
     rt.state.downloads = Some(dir.clone());
+    press(&mut rt, "tab-Export");
+    pick(&mut rt, "csv-picker", 2);
     press(&mut rt, "cmd-beams");
     let csv = std::fs::read_to_string(dir.join("columns.beams.csv")).unwrap();
     assert_eq!(csv.lines().count(), 3);
@@ -353,6 +361,7 @@ fn manual_beam_chain_select_and_export() {
     key(&mut rt, Key::Delete);
     assert_eq!(rt.state.editor.plan.project.levels[0].beams.len(), 1);
 }
+
 #[test]
 fn review_finds_obstructed_window_and_opens_its_host() {
     let mut rt = workspace("examples/openings.json");
@@ -397,7 +406,7 @@ fn export_ribbon_writes_current_ifc_and_review_to_downloads() {
     press(&mut rt, "cmd-ifc");
     let data = std::fs::read_to_string(dir.join("frame.model.ifc")).unwrap();
     assert_eq!(data.matches("=IFCBEAM(").count(), 7);
-    press(&mut rt, "tab-View");
+    pick(&mut rt, "csv-picker", 9);
     press(&mut rt, "cmd-issues");
     assert_eq!(
         std::fs::read_to_string(dir.join("frame.issues.csv")).unwrap(),
@@ -406,11 +415,6 @@ fn export_ribbon_writes_current_ifc_and_review_to_downloads() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-fn pick(rt: &mut Runtime<Viewport>, key: &str, i: usize) {
-    press(rt, key);
-    rt.resolve_popup(Some(&i.to_string())).unwrap();
-    rt.frame(0.02);
-}
 #[test]
 fn foundation_column_subset_preview_finish_and_undo() {
     let mut rt = workspace("examples/columns.json");
@@ -448,7 +452,7 @@ fn foundation_column_subset_preview_finish_and_undo() {
 fn grid_footings_can_be_filtered_cancelled_and_placed_without_columns() {
     let mut rt = workspace("examples/columns.json");
     press(&mut rt, "tab-Levels");
-    press(&mut rt, "level-1");
+    pick(&mut rt, "active-level", 1);
     let before = rt.state.editor.plan.project.clone();
     press(&mut rt, "tab-Structure");
     for cancel in [true, false] {
@@ -492,4 +496,63 @@ fn pad_copy_preserves_dimensions_and_move_preserves_identity() {
     let moved = rt.state.selected_pad().unwrap();
     assert_eq!(copy.id, moved.id);
     assert_eq!(moved.center, [50, 0]);
+}
+
+#[test]
+fn global_controls_persist_and_direction_changes_the_active_view() {
+    let mut rt = workspace("examples/frame.json");
+    let before = rt.state.editor.plan.project.clone();
+    let y = rt.find("cmd-o").unwrap().1;
+    assert!(y > 760.);
+    press(&mut rt, "cmd-o");
+    press(&mut rt, "snaps");
+    for tab in TABS {
+        press(&mut rt, &format!("tab-{tab:?}"));
+        assert_eq!(rt.find("cmd-o").unwrap().1, y);
+        assert!(!rt.state.ortho && !rt.state.snaps);
+    }
+    pick(&mut rt, "direction", 1);
+    press(&mut rt, "tab-View");
+    press(&mut rt, "elevation");
+    assert_eq!(rt.state.direction, Some(Direction::East));
+    pick(&mut rt, "direction", 2);
+    assert_eq!(rt.state.direction, Some(Direction::South));
+    press(&mut rt, "plan");
+    press(&mut rt, "cut-section");
+    assert_eq!(rt.state.section_side(), Some(Direction::South));
+    pick(&mut rt, "direction", 3);
+    assert_eq!(rt.state.section_side(), Some(Direction::West));
+    assert!(before == rt.state.editor.plan.project);
+}
+#[test]
+fn annotation_picker_targets_only_the_chosen_grid() {
+    let mut rt = workspace("examples/frame.json");
+    press(&mut rt, "tab-Annotate");
+    let target = rt.state.editor.plan.project.grids[3];
+    pick(&mut rt, "annotation-picker", 3);
+    press(&mut rt, "remove-grid");
+    let axes = &rt.state.editor.plan.project.grids;
+    assert_eq!(axes.len(), 4);
+    assert!(!axes.contains(&target));
+    press(&mut rt, "cmd-z");
+    assert_eq!(rt.state.editor.plan.project.grids[3], target);
+}
+#[test]
+fn compact_window_keeps_status_and_presets_accessible() {
+    let mut spec = AppSpec::new("CivilCAD", (820., 400.), Viewport::new, view);
+    spec.on_key = Some(keyboard);
+    let mut rt = App::new(spec)
+        .with_state(Viewport::open("examples/columns.json".into()))
+        .headless_runtime((820., 400.), Env::default());
+    rt.frame(0.);
+    for id in ["cmd-o", "direction", "cmd-3", "snaps", "usage", "cmd-s"] {
+        let (x, y) = rt.find(id).unwrap();
+        assert!(x > 0. && x < 820. && y > 0. && y < 400., "{id}: {x}, {y}");
+    }
+    press(&mut rt, "tab-Structure");
+    pick(&mut rt, "column-size", 2);
+    press(&mut rt, "place-grid-columns");
+    assert_eq!(rt.state.column_defaults.depth, 600);
+    assert_eq!(rt.state.column_defaults.width, 300);
+    assert_eq!(rt.state.editor.plan.project.levels[0].columns.len(), 6);
 }

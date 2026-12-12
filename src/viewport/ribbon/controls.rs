@@ -1,0 +1,174 @@
+use super::*;
+
+/// Keep one control in the ribbon regardless of project size. The menu
+/// holds descriptive labels, while the action receives the model index.
+pub(super) fn picker(
+    key: &'static str,
+    labels: Vec<String>,
+    current: Option<usize>,
+    placeholder: &str,
+    select: impl Fn(&mut Viewport, usize) + Copy + 'static,
+) -> El {
+    let selected = current.filter(|&i| i < labels.len());
+    let title = selected.map_or(placeholder, |i| labels[i].as_str());
+    let count = labels.len();
+    let native = rune::popup_menu_supported() || cfg!(test);
+    let suffix = if native { "▾" } else { "›" };
+    let b = button(format!("{title}   {suffix}"), false, count > 0).key(key);
+    if !native {
+        return b.help("Next option").on_press(move |s: &mut Viewport| {
+            if count > 0 {
+                select(s, selected.map_or(0, |i| (i + 1) % count))
+            }
+        });
+    }
+    let menu = rune::PopupMenu::picker(
+        labels
+            .into_iter()
+            .enumerate()
+            .map(|(i, n)| (i.to_string(), n)),
+        &selected.map(|i| i.to_string()).unwrap_or_default(),
+    );
+    b.on_press(move |_: &mut Viewport, tx: &mut Tx| {
+        tx.popup_menu(menu.clone(), key, move |s: &mut Viewport, picked, _| {
+            if let Some(i) = picked
+                .and_then(|id| id.parse::<usize>().ok())
+                .filter(|&i| i < count)
+            {
+                select(s, i)
+            }
+        })
+    })
+}
+pub(super) fn side(v: &Viewport) -> Direction {
+    v.direction
+        .or_else(|| v.section_side())
+        .unwrap_or(crate::elevation::DIRECTIONS[v.ui.side])
+}
+
+fn toggle(
+    key: &'static str,
+    label: &str,
+    active: bool,
+    help: &str,
+    f: impl Fn(&mut Viewport) + 'static,
+) -> El {
+    button(label, active, true)
+        .h(25.)
+        .px(7.)
+        .key(key)
+        .help(help.to_owned())
+        .on_press(f)
+}
+
+pub(super) fn status_controls(v: &Viewport) -> El {
+    let preview = v.tool == Tool::Preview;
+    let axon = preview && v.direction.is_none() && v.cut.is_none();
+    let table = matches!(v.tool, Tool::Schedule | Tool::ColumnSchedule | Tool::Review);
+    let mut row = line().gap(4.);
+    if v.closing || v.ui.form.is_some() {
+        return row;
+    }
+    if table || preview {
+        row = row.child(toggle(
+            "plan",
+            "Plan",
+            false,
+            "Return to plan · Esc",
+            Viewport::cancel,
+        ));
+    }
+    if table {
+        return row;
+    }
+    row = row.child(toggle("cmd-3", "3D", axon, "Axonometric view · 3", |s| {
+        s.command("3")
+    }));
+    if axon {
+        row = row
+            .child(
+                picker(
+                    "orbit",
+                    ["SE", "SW", "NW", "NE"].map(String::from).to_vec(),
+                    Some(v.turns as usize),
+                    "Corner",
+                    |s, i| {
+                        s.turns = i as u8;
+                        s.fit_preview()
+                    },
+                )
+                .h(25.),
+            )
+            .child(toggle(
+                "isolate-level",
+                "Level only",
+                v.isolate_floor,
+                "Show only the current level",
+                |s| {
+                    s.isolate_floor = !s.isolate_floor;
+                    s.fit_preview()
+                },
+            ));
+    } else if v.cut.is_none() {
+        let directions = crate::elevation::DIRECTIONS;
+        let index = directions.iter().position(|&d| d == side(v));
+        row = row.child(
+            picker(
+                "direction",
+                directions.map(|d| d.name().to_owned()).to_vec(),
+                index,
+                "Direction",
+                move |s, i| {
+                    s.ui.side = i;
+                    let d = directions[i];
+                    if s.direction.is_some() && s.direction != Some(d) {
+                        s.show_elevation(d)
+                    } else if matches!(s.tool, Tool::Section(_)) {
+                        s.tool = Tool::Section(d)
+                    }
+                },
+            )
+            .h(25.)
+            .help("Direction for elevations and section cuts"),
+        );
+    }
+    row = row.child(toggle(
+        "fit-plan",
+        "Fit",
+        false,
+        "Frame visible geometry",
+        |s| {
+            if s.tool == Tool::Preview {
+                s.fit_preview()
+            } else {
+                s.fit_plan()
+            }
+        },
+    ));
+    if !preview {
+        row = row
+            .child(toggle(
+                "reset-plan",
+                "Reset",
+                false,
+                "Reset zoom and centre on origin",
+                |s| s.camera = Camera::default(),
+            ))
+            .child(el().size(1., 17.).fill(rgb(0x484848)))
+            .child(toggle(
+                "cmd-o",
+                "Ortho",
+                v.ortho,
+                "Lock drawing and measurement to axes · O",
+                |s| s.command("o"),
+            ))
+            .child(toggle(
+                "snaps",
+                "Snaps",
+                v.snaps,
+                "Attract to elements and reference grids",
+                |s| s.snaps = !s.snaps,
+            ));
+    }
+    row
+}

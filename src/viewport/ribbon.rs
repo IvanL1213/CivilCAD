@@ -3,6 +3,8 @@ use rune::{
     Cursor, Cx, El, Key, KeyEvent, Phase, PointerButton, TextEdit, TextStyle, Tx, col, el, row,
     text, text_input,
 };
+mod controls;
+use controls::*;
 mod footings;
 mod icons;
 mod project;
@@ -40,10 +42,19 @@ pub(super) struct Ribbon {
     second: TextEdit,
     search: TextEdit,
     column_sort: (usize, bool),
+    side: usize,
+    annotation_index: usize,
+    csv_index: usize,
+    sheet_index: usize,
+    section_index: usize,
+    layer_index: usize,
+    quantity_index: usize,
+    unresolved_index: usize,
 }
 const HEADER: f32 = 42.;
 const RIBBON: f32 = 84.;
 const STATUS: f32 = 28.;
+const FOOTER: f32 = 35.;
 const INK: u32 = 0xededed;
 const MUTED: u32 = 0xacacac;
 const WHITE: u32 = 0xffffff;
@@ -157,6 +168,8 @@ fn cmd(v: &Viewport, key: &'static str, label: &'static str) -> El {
     let enabled = (!needs_wall
         || v.editor.plan.selected.is_some()
         || column_action
+        || v.selected_pad()
+            .is_some_and(|f| key == "c" || key == "m" && f.host.is_none())
         || key == "delete" && (v.editor.plan.beam.is_some() || v.editor.plan.footing.is_some()))
         && match key {
             "section" => v.cut.is_some(),
@@ -167,6 +180,8 @@ fn cmd(v: &Viewport, key: &'static str, label: &'static str) -> El {
         (key, v.tool),
         ("v", Tool::Select)
             | ("w", Tool::Wall)
+            | ("c", Tool::PadTransform { copy: true })
+            | ("m", Tool::PadTransform { copy: false })
             | ("footing", Tool::Footing)
             | ("b", Tool::Beam(_))
             | ("k", Tool::Column(Placement::New))
@@ -197,32 +212,13 @@ fn commands(v: &Viewport, items: &[(&'static str, &'static str)]) -> El {
         .iter()
         .fold(line(), |r, &(k, n)| r.child(cmd(v, k, n)))
 }
-fn reset(v: &Viewport) -> El {
-    tool_button(
-        "reset",
-        if v.tool == Tool::Preview {
-            "Fit building"
-        } else {
-            "Reset view"
-        },
-        false,
-        true,
-    )
-    .on_press(|s: &mut Viewport| {
-        if s.tool == Tool::Preview {
-            s.fit_preview()
-        } else {
-            s.camera = Camera::default()
-        }
-    })
-}
 fn tools(v: &Viewport) -> El {
     let r = strip(format!(
         "tools-{}-{:?}-{}-{}",
         match v.tool {
             Tool::Schedule => "rooms",
+            Tool::PadBatch { .. } => "pad-targets",
             Tool::Footing => "footing",
-            Tool::PadBatch { .. } => "batch",
             Tool::Review => "review",
             Tool::ColumnSchedule => "columns",
             Tool::Preview if v.direction.is_none() && v.cut.is_none() => "axon",
@@ -262,63 +258,74 @@ fn tools(v: &Viewport) -> El {
         }
         Structure => structure::tools(v, r),
         Draw => {
-            let mut r = r
-                .child(group(
-                    "Build",
+            let types = &v.editor.plan.project.wall_types;
+            let mut r = r.child(group(
+                "Architecture",
+                commands(v, &[("w", "Wall"), ("door", "Door"), ("window", "Window")]),
+            ));
+            if !types.is_empty() {
+                let labels = std::iter::once("Independent · 200 mm".to_owned())
+                    .chain(types.iter().map(|t| format!("{} · {} mm", t.name, t.width)))
+                    .collect();
+                r = r.child(group(
+                    "New wall type",
+                    picker(
+                        "wall-preset",
+                        labels,
+                        Some(v.drawing_type.map_or(0, |i| i + 1)),
+                        "Wall type",
+                        |s, i| {
+                            if s.tool != Tool::Wall {
+                                s.command("w")
+                            }
+                            s.drawing_type = i.checked_sub(1);
+                        },
+                    ),
+                ));
+            }
+            if v.editor.plan.selected.is_none()
+                && v.tool == Tool::Select
+                && !v.editor.walls().is_empty()
+            {
+                r = r.child(caption(
+                    "  Select a wall to place a door or window",
+                    13.,
+                    MUTED,
+                ))
+            }
+            r
+        }
+        Modify => {
+            let p = &v.editor.plan;
+            let mut r = if p.column.is_some() {
+                r.child(group(
+                    "Column",
                     commands(
                         v,
                         &[
-                            ("v", "Select"),
-                            ("w", "Wall"),
-                            ("k", "Column"),
-                            ("door", "+ Door"),
-                            ("window", "+ Window"),
+                            ("m", "Move"),
+                            ("c", "Copy"),
+                            ("r", "Rotate 90°"),
+                            ("delete", "Delete"),
                         ],
                     ),
                 ))
-                .child(group(
-                    "Drafting",
-                    commands(
-                        v,
-                        &[
-                            ("o", if v.ortho { "Ortho" } else { "Free angle" }),
-                            ("g", "Grid"),
-                            ("d", "Measure"),
-                        ],
-                    ),
-                ));
-            if v.tool == Tool::Wall && !v.editor.plan.project.wall_types.is_empty() {
-                let label = v.drawing_type.map_or("Independent · 200 mm".into(), |i| {
-                    let t = &v.editor.plan.project.wall_types[i];
-                    format!("{} · {} mm", t.name, t.width)
-                });
-                r = r.child(group("Wall type · T", action(label, |s| s.command("t"))))
-            }
-            orbit(
-                v,
+            } else if p.footing.is_some() {
                 r.child(group(
-                    "Navigate",
-                    line().child(cmd(v, "3", "3D")).child(reset(v)),
-                )),
-            )
-        }
-        Modify => {
-            let mut r = r
-                .child(group(
+                    "Footing",
+                    commands(v, &[("m", "Move"), ("c", "Copy"), ("delete", "Delete")]),
+                ))
+            } else if p.beam.is_some() {
+                r.child(group("Beam", cmd(v, "delete", "Delete")))
+            } else {
+                r.child(group(
                     "Transform",
                     commands(
                         v,
                         &[
                             ("m", "Move"),
                             ("c", "Copy"),
-                            (
-                                "r",
-                                if v.editor.plan.column.is_some() {
-                                    "Rotate"
-                                } else {
-                                    "Resize"
-                                },
-                            ),
+                            ("r", "Resize"),
                             ("p", "Offset"),
                         ],
                     ),
@@ -335,7 +342,8 @@ fn tools(v: &Viewport) -> El {
                             ("delete", "Delete"),
                         ],
                     ),
-                ));
+                ))
+            };
             if let Tool::Offset { right, openings } = v.tool {
                 for (k, n) in [
                     (
@@ -372,7 +380,7 @@ fn tools(v: &Viewport) -> El {
                 && v.editor.plan.beam.is_none()
                 && v.editor.plan.footing.is_none()
             {
-                r = r.child(caption("  Select a wall to edit", 13., MUTED))
+                r = r.child(caption("  Select an element to edit", 13., MUTED))
             }
             r
         }
@@ -381,37 +389,54 @@ fn tools(v: &Viewport) -> El {
         Annotate => annotations(v, r),
         View => views(v, r),
         Rooms => rooms(v, r),
-        Export => r
-            .child(group("BIM exchange", cmd(v, "ifc", "IFC4 model")))
-            .child(group(
-                "Schedules · CSV",
-                commands(
-                    v,
-                    &[
-                        ("csv", "Walls"),
-                        ("columns", "Columns"),
-                        ("beams", "Beams"),
-                        ("footings", "Footings"),
-                        ("openings", "Openings"),
-                        ("materials", "Materials"),
-                        ("room-csv", "Rooms"),
-                        ("slabs", "Slabs"),
-                        ("dim-csv", "Dimensions"),
-                    ],
-                ),
-            ))
-            .child(group(
-                "A3 sheets · PDF",
-                commands(
-                    v,
-                    &[
-                        ("plans", "Plans"),
-                        ("elevations", "Elevations"),
-                        ("section", "Current section"),
-                        ("sections", "Saved sections"),
-                    ],
-                ),
-            )),
+        Export => {
+            let schedules = [
+                ("csv", "Walls"),
+                ("columns", "Columns"),
+                ("beams", "Beams"),
+                ("footings", "Footings"),
+                ("openings", "Openings"),
+                ("materials", "Materials"),
+                ("room-csv", "Rooms"),
+                ("slabs", "Slabs"),
+                ("dim-csv", "Dimensions"),
+                ("issues", "Model issues"),
+            ];
+            let sheets = [
+                ("plans", "Plans"),
+                ("elevations", "Elevations"),
+                ("section", "Current section"),
+                ("sections", "Saved sections"),
+            ];
+            let csv = v.ui.csv_index;
+            let pdf = v.ui.sheet_index;
+            r.child(group("BIM exchange", cmd(v, "ifc", "IFC4 model")))
+                .child(group(
+                    "Schedule",
+                    line()
+                        .child(picker(
+                            "csv-picker",
+                            schedules.map(|(_, n)| n.into()).to_vec(),
+                            Some(csv),
+                            "Schedule",
+                            |s, i| s.ui.csv_index = i,
+                        ))
+                        .child(cmd(v, schedules[csv].0, "Export CSV")),
+                ))
+                .child(group(
+                    "A3 sheets",
+                    line()
+                        .child(picker(
+                            "sheet-picker",
+                            sheets.map(|(_, n)| n.into()).to_vec(),
+                            Some(pdf),
+                            "Sheet set",
+                            |s, i| s.ui.sheet_index = i,
+                        ))
+                        .child(cmd(v, sheets[pdf].0, "Export PDF")),
+                ))
+                .child(caption("  Saves to Downloads", 13., MUTED))
+        }
     }
 }
 pub fn keyboard(v: &mut Viewport, e: &KeyEvent, tx: &mut Tx) -> bool {
@@ -510,7 +535,21 @@ fn interactive(canvas: El) -> El {
         })
 }
 fn quick_actions(dirty: bool) -> El {
-    let mut actions = line();
+    let mut actions = line()
+        .child(
+            el().key("cmd-v")
+                .role("button")
+                .label("Select")
+                .help("Select · V or Esc")
+                .size(32., 32.)
+                .center()
+                .radius(5.)
+                .hover(rgb(0x333333))
+                .cursor(Cursor::Pointer)
+                .child(rune::icon(icons::symbol("v").unwrap(), 18.).color(rgb(INK)))
+                .on_press(|s: &mut Viewport| s.cancel()),
+        )
+        .child(el().size(1., 18.).fill(rgb(0x393939)));
     for (key, name) in [("z", "Undo"), ("y", "Redo"), ("s", "Save")] {
         let mut b = el()
             .key(format!("cmd-{key}"))
@@ -590,7 +629,7 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
     } else {
         v.bounds.set(Bounds {
             origin: Point::ZERO,
-            size: size(drawing_width, h - HEADER - RIBBON - 2. * STATUS),
+            size: size(drawing_width, h - HEADER - RIBBON - STATUS - FOOTER),
         });
         let (canvas, hint, coords) = v.scene();
         (
@@ -634,27 +673,36 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
     if let Some(sidebar) = sidebar {
         workspace = workspace.child(sidebar)
     }
+    let path = v.path.display().to_string();
     let footer = line()
-        .h(STATUS)
-        .px(14.)
-        .gap(18.)
-        .child(caption(coords, 12., INK))
+        .h(FOOTER)
+        .px(12.)
+        .gap(if compact { 6. } else { 12. })
+        .child(status_controls(v))
         .child(caption(
             format!("{:.0}%", v.camera.scale / INITIAL_SCALE * 100.),
             12.,
             WHITE,
         ))
+        .child(caption(coords, 12., INK).truncate().shrink())
         .child(
-            caption(v.path.display().to_string(), 12., MUTED)
-                .truncate()
-                .grow(1.)
-                .shrink(),
-        )
-        .child(
-            caption(&v.message, 12., INK)
-                .truncate()
-                .shrink()
-                .help(v.message.clone()),
+            caption(
+                if v.message.is_empty() || v.message == "Opened" {
+                    v.path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_string()
+                } else {
+                    v.message.clone()
+                },
+                12.,
+                MUTED,
+            )
+            .truncate()
+            .grow(1.)
+            .shrink()
+            .help(format!("{}  {}", v.message, path)),
         )
         .child(
             caption(
@@ -696,43 +744,3 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
 
 #[cfg(test)]
 mod tests;
-/// Keep one control in the ribbon regardless of project size. The menu
-/// holds descriptive labels, while the action receives the model index.
-pub(super) fn picker(
-    key: &'static str,
-    labels: Vec<String>,
-    current: Option<usize>,
-    placeholder: &str,
-    select: impl Fn(&mut Viewport, usize) + Copy + 'static,
-) -> El {
-    let selected = current.filter(|&i| i < labels.len());
-    let title = selected.map_or(placeholder, |i| labels[i].as_str());
-    let count = labels.len();
-    let native = rune::popup_menu_supported() || cfg!(test);
-    let suffix = if native { "▾" } else { "›" };
-    let b = button(format!("{title}   {suffix}"), false, count > 0).key(key);
-    if !native {
-        return b.help("Next option").on_press(move |s: &mut Viewport| {
-            if count > 0 {
-                select(s, selected.map_or(0, |i| (i + 1) % count))
-            }
-        });
-    }
-    let menu = rune::PopupMenu::picker(
-        labels
-            .into_iter()
-            .enumerate()
-            .map(|(i, n)| (i.to_string(), n)),
-        &selected.map(|i| i.to_string()).unwrap_or_default(),
-    );
-    b.on_press(move |_: &mut Viewport, tx: &mut Tx| {
-        tx.popup_menu(menu.clone(), key, move |s: &mut Viewport, picked, _| {
-            if let Some(i) = picked
-                .and_then(|id| id.parse::<usize>().ok())
-                .filter(|&i| i < count)
-            {
-                select(s, i)
-            }
-        })
-    })
-}

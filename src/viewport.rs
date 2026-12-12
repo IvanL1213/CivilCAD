@@ -81,7 +81,7 @@ pub struct Viewport {
     drag: Option<Point>,
     space_held: bool,
     ortho: bool,
-
+    snaps: bool,
     pub editor: Editor,
     tool: Tool,
     underlay: Option<Underlay>,
@@ -163,6 +163,7 @@ impl Viewport {
             drag: None,
             space_held: false,
             ortho: true,
+            snaps: true,
         }
     }
 
@@ -446,8 +447,8 @@ impl Viewport {
         snap_point(
             self.world(at),
             self.camera.scale,
-            targets,
-            if self.grid_mode().is_some() {
+            targets.take(if self.snaps { usize::MAX } else { 0 }),
+            if !self.snaps || self.grid_mode().is_some() {
                 &[]
             } else {
                 &self.editor.plan.project.grids
