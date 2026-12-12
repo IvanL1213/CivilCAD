@@ -89,6 +89,14 @@ Open `examples/rooms.json` and choose **Rooms** below the elevation controls. Cl
 
 Measurements follow wall centrelines and include wall thickness up to that line. They do not represent clear floor area. Closed loops, crossing partitions, T-junctions and nested loops are detected on each level. Openings do not break boundaries. Gaps between wall endpoints can prevent detection. Room numbers are regenerated from geometry and may change after edits.
 
+## Name and number rooms
+
+Open `examples/named-rooms.json`, choose **Rooms**, and select a space. Use **Name room** or **Edit room**, enter a room number and a name, then choose **Apply**. **Clear** removes the label while keeping the boundaries. Numbers are unique per level and accept up to 10 letters, digits, dots, hyphens or underscores, starting with a letter or digit. Names accept up to 24 printable ASCII characters and cannot start with =, +, - or @.
+
+Each label is associated with a point inside its room. When walls change, the label follows the room enclosing that point. Check labels after moving or splitting boundaries. If a point lands on a boundary, loses its enclosure or shares one room with another label, the label appears under **Rooms to review**. Restore the boundary, remove the unused label, or select an unnamed room and choose **Assign here**.
+
+Room names and numbers appear on plan tags where space allows and in the room CSV. Records marked **Review** have blank quantities so the total area is counted only once. Copying a level also copies its labels.
+
 ## Create a floor slab
 
 Choose **+ Slab under all rooms** to add a 200 mm slab with its top at the active level elevation. The slab covers every enclosed centreline region on the level, including enclosed inner loops. Its area updates when walls move. Adjust thickness in 25 mm steps from 50 to 1,000 mm. **Slab CSV** lists the project’s slabs, elevations, areas and volumes. If no closed region remains, the slab stays in the project with zero area and a boundary warning. Closing the plan restores its geometry.
@@ -123,7 +131,7 @@ Select a wall and choose **Extend to next level**, or use **Extend all to next l
 
 Wall schedules report the base elevation in metres and the top level for linked walls. Opening schedules include both the host level elevation and the absolute bottom of each opening in metres. Sill height remains relative to the host level in millimetres.
 
-**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Saving writes version 8 with optional level names. Keep a separate copy if you need to open a project in an earlier build.
+**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Version 8 files retain optional level names. Saving writes version 9 with room labels. Keep a separate copy if you need to open a project in an earlier build.
 
 Undo (Z), redo (Y) and save (S) work while the drawing has focus. Undo retains up to 100 edits per session. Gross wall quantities count each segment independently, including overlaps. The fixed-angle 3D preview sorts solids approximately and can show incorrect occlusion. CivilCAD uses its own JSON format and cannot open RVT files.
 

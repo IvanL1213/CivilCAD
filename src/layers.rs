@@ -15,7 +15,16 @@ use gpui_kit::{
 };
 use gpui_kit::{Entity, InteractiveElement, StatefulInteractiveElement};
 
+use crate::rooms::{Assignments, Tag};
+struct TagEditor {
+    level: usize,
+    room: usize,
+    number: Entity<InputState>,
+    name: Entity<InputState>,
+}
+
 pub struct Layers {
+    tag_editor: Option<TagEditor>,
     focus: FocusHandle,
     view: Entity<Viewport>,
     expanded: Option<u64>,
@@ -23,6 +32,17 @@ pub struct Layers {
 }
 
 impl Layers {
+    fn remove_tag(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.tag_editor = None;
+        self.view.update(cx, |v, cx| {
+            v.editor.edit(|p| {
+                p.project.levels[p.level].tags.remove(index);
+            });
+            v.focus_handle(cx).focus(window, cx);
+            cx.notify();
+        });
+    }
+
     fn finish_name(&mut self, action: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some((index, input)) = &self.naming else {
             return;
@@ -80,6 +100,7 @@ impl Layers {
             view,
             expanded: None,
             naming: None,
+            tag_editor: None,
         }
     }
 }
@@ -449,6 +470,187 @@ impl Render for Layers {
                 })
             })),
         );
+        if !view.viewing_rooms()
+            || self
+                .tag_editor
+                .as_ref()
+                .is_some_and(|edit| edit.level != p.level || Some(edit.room) != view.room)
+        {
+            self.tag_editor = None;
+        }
+        if view.viewing_rooms() {
+            let assigned = Assignments::new(&rooms, &current.tags);
+            if let Some(i) = view.room.filter(|i| *i < rooms.len()) {
+                let slot = assigned.slots[i];
+                let point = rooms[i].label.0;
+                levels = levels
+                    .child(heading("ROOM DETAILS"))
+                    .child(row("Area", format!("{:.2} m²", rooms[i].area)));
+                if assigned.conflict[i] {
+                    levels = levels.child("Multiple labels in this room. Resolve them below.");
+                } else if rooms[i].label.1 <= 0. {
+                    levels = levels.child("No interior label point found.");
+                } else if let Some(edit) = &self.tag_editor {
+                    let tag = Tag {
+                        point,
+                        number: edit.number.read(cx).value().trim().to_owned(),
+                        name: edit.name.read(cx).value().trim().to_owned(),
+                    };
+                    let mut error = tag.check().err();
+                    if current
+                        .tags
+                        .iter()
+                        .enumerate()
+                        .any(|(k, t)| Some(k) != slot && t.number.eq_ignore_ascii_case(&tag.number))
+                    {
+                        error = Some("Number already used on this level");
+                    }
+                    levels = levels
+                        .child(Input::new(&edit.number).small())
+                        .child(Input::new(&edit.name).small());
+                    if let Some(msg) = error {
+                        levels =
+                            levels.child(div().text_color(cx.theme().muted_foreground).child(msg));
+                    }
+                    let mut buttons = div().flex().gap_1();
+                    for action in ["Apply", "Cancel"] {
+                        let value = tag.clone();
+                        buttons = buttons.child(
+                            Button::new(format!("room-tag-{action}"))
+                                .small()
+                                .label(action)
+                                .disabled(action == "Apply" && error.is_some())
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if action == "Apply" {
+                                        this.view.update(cx, |v, cx| {
+                                            v.editor.edit(|p| {
+                                                let tags = &mut p.project.levels[p.level].tags;
+                                                if let Some(j) = slot {
+                                                    tags[j] = value.clone();
+                                                } else {
+                                                    tags.push(value.clone());
+                                                }
+                                            });
+                                            cx.notify();
+                                        });
+                                    }
+                                    this.tag_editor = None;
+                                    this.view.read(cx).focus_handle(cx).focus(window, cx);
+                                    cx.notify();
+                                })),
+                        );
+                    }
+                    levels = levels.child(buttons);
+                } else {
+                    let existing = slot.map(|j| current.tags[j].clone());
+                    if let Some(t) = &existing {
+                        levels = levels.child(t.title());
+                    }
+                    let mut controls = div().flex().gap_1();
+                    controls = controls.child(
+                        Button::new("edit-tag")
+                            .small()
+                            .label(if existing.is_some() {
+                                "Edit room"
+                            } else {
+                                "Name room"
+                            })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let number = cx.new(|cx| {
+                                    InputState::new(window, cx)
+                                        .default_value(
+                                            existing
+                                                .as_ref()
+                                                .map(|t| t.number.clone())
+                                                .unwrap_or_default(),
+                                        )
+                                        .placeholder("Room number")
+                                });
+                                let name = cx.new(|cx| {
+                                    InputState::new(window, cx)
+                                        .default_value(
+                                            existing
+                                                .as_ref()
+                                                .map(|t| t.name.clone())
+                                                .unwrap_or_default(),
+                                        )
+                                        .placeholder("Room name")
+                                });
+                                for input in [&number, &name] {
+                                    cx.subscribe(input, |_, _, _: &InputEvent, cx| cx.notify())
+                                        .detach();
+                                }
+                                number.update(cx, |s, cx| {
+                                    s.focus(window, cx);
+                                    s.select_all(window, cx);
+                                });
+                                this.tag_editor = Some(TagEditor {
+                                    level: this.view.read(cx).editor.plan.level,
+                                    room: i,
+                                    number,
+                                    name,
+                                });
+                                cx.notify();
+                            })),
+                    );
+                    if let Some(index) = slot {
+                        controls = controls.child(
+                            Button::new("clear-tag")
+                                .small()
+                                .label("Clear")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.remove_tag(index, window, cx);
+                                })),
+                        );
+                    }
+                    levels = levels.child(controls);
+                }
+            }
+            if !assigned.unresolved.is_empty() {
+                levels = levels
+                    .child(heading("ROOMS TO REVIEW"))
+                    .child("Select an unnamed room to reassign a label.");
+                let destination = view
+                    .room
+                    .filter(|&i| {
+                        i < rooms.len()
+                            && !assigned.conflict[i]
+                            && assigned.slots[i].is_none()
+                            && rooms[i].label.1 > 0.
+                    })
+                    .map(|i| rooms[i].label.0);
+                for j in assigned.unresolved {
+                    let mut actions = div().flex().gap_1();
+                    if let Some(point) = destination {
+                        actions = actions.child(
+                            Button::new(("reassign-tag", j))
+                                .small()
+                                .label("Assign here")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.tag_editor = None;
+                                    this.view.update(cx, |v, cx| {
+                                        v.editor.edit(|p| {
+                                            p.project.levels[p.level].tags[j].point = point
+                                        });
+                                        v.focus_handle(cx).focus(window, cx);
+                                        cx.notify();
+                                    });
+                                })),
+                        );
+                    }
+                    levels = levels.child(current.tags[j].title()).child(
+                        actions.child(
+                            Button::new(("remove-tag", j))
+                                .small()
+                                .label("Remove")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.remove_tag(j, window, cx)
+                                })),
+                        ),
+                    );
+                }
+            }
+        }
         let slab_area = rooms.iter().map(|r| r.area).sum::<f64>();
         if let Some(slab) = &current.slab {
             levels = levels.child(heading("FLOOR SLAB"));
@@ -658,11 +860,15 @@ impl Render for Layers {
                 }
             }
         } else if view.viewing_rooms() {
+            let labels = Assignments::new(&rooms, &current.tags);
             panel = panel.child(heading("WALL CENTRELINES"));
             for (i, room) in rooms.iter().enumerate() {
                 let button = Button::new(("room", i)).small().label(format!(
-                    "Room {}   ·   {:.2} m²",
-                    i + 1,
+                    "{}   ·   {:.2} m²",
+                    labels.slots[i].map_or_else(
+                        || format!("Room {}", i + 1),
+                        |j| current.tags[j].number.clone()
+                    ),
                     room.area
                 ));
                 let picked = view.room == Some(i);

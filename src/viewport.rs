@@ -978,6 +978,15 @@ impl Render for Viewport {
         let show_labels = self.viewing_rooms();
         let rooms = (show_labels || self.editor.plan.project.levels[level].slab.is_some())
             .then(|| self.cache.borrow_mut().get(&walls));
+        let room_titles: Vec<_> = if let Some(spaces) = rooms.as_ref().filter(|_| show_labels) {
+            let tags = &self.editor.plan.project.levels[level].tags;
+            let assignments = crate::rooms::Assignments::new(spaces, tags);
+            (0..spaces.len())
+                .map(|i| assignments.title(tags, i))
+                .collect()
+        } else {
+            vec![]
+        };
         let picked = self.room;
         let mut dimensions = self.editor.plan.project.levels[level].dimensions.clone();
         let live = if self.measuring() {
@@ -1342,7 +1351,7 @@ impl Render for Viewport {
                                 let clearance=radius as f32*camera.scale/10.;
                                 if clearance>18.{
                                     let center=camera.origin(area)+point(px(x as f32),px(-y as f32))*(camera.scale/10.);
-                                    for (text,dy,size) in [(format!("Room {}",index+1),-18.,12.),(format!("{:.2} m²",room.area),0.,15.)]{
+                                    for (text,dy,size) in [(room_titles[index].clone(),-18.,12.),(format!("{:.2} m²",room.area),0.,15.)]{
                                         let run=gpui_kit::TextRun{len:text.len(),font:gpui_kit::Font::default(),color:rgb(0xf0f7fe).into(),background_color:None,underline:None,strikethrough:None};
                                         let line=window.text_system().shape_line(text.into(),px(size),&[run],None);
                                         if line.width<px(clearance*1.65){

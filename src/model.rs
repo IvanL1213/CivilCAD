@@ -432,6 +432,8 @@ impl Slab {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Level {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<crate::rooms::Tag>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default)]
@@ -609,6 +611,7 @@ impl Level {
 
     fn empty(elevation_mm: i32) -> Self {
         Self {
+            tags: vec![],
             name: None,
             elevation_mm,
             slab: None,
@@ -642,7 +645,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 8,
+            version: 9,
             grids: vec![],
             sections: vec![],
             next_id: 1,
@@ -780,6 +783,7 @@ impl Project {
             && self.levels[i].walls.is_empty()
             && self.levels[i].slab.is_none()
             && self.levels[i].dimensions.is_empty()
+            && self.levels[i].tags.is_empty()
             && (i == 0 || self.levels[i - 1].walls.iter().all(|w| !w.to_next))
     }
     pub fn can_add_level(&self) -> bool {
@@ -944,9 +948,9 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3..=8 => {
+            3..=9 => {
                 let mut p: Self = serde_json::from_slice(bytes)?;
-                p.version = 8;
+                p.version = 9;
                 p
             }
             _ => return Err(invalid()),
@@ -983,6 +987,7 @@ impl Project {
                 l.name
                     .as_ref()
                     .is_none_or(|n| project.check_name(i, n).is_ok())
+                    && crate::rooms::valid_tags(&l.tags)
                     && project.accepts_elevation(i, l.elevation_mm)
                     && l.walls
                         .iter()
@@ -1145,6 +1150,7 @@ impl Plan {
         self.project.levels.push(Level::empty(top + FLOOR_STEP));
         self.selected = None;
         if copy {
+            self.project.levels[self.level].tags = self.project.levels[source].tags.clone();
             if let Some(s) = &self.project.levels[source].slab {
                 self.project.add_slab(self.level, s.thickness_mm);
             }
@@ -1226,7 +1232,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 8);
+        assert_eq!(p.version, 9);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -1353,7 +1359,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 8);
+        assert_eq!(p.version, 9);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -1677,7 +1683,7 @@ fn diagonal_walls_preserve_station_and_dimensions() {
 #[test]
 fn slab_follows_boundaries_and_level_copy() {
     let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
-    assert_eq!(project.version, 8);
+    assert_eq!(project.version, 9);
     assert!(
         project
             .slab_schedule()

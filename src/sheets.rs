@@ -87,11 +87,13 @@ impl Drawing {
                 0.,
             ));
         }
-        for (i, room) in rooms::detect(&floor.walls).iter().enumerate() {
+        let spaces = rooms::detect(&floor.walls);
+        let labels = rooms::Assignments::new(&spaces, &floor.tags);
+        for (i, room) in spaces.iter().enumerate() {
             let (center, radius) = room.label;
             d.tags.push((
                 center.map(|v| v / 10.),
-                format!("Room {}   /   {:.2} m2", i + 1, room.area),
+                format!("{}   /   {:.2} m2", labels.title(&floor.tags, i), room.area),
                 radius / 10.,
             ));
         }

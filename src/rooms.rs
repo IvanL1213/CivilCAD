@@ -243,18 +243,147 @@ pub fn detect(walls: &[Wall]) -> Vec<Room> {
     }
     rooms
 }
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Tag {
+    pub number: String,
+    pub name: String,
+    pub point: Point,
+}
+
+impl Tag {
+    pub fn title(&self) -> String {
+        format!("{} {}", self.number, self.name)
+    }
+    pub fn check(&self) -> Result<(), &'static str> {
+        if self.number.is_empty()
+            || self.number.len() > 10
+            || !self.number.as_bytes()[0].is_ascii_alphanumeric()
+            || !self
+                .number
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-._".contains(&c))
+        {
+            return Err("Use 1–10 letters or digits with optional . - _");
+        }
+        if self.name.is_empty()
+            || self.name.len() > 24
+            || self.name.trim() != self.name
+            || self.name.starts_with(['=', '+', '-', '@'])
+            || !self.name.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+        {
+            return Err("Use a name of 1–24 printable ASCII characters");
+        }
+        if self
+            .point
+            .iter()
+            .any(|x| !x.is_finite() || x.abs() > 100000.)
+        {
+            return Err("Invalid room point");
+        }
+        Ok(())
+    }
+}
+
+pub fn valid_tags(tags: &[Tag]) -> bool {
+    let mut numbers = BTreeSet::new();
+    tags.iter()
+        .all(|t| t.check().is_ok() && numbers.insert(t.number.to_ascii_lowercase()))
+}
+
+/// Resolve by an interior model point, never by polygon iteration order.
+/// On a boundary or after two rooms merge, retain the displaced tags for review.
+pub struct Assignments {
+    pub slots: Vec<Option<usize>>,
+    pub conflict: Vec<bool>,
+    pub unresolved: Vec<usize>,
+}
+impl Assignments {
+    pub fn new(rooms: &[Room], tags: &[Tag]) -> Self {
+        let mut slots = vec![None; rooms.len()];
+        let mut conflict = vec![false; rooms.len()];
+        for (index, tag) in tags.iter().enumerate() {
+            let p = tag.point;
+            let Some(i) = rooms.iter().position(|r| {
+                r.rings.iter().filter(|ring| contains(ring, p)).count() % 2 == 1
+                    && !r.rings.iter().flat_map(|ring| edges(ring)).any(|(a, b)| {
+                        let [x, y] = sub(b, a);
+                        let [u, v] = sub(p, a);
+                        let length = x.hypot(y);
+                        (x * v - y * u).abs() <= 1e-6 * length
+                            && (0. ..=length * length).contains(&(u * x + v * y))
+                    })
+            }) else {
+                continue;
+            };
+            if slots[i].is_some() {
+                conflict[i] = true;
+            }
+            slots[i] = Some(index);
+        }
+        for (slot, bad) in slots.iter_mut().zip(&conflict) {
+            if *bad {
+                *slot = None;
+            }
+        }
+        let assigned: BTreeSet<_> = slots.iter().flatten().copied().collect();
+        let unresolved = (0..tags.len()).filter(|i| !assigned.contains(i)).collect();
+        Self {
+            slots,
+            unresolved,
+            conflict,
+        }
+    }
+    pub fn title(&self, tags: &[Tag], index: usize) -> String {
+        if self.conflict[index] {
+            return "Review labels".into();
+        }
+        self.slots[index].map_or_else(|| format!("Room {}", index + 1), |i| tags[i].title())
+    }
+}
+
 pub fn schedule(project: &Project) -> String {
-    let mut out = "Level,Elevation_m,Room,CentrelineArea_m2,CentrelinePerimeter_m\n".to_string();
+    let named = project.levels.iter().any(|l| !l.tags.is_empty());
+    let mut out = "Level,Elevation_m,Room,CentrelineArea_m2,CentrelinePerimeter_m".to_string();
+    if named {
+        out.push_str(",RoomNumber,RoomName,Status");
+    }
+    out.push('\n');
     for (level, floor, suffix) in project.schedule_levels(&mut out) {
-        for (i, r) in detect(&floor.walls).iter().enumerate() {
+        let rooms = detect(&floor.walls);
+        let assignments = Assignments::new(&rooms, &floor.tags);
+        let fields = |index: usize, status: &str| {
+            let tag = &floor.tags[index];
+            format!(
+                ",{},\"{}\",{}",
+                tag.number,
+                tag.name.replace('"', "\"\""),
+                status
+            )
+        };
+        for (i, r) in rooms.iter().enumerate() {
+            let data = if named {
+                assignments.slots[i].map_or_else(|| ",,,Unnamed".into(), |j| fields(j, "Placed"))
+            } else {
+                String::new()
+            };
             writeln!(
                 out,
-                "{},{},{},{:.3},{:.3}{suffix}",
+                "{},{},{},{:.3},{:.3}{data}{suffix}",
                 level + 1,
                 floor.metres(),
                 i + 1,
                 r.area,
                 r.perimeter()
+            )
+            .unwrap();
+        }
+        for j in assignments.unresolved {
+            writeln!(
+                out,
+                "{},{},,,{}{suffix}",
+                level + 1,
+                floor.metres(),
+                fields(j, "Review")
             )
             .unwrap();
         }
@@ -348,4 +477,81 @@ fn crossed_walls_are_split_for_display_only() {
         vec![[0., 7.5, 0., 3.], [7.5, 15., 0., 3.]]
     );
     assert_eq!(walls[7].length(), 15.);
+}
+
+#[cfg(test)]
+mod tag_tests {
+    use super::*;
+    use crate::model::Editor;
+    use std::path::Path;
+
+    fn sample() -> Project {
+        Project::load(Path::new("examples/named-rooms.json")).unwrap()
+    }
+
+    #[test]
+    fn names_follow_interior_points_not_room_order() {
+        let mut p = sample();
+        let floor = &mut p.levels[0];
+        let mut spaces = detect(&floor.walls);
+        spaces.reverse();
+        let labels = Assignments::new(&spaces, &floor.tags);
+        assert!(labels.unresolved.is_empty());
+        for (i, room) in spaces.iter().enumerate() {
+            if let Some(j) = labels.slots[i] {
+                assert!(room.includes(floor.tags[j].point.map(|v| v as f32)));
+            }
+        }
+        let doc = String::from_utf8(crate::sheets::pdf(&p)).unwrap();
+        for name in ["101 Studio", "102 Meeting"] {
+            assert!(doc.contains(name));
+        }
+        let csv = schedule(&p);
+        assert_eq!(csv.matches(",Placed").count(), 2);
+        assert_eq!(csv.matches(",Unnamed").count(), 2);
+    }
+
+    #[test]
+    fn merged_labels_are_recoverable_and_do_not_duplicate_quantities() {
+        let mut e = Editor::default();
+        e.plan.project = sample();
+        let before = e.plan.project.clone();
+        e.edit(|p| p.project.levels[0].walls.retain(|w| w.id != 9));
+        let rooms = detect(e.walls());
+        let labels = Assignments::new(&rooms, &e.plan.project.levels[0].tags);
+        assert_eq!(labels.unresolved, [0, 1]);
+        assert_eq!(labels.conflict.iter().filter(|&&c| c).count(), 1);
+        let csv = schedule(&e.plan.project);
+        assert_eq!(csv.matches(",Review").count(), 2);
+        assert_eq!(
+            csv.lines()
+                .skip(1)
+                .filter_map(|row| row.split(',').nth(3)?.parse::<f64>().ok())
+                .sum::<f64>(),
+            140.
+        );
+        let dest = rooms.iter().find(|r| r.area == 60.).unwrap().label.0;
+        e.edit(|p| p.project.levels[0].tags[0].point = dest);
+        assert_eq!(schedule(&e.plan.project).matches(",Placed").count(), 2);
+        e.history(false);
+        e.history(false);
+        assert_eq!(before, e.plan.project);
+        e.edit(|p| p.add_level(true));
+        assert_eq!(e.plan.project.levels[1].tags, before.levels[0].tags);
+    }
+
+    #[test]
+    fn boundary_points_are_unresolved_and_invalid_metadata_is_blocked() {
+        let p = sample();
+        let mut tags = p.levels[0].tags.clone();
+        tags[0].point = [0., 10.];
+        let labels = Assignments::new(&detect(&p.levels[0].walls), &tags);
+        assert_eq!(labels.unresolved, [0]);
+        tags[0].number = tags[1].number.clone();
+        assert!(!valid_tags(&tags));
+        tags[0].number = "A.12".into();
+        assert!(valid_tags(&tags));
+        tags[1].name = "=formula".into();
+        assert!(!valid_tags(&tags));
+    }
 }
