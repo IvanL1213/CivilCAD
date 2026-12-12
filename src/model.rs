@@ -72,6 +72,8 @@ impl Insert {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Wall {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wall_type: Option<usize>,
     pub id: u64,
     pub a: XY,
     pub b: XY,
@@ -90,6 +92,40 @@ fn grid_steps([x, y]: [i64; 2]) -> i64 {
 }
 
 impl Wall {
+    fn grid_vector(&self, mm: u32) -> Result<XY, String> {
+        if mm == 0 || mm > 28_284_272 {
+            return Err("Distance outside model limits".into());
+        }
+        let [dx, dy] = [self.b[0] - self.a[0], self.b[1] - self.a[1]];
+        let gcd = grid_steps([i64::from(dx), i64::from(dy)]) as i32;
+        let (x, y) = (dx / gcd, dy / gcd);
+        let step = f64::from(x).hypot(f64::from(y)) * 100.;
+        let count = (f64::from(mm) / step).round().max(1.);
+        let nearest = (count * step).round() as u32;
+        if nearest != mm {
+            return Err(format!("Nearest distance on this bearing is {nearest} mm"));
+        }
+        Ok([x * count as i32, y * count as i32])
+    }
+
+    fn overlaps_parallel(&self, other: &Wall) -> bool {
+        let delta = |a: XY, b: XY| [0, 1].map(|i| i64::from(b[i] - a[i]));
+        let [x, y] = delta(self.a, self.b);
+        let [u, v] = delta(other.a, other.b);
+        if x * v != y * u {
+            return false;
+        }
+        let [dx, dy] = delta(self.a, other.a);
+        let norm = x * x + y * y;
+        let start = dx * x + dy * y;
+        let end = start + u * x + v * y;
+        if start.max(end) <= 0 || start.min(end) >= norm {
+            return false;
+        }
+        let separation = (x * dy - y * dx).abs() as f64 * 100. / (norm as f64).sqrt();
+        separation < (f64::from(self.width) + f64::from(other.width)) / 2.
+    }
+
     /// Project onto the original centreline. Only interior lattice points
     /// preserve its bearing without changing the model coordinate system.
     pub fn split_point(&self, cursor: [f32; 2]) -> Result<XY, &'static str> {
@@ -229,6 +265,7 @@ impl Wall {
         (a != b).then_some(Self {
             a,
             b,
+            wall_type: None,
             width: 200,
             height: 3000,
             id: 0,
@@ -284,20 +321,18 @@ impl Wall {
     }
     /// Counterclockwise footprint in metres of a span along this wall.
     pub fn footprint(&self, start: f32, end: f32) -> [[f32; 2]; 4] {
-        let [x, y] = self.unit();
         let half = self.width as f32 / 2000.;
+        self.layer_footprint(start, end, -half, half)
+    }
+    pub fn layer_footprint(&self, start: f32, end: f32, low: f32, high: f32) -> [[f32; 2]; 4] {
+        let [x, y] = self.unit();
         let at = |t: f32, d: f32| {
             [
                 self.a[0] as f32 / 10. + x * t - y * d,
                 self.a[1] as f32 / 10. + y * t + x * d,
             ]
         };
-        [
-            at(start, -half),
-            at(end, -half),
-            at(end, half),
-            at(start, half),
-        ]
+        [at(start, low), at(end, low), at(end, high), at(start, high)]
     }
     pub fn minimum_height(&self) -> i32 {
         self.inserts
@@ -398,6 +433,10 @@ impl Slab {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Level {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<crate::rooms::Tag>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(default)]
     pub dimensions: Vec<Dimension>,
     #[serde(default)]
@@ -406,6 +445,108 @@ pub struct Level {
     pub walls: Vec<Wall>,
 }
 impl Level {
+    pub fn title(&self, index: usize) -> String {
+        self.name
+            .clone()
+            .unwrap_or_else(|| format!("Level {}", index + 1))
+    }
+    pub fn datum(&self, index: usize) -> String {
+        self.name
+            .clone()
+            .unwrap_or_else(|| format!("L{}", index + 1))
+    }
+
+    pub fn parallel_copy(
+        &self,
+        index: usize,
+        mm: u32,
+        right: bool,
+        openings: bool,
+    ) -> Result<Wall, String> {
+        let source = self.walls.get(index).ok_or("Select a wall")?;
+        let [x, y] = source.grid_vector(mm)?;
+        let [dx, dy] = if right { [y, -x] } else { [-y, x] };
+        let mut copy = source
+            .relocated([source.a[0] + dx, source.a[1] + dy])
+            .ok_or("Offset outside model limits")?;
+        if let Some(w) = self.walls.iter().find(|w| copy.overlaps_parallel(w)) {
+            return Err(format!("Overlaps wall #{}", w.id));
+        }
+        if !openings {
+            copy.inserts.clear();
+        }
+        Ok(copy)
+    }
+
+    /// Preserve the selected wall's identity and direction. A dimension at
+    /// the seam cannot be rebound to an endpoint once the seam disappears.
+    pub fn joined_wall(&self, keep: usize, remove: usize) -> Result<Wall, &'static str> {
+        let a = &self.walls[keep];
+        let b = &self.walls[remove];
+        let (seam, outer) = if a.a == b.a || a.b == b.a {
+            (b.a, b.b)
+        } else if a.a == b.b || a.b == b.b {
+            (b.b, b.a)
+        } else {
+            return Err("Walls must share an endpoint");
+        };
+        let prepend = seam == a.a;
+        let far = if prepend { a.b } else { a.a };
+        let vec = |point: XY| [0, 1].map(|i| i64::from(point[i] - seam[i]));
+        let ([x, y], [u, v]) = (vec(far), vec(outer));
+        if x * v != y * u || x * u + y * v >= 0 {
+            return Err("Choose adjacent walls on one straight line");
+        }
+        if a.wall_type != b.wall_type {
+            return Err("Match wall types first");
+        }
+        if a.width != b.width || a.height != b.height || a.to_next != b.to_next {
+            return Err("Match wall width, height and top constraint first");
+        }
+        if self
+            .dimensions
+            .iter()
+            .flat_map(|d| d.anchors)
+            .any(|anchor| {
+                anchor.host().is_some_and(|id| id == a.id || id == b.id)
+                    && anchor.resolve(&self.walls) == Some(seam)
+            })
+        {
+            return Err("A dimension references the shared endpoint");
+        }
+        let mut joined = a.clone();
+        if prepend {
+            joined.a = outer;
+        } else {
+            joined.b = outer;
+        }
+        let reverse = if prepend { b.a == seam } else { b.b == seam };
+        let distance = |point: XY| {
+            (f64::from(point[0] - joined.a[0]).hypot(f64::from(point[1] - joined.a[1])) * 100.)
+                .round() as i32
+        };
+        for o in &mut joined.inserts {
+            o.offset += distance(a.a);
+        }
+        for mut o in b.inserts.iter().cloned() {
+            if reverse {
+                o.offset = distance(b.a) - o.offset;
+                if o.kind == Opening::Door {
+                    o.hinge_at_end = !o.hinge_at_end;
+                    o.swing_left = !o.swing_left;
+                }
+            } else {
+                o.offset += distance(b.a);
+            }
+            joined.inserts.push(o);
+        }
+        joined.inserts.sort_by_key(|o| o.offset);
+        if !joined.valid() {
+            return Err("Opening clearance would be lost");
+        }
+        Ok(joined)
+    }
+
     pub fn collapses_dimension(&self, walls: &[Wall]) -> bool {
         self.dimensions.iter().any(|d| {
             d.points(walls).is_some_and(|[a, b]| a == b)
@@ -445,19 +586,8 @@ impl Level {
     /// vector preserve both the bearing and our 100 mm coordinate grid.
     pub fn length_preview(&self, index: usize, mm: u32) -> Result<Vec<Wall>, String> {
         let wall = self.walls.get(index).ok_or("Select a wall")?;
-        if mm == 0 || mm > 28_284_272 {
-            return Err("Length outside model limits".into());
-        }
-        let [dx, dy] = [wall.b[0] - wall.a[0], wall.b[1] - wall.a[1]];
-        let gcd = grid_steps([i64::from(dx), i64::from(dy)]) as i32;
-        let (x, y) = (dx / gcd, dy / gcd);
-        let step = f64::from(x).hypot(f64::from(y)) * 100.;
-        let count = (f64::from(mm) / step).round().max(1.);
-        let nearest = (count * step).round() as u32;
-        if nearest != mm {
-            return Err(format!("Nearest length on this bearing is {nearest} mm"));
-        }
-        let end = [wall.a[0] + x * count as i32, wall.a[1] + y * count as i32];
+        let [dx, dy] = wall.grid_vector(mm)?;
+        let end = [wall.a[0] + dx, wall.a[1] + dy];
         if end.iter().any(|p| p.unsigned_abs() > 100000) {
             return Err("End outside model limits".into());
         }
@@ -485,6 +615,8 @@ impl Level {
 
     fn empty(elevation_mm: i32) -> Self {
         Self {
+            tags: vec![],
+            name: None,
             elevation_mm,
             slab: None,
             dimensions: vec![],
@@ -505,7 +637,24 @@ pub struct SavedSection {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WallType {
+    #[serde(default)]
+    pub layers: Vec<crate::compound::Layer>,
+    #[serde(default)]
+    pub material: Option<usize>,
+    pub name: String,
+    pub width: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default)]
+    pub materials: Vec<crate::materials::Material>,
+    // Append-only. Indices remain stable across renames and model copies.
+    #[serde(default)]
+    pub wall_types: Vec<WallType>,
+    #[serde(default)]
+    pub grids: Vec<crate::grids::Grid>,
     #[serde(default)]
     pub sections: Vec<SavedSection>,
     version: u8,
@@ -515,7 +664,10 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 6,
+            version: 12,
+            materials: vec![],
+            wall_types: vec![],
+            grids: vec![],
             sections: vec![],
             next_id: 1,
             levels: vec![Level::empty(0)],
@@ -523,6 +675,117 @@ impl Default for Project {
     }
 }
 impl Project {
+    pub fn check_type_name(&self, except: Option<usize>, name: &str) -> Result<(), &'static str> {
+        if name.is_empty()
+            || name.len() > 20
+            || name.trim() != name
+            || !name.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+            || name.starts_with(['=', '+', '-', '@'])
+        {
+            return Err("Use 1–20 safe ASCII characters");
+        }
+        if self
+            .wall_types
+            .iter()
+            .enumerate()
+            .any(|(i, t)| Some(i) != except && t.name.eq_ignore_ascii_case(name))
+        {
+            return Err("Type name already used");
+        }
+        Ok(())
+    }
+    pub fn create_type(&mut self, level: usize, wall: usize, name: String) {
+        if self.check_type_name(None, &name).is_err() {
+            return;
+        }
+        let w = &mut self.levels[level].walls[wall];
+        w.wall_type = Some(self.wall_types.len());
+        self.wall_types.push(WallType {
+            layers: vec![],
+            material: None,
+            name,
+            width: w.width,
+        });
+    }
+    pub fn new_wall(&self, a: XY, b: XY, kind: Option<usize>) -> Option<Wall> {
+        let mut wall = Wall::between(a, b)?;
+        if let Some(index) = kind {
+            wall.width = self.wall_types.get(index)?.width;
+            wall.wall_type = kind;
+        }
+        Some(wall)
+    }
+
+    pub fn assign_type(&mut self, level: usize, wall: usize, kind: Option<usize>) {
+        let w = &mut self.levels[level].walls[wall];
+        if let Some(index) = kind {
+            w.width = self.wall_types[index].width;
+        }
+        w.wall_type = kind;
+    }
+    pub fn set_width(&mut self, level: usize, wall: usize, width: u16) {
+        if !(50..=1000).contains(&width) {
+            return;
+        }
+        let w = &mut self.levels[level].walls[wall];
+        if let Some(kind) = w.wall_type {
+            let t = &self.wall_types[kind];
+            if width < t.width - t.core() + 50 {
+                return;
+            }
+            self.wall_types[kind].width = width;
+            self.sync_width(kind);
+        } else {
+            w.width = width;
+        }
+    }
+    pub fn check_name(&self, index: usize, name: &str) -> Result<(), &'static str> {
+        if name.is_empty() || name.len() > 20 || name.trim() != name {
+            return Err("Use 1 to 20 characters");
+        }
+        if !name.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+            || name.starts_with(['=', '+', '-', '@'])
+        {
+            return Err("Use printable ASCII and a safe first character");
+        }
+        let lower = name.to_ascii_lowercase();
+        if lower
+            .strip_prefix("level ")
+            .is_some_and(|tail| !tail.is_empty() && tail.bytes().all(|c| c.is_ascii_digit()))
+        {
+            return Err("Level numbers are reserved");
+        }
+        if self.levels.iter().enumerate().any(|(i, l)| {
+            i != index
+                && l.name
+                    .as_ref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(name))
+        }) {
+            return Err("That name is already in use");
+        }
+        Ok(())
+    }
+    /// Keep the legacy schema for projects with automatic level names only.
+    pub fn schedule_levels<'a>(
+        &'a self,
+        header: &mut String,
+    ) -> impl Iterator<Item = (usize, &'a Level, String)> + use<'a> {
+        let named = self.levels.iter().any(|l| l.name.is_some());
+        if named {
+            header.pop();
+            header.push_str(",LevelName\n");
+        }
+        self.levels.iter().enumerate().map(move |(i, floor)| {
+            let suffix = if named {
+                let escaped = floor.title(i).replace('"', "\"\"");
+                format!(",\"{escaped}\"")
+            } else {
+                String::new()
+            };
+            (i, floor, suffix)
+        })
+    }
+
     pub fn section_id(&self, cut: crate::elevation::Section) -> Option<u64> {
         self.sections.iter().find(|s| s.cut == cut).map(|s| s.id)
     }
@@ -605,6 +868,7 @@ impl Project {
             && self.levels[i].walls.is_empty()
             && self.levels[i].slab.is_none()
             && self.levels[i].dimensions.is_empty()
+            && self.levels[i].tags.is_empty()
             && (i == 0 || self.levels[i - 1].walls.iter().all(|w| !w.to_next))
     }
     pub fn can_add_level(&self) -> bool {
@@ -637,7 +901,7 @@ impl Project {
         use std::fmt::Write;
         let mut out =
             String::from("Level,SlabID,Top_m,Bottom_m,Thickness_mm,Area_m2,Volume_m3,Status\n");
-        for (i, floor) in self.levels.iter().enumerate() {
+        for (i, floor, suffix) in self.schedule_levels(&mut out) {
             if let Some(s) = &floor.slab {
                 let area = crate::rooms::detect(&floor.walls)
                     .iter()
@@ -645,7 +909,7 @@ impl Project {
                     .sum::<f64>();
                 writeln!(
                     out,
-                    "{},{},{},{:.3},{},{:.3},{:.3},{}",
+                    "{},{},{},{:.3},{},{:.3},{:.3},{}{suffix}",
                     i + 1,
                     s.id,
                     floor.metres(),
@@ -727,6 +991,7 @@ impl Project {
                 for (level, walls) in old.levels.into_iter().enumerate() {
                     for old in walls {
                         let mut w = Wall {
+                            wall_type: None,
                             id: 0,
                             a: old.a,
                             b: old.b,
@@ -769,9 +1034,9 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3..=6 => {
+            3..=12 => {
                 let mut p: Self = serde_json::from_slice(bytes)?;
-                p.version = 6;
+                p.version = 12;
                 p
             }
             _ => return Err(invalid()),
@@ -779,16 +1044,30 @@ impl Project {
         let mut ids = std::collections::HashSet::new();
         let mut unique = |id| id > 0 && id < project.next_id && ids.insert(id);
         let mut positions = std::collections::HashSet::new();
-        if !project.sections.iter().all(|s| {
-            unique(s.id) && s.cut.coordinate.unsigned_abs() <= 100000 && positions.insert(s.cut)
-        }) || project.levels.is_empty()
+        if !project.valid_materials()
+            || !project.wall_types.iter().enumerate().all(|(i, t)| {
+                t.valid_layers(project.materials.len())
+                    && (50..=1000).contains(&t.width)
+                    && project.check_type_name(Some(i), &t.name).is_ok()
+            })
+            || !crate::grids::valid(&project.grids)
+            || !project.sections.iter().all(|s| {
+                unique(s.id) && s.cut.coordinate.unsigned_abs() <= 100000 && positions.insert(s.cut)
+            })
+            || project.levels.is_empty()
             || project.next_id == 0
             || project.next_id > i64::MAX as u64
-            || !project
-                .levels
-                .iter()
-                .flat_map(|l| &l.walls)
-                .all(|w| unique(w.id) && w.inserts.iter().all(|o| unique(o.id)) && w.valid())
+            || !project.levels.iter().flat_map(|l| &l.walls).all(|w| {
+                unique(w.id)
+                    && w.wall_type.is_none_or(|i| {
+                        project
+                            .wall_types
+                            .get(i)
+                            .is_some_and(|t| t.width == w.width)
+                    })
+                    && w.inserts.iter().all(|o| unique(o.id))
+                    && w.valid()
+            })
             || !project
                 .levels
                 .iter()
@@ -803,7 +1082,11 @@ impl Project {
                 })
             })
             || !project.levels.iter().enumerate().all(|(i, l)| {
-                project.accepts_elevation(i, l.elevation_mm)
+                l.name
+                    .as_ref()
+                    .is_none_or(|n| project.check_name(i, n).is_ok())
+                    && crate::rooms::valid_tags(&l.tags)
+                    && project.accepts_elevation(i, l.elevation_mm)
                     && l.walls
                         .iter()
                         .all(|w| !w.to_next || project.gap(i) == Some(w.height as i32))
@@ -821,12 +1104,12 @@ impl Project {
         let mut out = String::from(
             "Level,WallID,OpeningID,Type,Offset_mm,Width_mm,Height_mm,Sill_mm,Hinge,Swing,LevelElevation_m,BottomElevation_m\n",
         );
-        for (level, floor) in self.levels.iter().enumerate() {
+        for (level, floor, suffix) in self.schedule_levels(&mut out) {
             for w in &floor.walls {
                 for o in &w.inserts {
                     writeln!(
                         out,
-                        "{},{},{},{:?},{},{},{},{},{},{},{},{:.3}",
+                        "{},{},{},{:?},{},{},{},{},{},{},{},{:.3}{suffix}",
                         level + 1,
                         w.id,
                         o.id,
@@ -863,11 +1146,21 @@ impl Project {
         let mut out = String::from(
             "Level,Elevation_m,WallID,Length_m,Width_mm,Height_mm,Gross_volume_m3,Openings,Net_volume_m3,TopLevel,Angle_deg\n",
         );
-        for (level, floor) in self.levels.iter().enumerate() {
+        if !self.wall_types.is_empty() {
+            out.pop();
+            out.push_str(",WallType\n");
+        }
+        for (level, floor, suffix) in self.schedule_levels(&mut out) {
             for w in &floor.walls {
+                let kind = if self.wall_types.is_empty() {
+                    String::new()
+                } else {
+                    let name = w.wall_type.map_or("", |i| self.wall_types[i].name.as_str());
+                    format!(",\"{}\"", name.replace('"', "\"\""))
+                };
                 writeln!(
                     out,
-                    "{},{},{},{:.2},{},{},{:.4},{},{:.4},{},{:.2}",
+                    "{},{},{},{:.2},{},{},{:.4},{},{:.4},{},{:.2}{kind}{suffix}",
                     level + 1,
                     floor.metres(),
                     w.id,
@@ -911,6 +1204,28 @@ pub struct Plan {
     pub selected: Option<usize>,
 }
 impl Plan {
+    pub fn join_selected(&mut self, remove: usize) {
+        let Some(keep) = self.selected else {
+            return;
+        };
+        let Ok(joined) = self.project.join_preview(self.level, keep, remove) else {
+            return;
+        };
+        let floor = &mut self.project.levels[self.level];
+        let other = &floor.walls[remove];
+        for anchor in floor.dimensions.iter_mut().flat_map(|d| &mut d.anchors) {
+            if let Anchor::Endpoint { wall, end } = anchor
+                && *wall == other.id
+            {
+                *end = if *end { other.b } else { other.a } == joined.b;
+                *wall = joined.id;
+            }
+        }
+        floor.walls[keep] = joined;
+        floor.walls.remove(remove);
+        self.selected = Some(if remove < keep { keep - 1 } else { keep });
+    }
+
     pub fn split_selected(&mut self, point: XY) {
         let Some(index) = self.selected else {
             return;
@@ -943,6 +1258,7 @@ impl Plan {
         self.project.levels.push(Level::empty(top + FLOOR_STEP));
         self.selected = None;
         if copy {
+            self.project.levels[self.level].tags = self.project.levels[source].tags.clone();
             if let Some(s) = &self.project.levels[source].slab {
                 self.project.add_slab(self.level, s.thickness_mm);
             }
@@ -989,6 +1305,9 @@ impl Editor {
         }
         change(&mut next);
         if next.project.levels == self.plan.project.levels
+            && next.project.grids == self.plan.project.grids
+            && next.project.wall_types == self.plan.project.wall_types
+            && next.project.materials == self.plan.project.materials
             && next.project.sections == self.plan.project.sections
         {
             return;
@@ -1023,7 +1342,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 6);
+        assert_eq!(p.version, 12);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -1150,7 +1469,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 6);
+        assert_eq!(p.version, 12);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -1474,7 +1793,7 @@ fn diagonal_walls_preserve_station_and_dimensions() {
 #[test]
 fn slab_follows_boundaries_and_level_copy() {
     let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
-    assert_eq!(project.version, 6);
+    assert_eq!(project.version, 12);
     assert!(
         project
             .slab_schedule()
@@ -1701,5 +2020,370 @@ mod split_tests {
         assert_eq!(a.angle(), wall.angle());
         assert!(b.split_point([12., 9.]).is_err());
         assert!(wall.split_parts([25, 18]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::*;
+    fn pair(a: XY, b: XY) -> Plan {
+        let mut p = Plan::default();
+        p.project
+            .append_wall(0, Wall::between([0, 0], [50, 0]).unwrap());
+        p.project.append_wall(0, Wall::between(a, b).unwrap());
+        p.selected = Some(0);
+        p
+    }
+    #[test]
+    fn joining_preserves_door_hinge_and_swing_in_world_coordinates() {
+        for (a, b, expected, reverse) in [
+            ([50, 0], [100, 0], 6500, false),
+            ([100, 0], [50, 0], 8500, true),
+            ([-50, 0], [0, 0], 1500, false),
+            ([0, 0], [-50, 0], 3500, true),
+        ] {
+            let mut p = pair(a, b);
+            p.project.place(0, 1, Opening::Door, 1500);
+            p.project.place(0, 0, Opening::Window, 2000);
+            p.join_selected(1);
+            let level = &p.project.levels[0];
+            assert_eq!(level.walls.len(), 1);
+            let w = &level.walls[0];
+            assert_eq!(w.id, 1);
+            assert_eq!(w.length(), 10.);
+            let door = w.inserts.iter().find(|o| o.id == 3).unwrap();
+            assert_eq!(door.offset, expected);
+            assert_eq!((door.hinge_at_end, door.swing_left), (reverse, reverse));
+            let window = w.inserts.iter().find(|o| o.id == 4).unwrap();
+            assert_eq!(window.offset, if w.a[0] < 0 { 7000 } else { 2000 });
+            assert_eq!(
+                Project::decode(&serde_json::to_vec(&p.project).unwrap()).unwrap(),
+                p.project
+            );
+        }
+    }
+    #[test]
+    fn join_rebinds_outer_anchors_and_undo_restores_split() {
+        let mut editor = Editor::default();
+        editor.plan.project = Project::load(Path::new("examples/dimensions.json")).unwrap();
+        let original = editor.plan.project.levels[0].clone();
+        editor.plan.selected = Some(5);
+        editor.edit(|p| p.split_selected([0, -40]));
+        let split = editor.plan.project.clone();
+        editor.edit(|p| p.join_selected(5));
+        assert_eq!(editor.plan.selected, Some(5));
+        let merged = editor.plan.project.clone();
+        let floor = &merged.levels[0];
+        assert_eq!(floor.walls.len(), original.walls.len());
+        assert_eq!(floor.walls[5].id, 14);
+        assert_eq!(floor.dimensions[0].wall_index(&floor.walls), Some(5));
+        assert_eq!(
+            floor.dimensions[0].points(&floor.walls),
+            original.dimensions[0].points(&original.walls)
+        );
+        editor.history(false);
+        assert_eq!(editor.plan.project, split);
+        editor.history(true);
+        assert_eq!(editor.plan.project, merged);
+    }
+    #[test]
+    fn seam_references_and_incompatible_geometry_block_join() {
+        for (a, b) in [([50, 0], [30, 0]), ([50, 0], [50, 10]), ([55, 0], [70, 0])] {
+            let mut p = pair(a, b);
+            let original = p.project.clone();
+            p.join_selected(1);
+            assert_eq!(p.project, original);
+        }
+        let mut p = pair([50, 0], [100, 0]);
+        let floor = &mut p.project.levels[0];
+        floor.walls[1].width += 50;
+        assert!(floor.joined_wall(0, 1).is_err());
+        floor.walls[1].width -= 50;
+        floor.walls[1].to_next = true;
+        assert!(floor.joined_wall(0, 1).is_err());
+        floor.walls[1].to_next = false;
+        let dim = Dimension::wall(&floor.walls[1]);
+        p.project.add_dimension(0, dim);
+        let original = p.project.clone();
+        p.join_selected(1);
+        assert_eq!(p.project, original);
+    }
+}
+
+#[cfg(test)]
+mod offset_tests {
+    use super::*;
+    #[test]
+    fn offsets_are_perpendicular_and_preserve_the_bearing() {
+        let mut floor = Level::empty(0);
+        floor.walls.push(Wall::between([0, 0], [30, 40]).unwrap());
+        for (right, expected) in [(false, [-8, 6]), (true, [8, -6])] {
+            let copy = floor.parallel_copy(0, 1000, right, false).unwrap();
+            assert_eq!(copy.a, expected);
+            assert_eq!(copy.b, [30 + expected[0], 40 + expected[1]]);
+            assert_eq!(copy.angle(), floor.walls[0].angle());
+        }
+        assert!(
+            floor
+                .parallel_copy(0, 1100, false, false)
+                .unwrap_err()
+                .contains("1000")
+        );
+    }
+    #[test]
+    fn parallel_overlap_checks_respect_width_and_finite_length() {
+        let mut floor = Level::empty(0);
+        floor.walls.push(Wall::between([0, 0], [50, 0]).unwrap());
+        floor.walls.push(Wall::between([60, 20], [30, 20]).unwrap());
+        for mm in [0, 100, 1900, 2000, 2100, 10000100, u32::MAX] {
+            assert!(floor.parallel_copy(0, mm, false, false).is_err());
+        }
+        for mm in [200, 1800, 2200] {
+            assert!(floor.parallel_copy(0, mm, false, false).is_ok());
+        }
+        floor.walls[1].b = [50, 20];
+        assert!(floor.parallel_copy(0, 2000, false, false).is_ok());
+    }
+    #[test]
+    fn offset_copy_gets_new_ids_and_keeps_linked_height_and_opening_options() {
+        let mut e = Editor::default();
+        e.plan.project = Project::load(Path::new("examples/storeys.json")).unwrap();
+        let before = e.plan.project.clone();
+        let floor = &before.levels[0];
+        assert!(
+            floor
+                .parallel_copy(0, 3000, true, false)
+                .unwrap()
+                .inserts
+                .is_empty()
+        );
+        let copy = floor.parallel_copy(0, 3000, true, true).unwrap();
+        assert_eq!(copy.inserts, floor.walls[0].inserts);
+        e.edit(|p| p.project.append_wall(0, copy));
+        let w = e.walls().last().unwrap();
+        assert_eq!(w.a, [-69, 23]);
+        assert!(w.to_next);
+        assert_eq!(w.id, 17);
+        assert_eq!(
+            w.inserts.iter().map(|o| o.id).collect::<Vec<_>>(),
+            [18, 19, 20]
+        );
+        let rooms = crate::rooms::detect(e.walls());
+        assert_eq!(rooms.len(), 2);
+        assert!((rooms.iter().map(|r| r.area).sum::<f64>() - 85.8).abs() < 1e-6);
+        let after = e.plan.project.clone();
+        assert_eq!(
+            Project::decode(&serde_json::to_vec(&after).unwrap()).unwrap(),
+            after
+        );
+        e.history(false);
+        assert_eq!(e.plan.project, before);
+        e.history(true);
+        assert_eq!(e.plan.project, after);
+    }
+}
+
+#[cfg(test)]
+mod level_name_tests {
+    use super::*;
+
+    #[test]
+    fn level_name_validation_and_history() {
+        let mut e = Editor::default();
+        e.plan.project = Project::load(Path::new("examples/grids.json")).unwrap();
+        let original = e.plan.project.clone();
+        assert!(original.check_name(0, "Main (East)").is_ok());
+        e.edit(|p| p.project.levels[0].name = Some("Main (East)".into()));
+        let renamed = e.plan.project.clone();
+        for name in [
+            "",
+            " main",
+            "main (EAST)",
+            "Level 4",
+            "=1+2",
+            "@bad",
+            "longer than twenty characters",
+            "a\nb",
+        ] {
+            assert!(renamed.check_name(1, name).is_err(), "{name}");
+            let mut invalid = renamed.clone();
+            invalid.levels[1].name = Some(name.into());
+            assert!(Project::decode(&serde_json::to_vec(&invalid).unwrap()).is_err());
+        }
+        assert_eq!(
+            Project::decode(&serde_json::to_vec(&renamed).unwrap()).unwrap(),
+            renamed
+        );
+        e.history(false);
+        assert_eq!(e.plan.project, original);
+        e.history(true);
+        assert_eq!(e.plan.project, renamed);
+        e.edit(|p| p.add_level(true));
+        assert_eq!(e.plan.project.levels[2].title(2), "Level 3");
+    }
+    #[test]
+    fn names_are_escaped_in_all_schedules_and_pdf_views() {
+        let mut p = Project::load(Path::new("examples/storeys.json")).unwrap();
+        p.add_slab(0, 200);
+        let d = Dimension::wall(&p.levels[0].walls[0]);
+        p.add_dimension(0, d);
+        assert!(!p.schedule().contains("LevelName"));
+        p.levels[0].name = Some(r#"Floor (A), "East""#.into());
+        for csv in [
+            p.schedule(),
+            p.opening_schedule(),
+            p.slab_schedule(),
+            crate::rooms::schedule(&p),
+            crate::dimensions::schedule(&p),
+        ] {
+            assert!(csv.lines().next().unwrap().ends_with(",LevelName"));
+            assert!(
+                csv.lines()
+                    .nth(1)
+                    .unwrap()
+                    .ends_with(r#","Floor (A), ""East""""#)
+            );
+        }
+        let cut = crate::elevation::Section::at(crate::elevation::Direction::North, [0, 0]);
+        for doc in [
+            crate::sheets::pdf(&p),
+            crate::sheets::elevations(&p),
+            crate::sheets::section(&p, cut),
+        ] {
+            assert!(
+                String::from_utf8(doc)
+                    .unwrap()
+                    .contains(r#"Floor \(A\), "East""#)
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod wall_type_tests {
+    use super::*;
+
+    fn sample() -> Project {
+        Project::load(Path::new("examples/wall-types.json")).unwrap()
+    }
+    #[test]
+    fn shared_width_copies_across_floors_and_reverts_in_one_edit() {
+        let mut editor = Editor::default();
+        editor.plan.project = sample();
+        editor.edit(|p| p.add_level(true));
+        editor.edit(|p| p.project.set_width(1, 6, 300));
+        for l in &editor.plan.project.levels {
+            assert_eq!(l.walls[0].width, 200);
+            assert_eq!(l.walls[6].width, 300);
+            assert_eq!(l.walls[7].volume(), 13.5);
+        }
+        editor.history(false);
+        assert_eq!(editor.plan.project.wall_types[0].width, 250);
+        assert_eq!(editor.plan.project.levels[0].walls[7].width, 250);
+        editor.history(true);
+        editor.edit(|p| p.project.wall_types[0].name = "Interior".into());
+        assert_eq!(
+            editor.plan.project.schedule().matches("Interior").count(),
+            4
+        );
+        editor.history(false);
+        assert_eq!(editor.plan.project.wall_types[0].name, "Partition");
+        assert_eq!(editor.plan.project.wall_types[0].width, 300);
+    }
+
+    #[test]
+    fn detaching_preserves_width_and_reassignment_updates_it() {
+        let mut p = sample();
+        p.assign_type(0, 6, None);
+        p.set_width(0, 7, 400);
+        assert_eq!(p.levels[0].walls[6].width, 250);
+        p.assign_type(0, 6, Some(0));
+        assert_eq!(p.levels[0].walls[6].width, 400);
+        p.create_type(0, 6, "Core, \"A\"".into());
+        p.levels[0].name = Some("Lobby".into());
+        assert!(p.schedule().contains("\"Core, \"\"A\"\"\",\"Lobby\""));
+        assert_eq!(
+            Project::decode(&serde_json::to_vec(&p).unwrap()).unwrap(),
+            p
+        );
+    }
+
+    #[test]
+    fn invalid_type_metadata_is_rejected() {
+        let mut p = sample();
+        for name in [
+            "",
+            "partition",
+            "=bad",
+            "Trailing ",
+            "012345678901234567890",
+        ] {
+            assert!(p.check_type_name(None, name).is_err());
+        }
+        let invalid = |p: &Project| Project::decode(&serde_json::to_vec(p).unwrap()).is_err();
+        p.levels[0].walls[6].wall_type = Some(99);
+        assert!(invalid(&p));
+        p.levels[0].walls[6].wall_type = Some(0);
+        p.wall_types[0].width = 150;
+        assert!(invalid(&p));
+        p.wall_types[0].width = 250;
+        p.wall_types.push(p.wall_types[0].clone());
+        assert!(invalid(&p));
+    }
+
+    #[test]
+    fn split_inherits_type_and_join_requires_same_type() {
+        let mut plan = Plan::default();
+        plan.project
+            .append_wall(0, Wall::between([0, 0], [80, 0]).unwrap());
+        plan.project.create_type(0, 0, "Core".into());
+        plan.selected = Some(0);
+        plan.split_selected([40, 0]);
+        assert_eq!(
+            plan.project.levels[0].joined_wall(0, 1).unwrap().wall_type,
+            Some(0)
+        );
+        plan.project.assign_type(0, 1, None);
+        assert!(plan.project.levels[0].joined_wall(0, 1).is_err());
+    }
+
+    #[test]
+    fn chained_walls_can_switch_types_without_retroactive_changes() {
+        let mut editor = Editor::default();
+        editor.plan.project = sample();
+        for (i, kind) in [Some(0), None, Some(0)].into_iter().enumerate() {
+            let x = i as i32 * 40;
+            let wall = editor
+                .plan
+                .project
+                .new_wall([x, 200], [x + 40, 200], kind)
+                .unwrap();
+            editor.edit(|p| p.project.append_wall(0, wall));
+        }
+        assert_eq!(
+            editor.walls()[8..]
+                .iter()
+                .map(|w| w.width)
+                .collect::<Vec<_>>(),
+            vec![250, 200, 250]
+        );
+        editor.history(false);
+        assert_eq!(editor.walls().last().unwrap().wall_type, None);
+        editor.history(true);
+        assert_eq!(editor.walls().last().unwrap().wall_type, Some(0));
+        assert!(
+            editor
+                .plan
+                .project
+                .new_wall([0, 0], [0, 0], Some(0))
+                .is_none()
+        );
+        assert!(
+            editor
+                .plan
+                .project
+                .new_wall([0, 0], [10, 0], Some(1))
+                .is_none()
+        );
     }
 }
