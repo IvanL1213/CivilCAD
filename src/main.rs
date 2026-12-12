@@ -1,6 +1,16 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod axon;
+mod compound;
+mod dimensions;
+mod elevation;
+mod grids;
 mod layers;
+mod materials;
+mod model;
+mod rooms;
+mod schedule;
+mod sheets;
 mod viewport;
 
 use gpui_kit::component::{
@@ -27,7 +37,7 @@ fn main() {
                     size(px(1100.0), px(720.0)),
                     cx,
                 ))),
-                window_min_size: Some(size(px(600.0), px(360.0))),
+                window_min_size: Some(size(px(820.0), px(360.0))),
                 app_id: Some("com.github.ivanl1213.civilcad".into()),
                 titlebar: Some(TitlebarOptions {
                     title: Some("CivilCAD".into()),
@@ -38,7 +48,13 @@ fn main() {
 
             gpui_kit::open_window(options, cx, |window, cx| {
                 let viewport = cx.new(|cx| Viewport::new(window, cx));
-                let layers = cx.new(|cx| Layers::new(cx.focus_handle()));
+                let document = viewport.downgrade();
+                window.on_window_should_close(cx, move |_, cx| {
+                    document
+                        .update(cx, |v, cx| v.request_close(cx))
+                        .unwrap_or(true)
+                });
+                let layers = cx.new(|cx| Layers::new(viewport.clone(), cx));
                 viewport.read(cx).focus_handle(cx).focus(window, cx);
 
                 let (dock, _) = DockSkin::dock_area("workspace", None, window, cx);
@@ -54,7 +70,7 @@ fn main() {
                         window,
                         cx,
                     );
-                    dock.set_dock_size(DockPlacement::Left, px(200.0), window, cx);
+                    dock.set_dock_size(DockPlacement::Left, px(236.0), window, cx);
                 });
                 dock
             })

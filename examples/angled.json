@@ -1,0 +1,122 @@
+{
+  "version": 3,
+  "next_id": 9,
+  "levels": [
+    {
+      "elevation_mm": 0,
+      "walls": [
+        {
+          "id": 1,
+          "a": [
+            -75,
+            -40
+          ],
+          "b": [
+            -75,
+            28
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [],
+          "to_next": false
+        },
+        {
+          "id": 2,
+          "a": [
+            -75,
+            28
+          ],
+          "b": [
+            -25,
+            66
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [
+            {
+              "id": 7,
+              "kind": "Door",
+              "offset": 1700,
+              "width": 900,
+              "height": 2100,
+              "sill": 0,
+              "hinge_at_end": false,
+              "swing_left": false
+            },
+            {
+              "id": 8,
+              "kind": "Window",
+              "offset": 4400,
+              "width": 1200,
+              "height": 1200,
+              "sill": 900,
+              "hinge_at_end": false,
+              "swing_left": false
+            }
+          ],
+          "to_next": false
+        },
+        {
+          "id": 3,
+          "a": [
+            -25,
+            66
+          ],
+          "b": [
+            25,
+            66
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [],
+          "to_next": false
+        },
+        {
+          "id": 4,
+          "a": [
+            25,
+            66
+          ],
+          "b": [
+            75,
+            28
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [],
+          "to_next": false
+        },
+        {
+          "id": 5,
+          "a": [
+            75,
+            28
+          ],
+          "b": [
+            75,
+            -40
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [],
+          "to_next": false
+        },
+        {
+          "id": 6,
+          "a": [
+            75,
+            -40
+          ],
+          "b": [
+            -75,
+            -40
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [],
+          "to_next": false
+        }
+      ]
+    }
+  ]
+}

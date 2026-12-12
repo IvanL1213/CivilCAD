@@ -1,0 +1,106 @@
+{
+  "version": 2,
+  "next_id": 9,
+  "levels": [
+    [
+      {
+        "id": 1,
+        "a": [
+          -69,
+          53
+        ],
+        "b": [
+          41,
+          53
+        ],
+        "width": 200,
+        "height": 3000,
+        "inserts": [
+          {
+            "id": 2,
+            "kind": "Window",
+            "offset": 5600,
+            "width": 1300,
+            "height": 1300,
+            "sill": 1000,
+            "hinge_at_end": false,
+            "swing_left": false
+          },
+          {
+            "id": 7,
+            "kind": "Door",
+            "offset": 1900,
+            "width": 900,
+            "height": 2100,
+            "sill": 0,
+            "hinge_at_end": true,
+            "swing_left": true
+          },
+          {
+            "id": 8,
+            "kind": "Door",
+            "offset": 8900,
+            "width": 900,
+            "height": 2100,
+            "sill": 0,
+            "hinge_at_end": false,
+            "swing_left": false
+          }
+        ]
+      },
+      {
+        "id": 3,
+        "a": [
+          41,
+          53
+        ],
+        "b": [
+          41,
+          -25
+        ],
+        "width": 200,
+        "height": 3000,
+        "inserts": []
+      },
+      {
+        "id": 4,
+        "a": [
+          41,
+          -25
+        ],
+        "b": [
+          -69,
+          -25
+        ],
+        "width": 200,
+        "height": 3000,
+        "inserts": [
+          {
+            "id": 5,
+            "kind": "Door",
+            "offset": 5500,
+            "width": 900,
+            "height": 2100,
+            "sill": 0,
+            "hinge_at_end": false,
+            "swing_left": false
+          }
+        ]
+      },
+      {
+        "id": 6,
+        "a": [
+          -69,
+          -25
+        ],
+        "b": [
+          -69,
+          53
+        ],
+        "width": 200,
+        "height": 3000,
+        "inserts": []
+      }
+    ]
+  ]
+}
