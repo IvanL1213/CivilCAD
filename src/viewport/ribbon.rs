@@ -372,6 +372,7 @@ fn tools(v: &Viewport) -> El {
         View => views(v, r),
         Rooms => rooms(v, r),
         Export => r
+            .child(group("BIM exchange", cmd(v, "ifc", "IFC4 model")))
             .child(group(
                 "Schedules · CSV",
                 commands(

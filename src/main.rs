@@ -8,6 +8,7 @@ mod dimensions;
 mod drawing;
 mod elevation;
 mod grids;
+mod ifc;
 mod materials;
 mod model;
 mod rooms;

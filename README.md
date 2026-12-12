@@ -56,6 +56,10 @@ Try `cargo run --locked -- examples/frame.json`. Choose **Structure → Beam** (
 
 A new beam is 300 mm wide and 500 mm deep. Select its outline between supports and use Properties to edit the section. Beams follow moved supports and sit at the lower column top. Deleting a supporting column removes its connected beams in the same undo step. **Copy to top** remaps the connections. **Beams CSV** reports centre-to-centre lengths and gross volumes, including the overlap at supports.
 
+## IFC4 exchange
+
+**Export → IFC4 model** writes the current model to Downloads as `project.model.ifc`. The export contains storeys, wall types and material layers, walls and opening relationships, simple door and window panels, slab geometry, columns, beams and their connections. Rooms carry names and gross areas without space solids. Identifiers for persistent elements are based on the project path and element IDs. Moving the project changes these identifiers. Use the native JSON file for editing. IFC import is pending.
+
 ## Draw a floor plan
 
 Try the example with `cargo run --locked -- examples/openings.json`. It contains four walls, three doors and a window. Save a copy first if you want to keep the example unchanged.
