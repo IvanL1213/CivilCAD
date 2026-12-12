@@ -27,7 +27,13 @@ pub(super) fn tools(v: &Viewport, r: El) -> El {
     let volume = floor.columns.iter().map(|c| c.volume()).sum::<f64>();
     r.child(group(
         "Structure",
-        commands(v, &[("v", "Select"), ("k", "Column")]),
+        commands(v, &[("v", "Select"), ("k", "Column"), ("b", "Beam")]),
+    ))
+    .child(group(
+        format!("{} beams", floor.beams.len()),
+        line()
+            .child(action("Frame columns", Viewport::frame_columns).key("frame-columns"))
+            .child(cmd(v, "beams", "Beams CSV")),
     ))
     .child(group("New column · mm", sizes))
     .child(group(
@@ -149,7 +155,19 @@ pub(super) fn details(v: &Viewport, c: Column, mut r: El) -> El {
             .child(action("Copy", |s| s.command("c")))
             .child(action("Rotate 90°", |s| s.command("r"))),
     )
-    .child(action("Delete column", |s| s.command("delete")))
+    .child(action(
+        match level
+            .beams
+            .iter()
+            .filter(|b| b.supports.contains(&c.id))
+            .count()
+        {
+            0 => "Delete column".into(),
+            1 => "Delete column + 1 beam".into(),
+            n => format!("Delete column + {n} beams"),
+        },
+        |s| s.command("delete"),
+    ))
 }
 
 pub(super) fn table(v: &Viewport) -> (El, String, String) {
@@ -260,4 +278,57 @@ pub(super) fn table(v: &Viewport) -> (El, String, String) {
         format!("All levels   ·   {count} columns   ·   {volume:.4} m³"),
         "Select a row to locate a column".into(),
     )
+}
+
+pub(super) fn beam_details(v: &Viewport, i: usize, mut r: El) -> El {
+    let p = &v.editor.plan;
+    let l = &p.project.levels[p.level];
+    let b = l.beams[i];
+    let span = b.span(l).unwrap();
+    r = r.child(detail(
+        format!("Beam B{} · {}", b.id, l.title(p.level)),
+        caption(
+            format!(
+                "C{} → C{}   ·   {:.3} m",
+                b.supports[0],
+                b.supports[1],
+                span.axis.length()
+            ),
+            14.,
+            INK,
+        ),
+    ));
+    for (name, value, max) in [
+        ("Width", b.width, 2000),
+        ("Depth", b.depth, 2000.min(span.top)),
+    ] {
+        r = r.child(detail(
+            name,
+            stepper(
+                format!("{value} mm"),
+                50,
+                |d| (100..=i32::from(max)).contains(&(i32::from(value) + d)),
+                move |s, d| {
+                    s.editor.edit(|p| {
+                        let beam = &mut p.project.levels[p.level].beams[i];
+                        let field = if name == "Width" {
+                            &mut beam.width
+                        } else {
+                            &mut beam.depth
+                        };
+                        *field = (i32::from(*field) + d) as u16;
+                    })
+                },
+            ),
+        ));
+    }
+    r.child(detail(
+        "Top · lower support",
+        caption(format!("{:.3} m", l.metres() + span.heights()[1]), 14., INK),
+    ))
+    .child(detail(
+        "Gross volume",
+        caption(format!("{:.4} m³", span.volume()), 14., INK),
+    ))
+    .child(action("Delete beam", |s| s.command("delete")))
 }

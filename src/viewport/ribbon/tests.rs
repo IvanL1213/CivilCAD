@@ -308,3 +308,48 @@ fn orbit_and_isolation_follow_active_floor_without_changing_model() {
     assert_eq!(rt.state.camera.scale, INITIAL_SCALE);
     assert!(before == rt.state.editor.plan.project);
 }
+
+#[test]
+fn automatic_frame_and_host_deletion_are_undoable() {
+    let mut rt = workspace("examples/columns.json");
+    press(&mut rt, "tab-Structure");
+    for _ in 0..2 {
+        press(&mut rt, "frame-columns");
+        assert_eq!(rt.state.editor.plan.project.levels[0].beams.len(), 7);
+    }
+    press(&mut rt, "cmd-z");
+    assert!(rt.state.editor.plan.project.levels[0].beams.is_empty());
+    press(&mut rt, "cmd-y");
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y - 96.);
+    key(&mut rt, Key::Delete);
+    assert_eq!(rt.state.editor.plan.project.levels[0].spans().count(), 4);
+    press(&mut rt, "cmd-z");
+    assert_eq!(rt.state.editor.plan.project.levels[0].spans().count(), 7);
+}
+
+#[test]
+fn manual_beam_chain_select_and_export() {
+    let mut rt = workspace("examples/columns.json");
+    press(&mut rt, "tab-Structure");
+    press(&mut rt, "cmd-b");
+    let (x, y) = rt.find("drawing").unwrap();
+    for dx in [-160., 0., 160., 0.] {
+        tap(&mut rt, x + dx, y - 96.);
+    }
+    key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.editor.plan.project.levels[0].beams.len(), 2);
+    tap(&mut rt, x - 80., y - 96.);
+    assert_eq!(rt.state.editor.plan.beam, Some(0));
+    assert!(rt.find("properties").is_some());
+    let dir = std::env::temp_dir().join(format!("civilcad-frame-{}", std::process::id()));
+    rt.state.downloads = Some(dir.clone());
+    press(&mut rt, "cmd-beams");
+    let csv = std::fs::read_to_string(dir.join("columns.beams.csv")).unwrap();
+    assert_eq!(csv.lines().count(), 3);
+    assert!(csv.contains("8,1,4,5,5.000"));
+    std::fs::remove_file(dir.join("columns.beams.csv")).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+    key(&mut rt, Key::Delete);
+    assert_eq!(rt.state.editor.plan.project.levels[0].beams.len(), 1);
+}

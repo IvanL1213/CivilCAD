@@ -42,6 +42,7 @@ impl Camera {
 #[derive(PartialEq, Clone, Copy)]
 enum Tool {
     Column(Placement),
+    Beam(Option<u64>),
     Select,
     Wall,
     Move,
@@ -227,6 +228,7 @@ impl Viewport {
             "rooms.csv" => crate::rooms::schedule(project).into_bytes(),
             "materials.csv" => project.material_schedule().into_bytes(),
             "openings.csv" => project.opening_schedule().into_bytes(),
+            "beams.csv" => project.beam_schedule().into_bytes(),
             "columns.csv" => project.column_schedule().into_bytes(),
             "walls.csv" => project.schedule().into_bytes(),
             _ => return Err(ErrorKind::InvalidInput.into()),
@@ -384,6 +386,7 @@ impl Viewport {
 
         self.editor.plan.selected = None;
         self.editor.plan.column = None;
+        self.editor.plan.beam = None;
     }
     fn world(&self, at: Point) -> [f32; 2] {
         let d = (at - self.camera.origin(self.bounds.get())) * (10. / self.camera.scale);
@@ -507,6 +510,7 @@ impl Viewport {
     fn click(&mut self, at: Point) {
         let end = self.snap(at);
         match self.tool {
+            Tool::Beam(start) => self.beam_click(at, start),
             Tool::Column(mode) => self.commit_column(end, mode),
             Tool::Preview => {}
             Tool::Grid(horizontal, moving) => {
@@ -584,11 +588,22 @@ impl Viewport {
             Tool::Select => {
                 let pos = self.world(at);
                 let p = &mut self.editor.plan;
+                p.beam = None;
                 p.column = p.project.levels[p.level]
                     .columns
                     .iter()
                     .rposition(|c| c.contains(pos, 30. / self.camera.scale));
                 if p.column.is_some() {
+                    p.selected = None;
+                    return;
+                }
+                let l = &p.project.levels[p.level];
+                p.beam = l.beams.iter().rposition(|b| {
+                    b.span(l).is_some_and(|s| {
+                        s.axis.distance(pos) <= b.width as f32 / 200. + 30. / self.camera.scale
+                    })
+                });
+                if p.beam.is_some() {
                     p.selected = None;
                     return;
                 }
@@ -705,13 +720,22 @@ impl Viewport {
             self.tool = Tool::Select;
         }
 
+        if self.editor.plan.beam.is_some() && matches!(key, "delete" | "backspace") {
+            self.editor.edit(|p| {
+                p.project.levels[p.level]
+                    .beams
+                    .remove(p.beam.take().unwrap());
+            });
+            self.tool = Tool::Select;
+            return;
+        }
         if self.editor.plan.column.is_some() {
             match key {
                 "delete" | "backspace" => {
                     self.editor.edit(|p| {
-                        p.project.levels[p.level]
-                            .columns
-                            .remove(p.column.take().unwrap());
+                        let floor = &mut p.project.levels[p.level];
+                        let c = floor.columns.remove(p.column.take().unwrap());
+                        floor.beams.retain(|b| !b.supports.contains(&c.id));
                     });
                     self.tool = Tool::Select;
                     return;
@@ -743,6 +767,11 @@ impl Viewport {
             return;
         }
         match key {
+            "b" => {
+                self.cancel();
+                self.tool = Tool::Beam(None);
+                self.ui.show_structure();
+            }
             "k" => {
                 self.cancel();
                 self.tool = Tool::Column(Placement::New);
@@ -820,9 +849,11 @@ impl Viewport {
                     self.tool = Tool::Rooms;
                 }
             }
-            "columns" | "csv" | "openings" | "materials" | "room-csv" | "slabs" | "dim-csv"
-            | "plans" | "elevations" | "section" | "sections" | "table-csv" | "table-pdf" => {
+            "beams" | "columns" | "csv" | "openings" | "materials" | "room-csv" | "slabs"
+            | "dim-csv" | "plans" | "elevations" | "section" | "sections" | "table-csv"
+            | "table-pdf" => {
                 let file = match key {
+                    "beams" => "beams.csv",
                     "columns" => "columns.csv",
                     "openings" => "openings.csv",
                     "section" => "section.pdf",
@@ -873,6 +904,7 @@ impl Viewport {
                 if self.tool == Tool::Preview {
                     self.editor.plan.selected = None;
                     self.editor.plan.column = None;
+                    self.editor.plan.beam = None;
                     self.fit_preview();
                 }
             }
@@ -1058,6 +1090,7 @@ impl Viewport {
                     self.tool,
                     Tool::Select
                         | Tool::Preview
+                        | Tool::Beam(_)
                         | Tool::Column(_)
                         | Tool::Place(_)
                         | Tool::Rooms
@@ -1144,7 +1177,14 @@ impl Viewport {
             None
         };
         let column_preview = cursor.and_then(|at| self.candidate_column(self.snap(at)));
-        let hint = if let Tool::Column(mode) = self.tool {
+        let hint = if let Tool::Beam(start) = self.tool {
+            start.map_or_else(
+                || "Beam · Pick the first column".into(),
+                |id| format!("Beam from C{id} · Pick another column · Esc to finish"),
+            )
+        } else if self.editor.plan.beam.is_some() {
+            "Beam · Edit section in Properties · Delete to remove".into()
+        } else if let Tool::Column(mode) = self.tool {
             let action = match mode {
                 Placement::New => "Place column",
                 Placement::Move => "Move column",
@@ -1242,7 +1282,7 @@ impl Viewport {
         } else if self.tool == Tool::Wall {
             "Pick wall point   ·   100 mm snap   ·   Esc to end".into()
         } else {
-            "Select a wall or column   ·   Middle drag to pan   ·   Scroll to zoom".into()
+            "Select a wall, column or beam   ·   Middle drag to pan   ·   Scroll to zoom".into()
         };
 
         let area = bounds;
@@ -1442,6 +1482,7 @@ impl Viewport {
                 let length = f64::from(b[0] - a[0]).hypot(f64::from(b[1] - a[1])) / 10.;
                 crate::dimensions::paint(window, [screen(a), screen(b)], 22., length, true);
             }
+            self.paint_beams(window, camera.origin(area), camera.scale, cursor);
             self.paint_columns(window, camera.origin(area), camera.scale, column_preview);
             for dim in dimensions {
                 if let Some(ends) = dim.points(&walls) {

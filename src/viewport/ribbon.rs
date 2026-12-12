@@ -152,7 +152,10 @@ fn cmd(v: &Viewport, key: &'static str, label: &'static str) -> El {
             | "dimension-wall"
     );
     let column_action = v.editor.plan.column.is_some() && matches!(key, "m" | "c" | "r" | "delete");
-    let enabled = (!needs_wall || v.editor.plan.selected.is_some() || column_action)
+    let enabled = (!needs_wall
+        || v.editor.plan.selected.is_some()
+        || column_action
+        || key == "delete" && v.editor.plan.beam.is_some())
         && match key {
             "section" => v.cut.is_some(),
             "sections" => !v.editor.plan.project.sections.is_empty(),
@@ -162,6 +165,7 @@ fn cmd(v: &Viewport, key: &'static str, label: &'static str) -> El {
         (key, v.tool),
         ("v", Tool::Select)
             | ("w", Tool::Wall)
+            | ("b", Tool::Beam(_))
             | ("k", Tool::Column(Placement::New))
             | ("m", Tool::Column(Placement::Move))
             | ("c", Tool::Column(Placement::Copy))
@@ -354,7 +358,10 @@ fn tools(v: &Viewport) -> El {
                     )
                 }
             }
-            if v.editor.plan.selected.is_none() && v.editor.plan.column.is_none() {
+            if v.editor.plan.selected.is_none()
+                && v.editor.plan.column.is_none()
+                && v.editor.plan.beam.is_none()
+            {
                 r = r.child(caption("  Select a wall to edit", 13., MUTED))
             }
             r
@@ -372,6 +379,7 @@ fn tools(v: &Viewport) -> El {
                     &[
                         ("csv", "Walls"),
                         ("columns", "Columns"),
+                        ("beams", "Beams"),
                         ("openings", "Openings"),
                         ("materials", "Materials"),
                         ("room-csv", "Rooms"),

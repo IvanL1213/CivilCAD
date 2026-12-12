@@ -76,6 +76,10 @@ impl Drawing {
                 }
             }
         }
+        for (_, span) in floor.spans() {
+            let [a, b, c, e] = span.footprint().map(|pt| pt.map(f64::from));
+            d.paths.push((vec![a, b, c, e, a], 0., INK));
+        }
         for c in &floor.columns {
             let [a, b, c, d1] = c.footprint().map(|pt| pt.map(f64::from));
             d.paths.push((vec![a, b, c, d1, a, c], 0., INK));

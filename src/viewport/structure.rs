@@ -19,6 +19,10 @@ impl Viewport {
         };
         change(&mut c);
         let p = &self.editor.plan;
+        if c.height < p.project.levels[p.level].min_column_height(c.id) {
+            self.message = "Column must support the full beam depth".into();
+            return;
+        }
         if !p.project.levels[p.level].fits_column(c, p.column) {
             self.message = "Column size invalid or overlaps another column".into();
             return;
@@ -161,6 +165,105 @@ impl Viewport {
         }
         if let Some((c, valid)) = preview {
             draw(c, true, valid)
+        }
+    }
+}
+
+use crate::beams::Beam;
+impl Viewport {
+    fn beam_support(&self, at: Point) -> Option<Column> {
+        let p = &self.editor.plan;
+        let pos = self.world(at);
+        p.project.levels[p.level]
+            .columns
+            .iter()
+            .copied()
+            .filter(|c| c.contains(pos, 50. / self.camera.scale))
+            .min_by(|a, b| {
+                let distance =
+                    |c: &Column| (pos[0] - c.center[0] as f32).hypot(pos[1] - c.center[1] as f32);
+                distance(a).total_cmp(&distance(b))
+            })
+    }
+    pub(super) fn beam_click(&mut self, at: Point, start: Option<u64>) {
+        let Some(c) = self.beam_support(at) else {
+            self.message = "Pick a supporting column".into();
+            return;
+        };
+        if let Some(id) = start {
+            let mut placed = false;
+            self.editor
+                .edit(|p| placed = p.project.place_beam(p.level, Beam::new(id, c.id)));
+            if !placed {
+                self.message = "Use distinct, unconnected columns at least 500 mm high".into();
+                return;
+            }
+        }
+        self.tool = Tool::Beam(Some(c.id));
+        self.message = format!("Start C{} · Pick next support", c.id);
+    }
+    pub(super) fn frame_columns(&mut self) {
+        self.cancel();
+        let p = &self.editor.plan;
+        let pairs = p.project.levels[p.level].adjacent_pairs();
+        if pairs.is_empty() {
+            self.message = "Add at least two aligned columns".into();
+            return;
+        }
+        let mut added = 0;
+        self.editor.edit(|p| {
+            for &[a, b] in &pairs {
+                if p.project.place_beam(p.level, Beam::new(a, b)) {
+                    added += 1
+                }
+            }
+        });
+        self.message = format!(
+            "{added} beams added · {} existing or invalid spans skipped",
+            pairs.len() - added
+        );
+    }
+    pub(super) fn paint_beams(
+        &self,
+        drawing: &mut Drawing,
+        origin: Point,
+        scale: f32,
+        cursor: Option<Point>,
+    ) {
+        let p = &self.editor.plan;
+        let l = &p.project.levels[p.level];
+        let screen = |[x, y]: [f32; 2]| origin + point(x, -y) * scale;
+        for (i, (beam, span)) in l.spans().enumerate() {
+            let pts = span.footprint().map(|pt| screen(pt).to_array());
+            let selected = p.beam == Some(i);
+            drawing.path(
+                rune::shape::Path::new().polygon(pts.to_vec()),
+                Some(if selected { 2.5 } else { 1. }),
+                rgb(if selected { 0xffffff } else { 0xbcbcbc }),
+            );
+            if selected || scale >= 65. {
+                let at = (Point::from_array(pts[0]) + Point::from_array(pts[2])) * 0.5;
+                drawing.label(
+                    format!("B{}", beam.id),
+                    at + point(5., -22.),
+                    12.,
+                    rgb(0xffffff),
+                );
+            }
+        }
+        if let Tool::Beam(Some(id)) = self.tool
+            && let Some(c) = l.columns.iter().find(|c| c.id == id)
+            && let Some(at) = cursor
+        {
+            let center = |c: Column| screen(c.center.map(|v| v as f32 / 10.));
+            let end = self.beam_support(at).map_or(at, center);
+            drawing.path(
+                rune::shape::Path::new()
+                    .move_to(center(*c).to_array())
+                    .line_to(end.to_array()),
+                Some(2.),
+                rgb(0xffffff),
+            );
         }
     }
 }
