@@ -1,5 +1,9 @@
 use crate::dimensions::Dimension;
 use crate::elevation::{Direction, Elevation, Section};
+use crate::grids::Grid;
+use gpui_kit::component::Disableable;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::{AppContext, Entity};
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::base::dock::{Panel, PanelEvent};
@@ -54,11 +58,14 @@ enum Tool {
     Split,
     Join,
     Length,
+    Offset { right: bool, openings: bool },
     Place(Opening),
     Preview,
     Section(Direction),
     Rooms,
+    Schedule,
     Measure,
+    Grid(bool, Option<Grid>),
 }
 pub struct Viewport {
     focus: FocusHandle,
@@ -74,7 +81,10 @@ pub struct Viewport {
     ortho: bool,
     pub editor: Editor,
     tool: Tool,
-    length_input: String,
+    drawing_type: Option<usize>,
+    schedule: crate::schedule::Options,
+    search: Entity<InputState>,
+    distance_input: String,
     cache: std::cell::RefCell<crate::rooms::Cache>,
     pub room: Option<usize>,
     start: Option<XY>,
@@ -92,6 +102,22 @@ impl Viewport {
             this.space_held = false;
             this.drag = None;
         })
+        .detach();
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Find room name, number or level"));
+        cx.subscribe_in(
+            &search,
+            window,
+            |this, input, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    this.schedule.query = input.read(cx).value().to_string();
+                    this.message.clear();
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => this.focus.focus(window, cx),
+                _ => {}
+            },
+        )
         .detach();
         let path = std::env::args_os()
             .nth(1)
@@ -121,7 +147,10 @@ impl Viewport {
             start: None,
             pending: None,
             tool: Tool::Select,
-            length_input: String::new(),
+            drawing_type: None,
+            schedule: Default::default(),
+            search,
+            distance_input: String::new(),
             cache: Default::default(),
             room: None,
             focus,
@@ -191,6 +220,13 @@ impl Viewport {
         let path = self.path.with_extension(file);
         let mut f = std::fs::File::create_new(&path)?;
         let project = &self.editor.plan.project;
+        if file == "room-view.pdf" {
+            return f.write_all(&crate::sheets::room_schedule(
+                project,
+                &self.schedule,
+                self.editor.plan.level,
+            ));
+        }
         if file == "sections.pdf" {
             return f.write_all(&crate::sheets::sections(project));
         }
@@ -203,7 +239,12 @@ impl Viewport {
         let data = match file {
             "dimensions.csv" => crate::dimensions::schedule(project),
             "slabs.csv" => project.slab_schedule(),
+            "room-view.csv" => crate::schedule::csv(
+                project,
+                &self.schedule.rows(project, self.editor.plan.level),
+            ),
             "rooms.csv" => crate::rooms::schedule(project),
+            "materials.csv" => project.material_schedule(),
             "openings.csv" => project.opening_schedule(),
             _ => project.schedule(),
         };
@@ -267,13 +308,20 @@ impl Viewport {
             let size = self.bounds.get().size;
             let [x, z] = scene.min;
             let [right, top] = scene.max;
-            let scale = ((f32::from(size.width) - 164.).max(10.) / (right - x).max(0.01))
+            let extra = scene
+                .names
+                .iter()
+                .map(|n| n.len().saturating_sub(2))
+                .max()
+                .unwrap_or(0) as f32
+                * 10.;
+            let scale = ((f32::from(size.width) - 164. - extra).max(10.) / (right - x).max(0.01))
                 .min((f32::from(size.height) - 100.).max(10.) / (top - z).max(0.01))
                 .clamp(0.001, 256.);
             self.camera = Camera {
                 scale,
                 offset: point(
-                    px(-46. - (x + right) * scale / 2.),
+                    px(-46. - extra / 2. - (x + right) * scale / 2.),
                     px((z + top) * scale / 2.),
                 ),
             };
@@ -310,6 +358,24 @@ impl Viewport {
         let d = (at - self.camera.origin(self.bounds.get())) * (10. / self.camera.scale);
         [f32::from(d.x), -f32::from(d.y)]
     }
+    pub fn grid_mode(&self) -> Option<bool> {
+        if let Tool::Grid(horizontal, _) = self.tool {
+            Some(horizontal)
+        } else {
+            None
+        }
+    }
+    pub fn begin_grid(&mut self, horizontal: bool, moving: Option<Grid>) {
+        self.cancel();
+        self.tool = Tool::Grid(horizontal, moving);
+    }
+    fn grid_cursor(&self, at: Point<Pixels>) -> Option<Grid> {
+        let Tool::Grid(horizontal, moving) = self.tool else {
+            return None;
+        };
+        let next = moving.unwrap_or_else(|| self.editor.plan.project.next_grid(horizontal));
+        Some(next.at(self.snap(at)))
+    }
     fn snap(&self, at: Point<Pixels>) -> XY {
         let anchor = match self.tool {
             Tool::Wall => self.start,
@@ -320,13 +386,22 @@ impl Viewport {
             self.world(at),
             self.camera.scale,
             self.editor.walls(),
+            if self.grid_mode().is_some() {
+                &[]
+            } else {
+                &self.editor.plan.project.grids
+            },
             anchor.filter(|_| self.ortho),
         )
     }
     fn preview(&self, end: XY) -> Option<Wall> {
         let selected = || self.editor.walls().get(self.editor.plan.selected?);
         match self.tool {
-            Tool::Wall => Wall::between(self.start?, end),
+            Tool::Wall => self
+                .editor
+                .plan
+                .project
+                .new_wall(self.start?, end, self.drawing_type),
             Tool::Move | Tool::Copy => selected()?.relocated(end),
             Tool::Resize => selected()?.resized(end),
             _ => None,
@@ -373,7 +448,7 @@ impl Viewport {
             let plan = &self.editor.plan;
             return Some((
                 index,
-                plan.project.levels[plan.level].joined_wall(selected, index),
+                plan.project.join_preview(plan.level, selected, index),
             ));
         };
         let result = walls[selected].trim_to(target, flip).and_then(|wall| {
@@ -391,6 +466,15 @@ impl Viewport {
         let end = self.snap(at);
         match self.tool {
             Tool::Preview => {}
+            Tool::Grid(horizontal, moving) => {
+                if let Some(g) = self.grid_cursor(at) {
+                    let mut placed = false;
+                    self.editor.edit(|p| placed = p.project.place_grid(g));
+                    if placed && moving.is_some() {
+                        self.begin_grid(horizontal, None);
+                    }
+                }
+            }
             Tool::Join => {
                 if let Some((index, Ok(_))) = self.target_candidate(at) {
                     self.editor.edit(|p| p.join_selected(index));
@@ -489,36 +573,67 @@ impl Viewport {
         }
         self.cancel();
         self.editor.plan.selected = Some(index);
-        self.length_input.clear();
+        self.distance_input.clear();
         self.tool = Tool::Length;
+    }
+    fn typed_offset(&self, right: bool, openings: bool) -> Result<Wall, String> {
+        let p = &self.editor.plan;
+        let mm = self
+            .distance_input
+            .parse::<u32>()
+            .map_err(|_| "Type whole millimetres")?;
+        p.project.levels[p.level].parallel_copy(
+            p.selected.ok_or("Select a wall")?,
+            mm,
+            right,
+            openings,
+        )
     }
     fn typed_walls(&self) -> Result<Vec<Wall>, String> {
         let p = &self.editor.plan;
         let mm = self
-            .length_input
+            .distance_input
             .parse::<u32>()
             .map_err(|_| "Type whole millimetres")?;
         p.project.levels[p.level].length_preview(p.selected.ok_or("Select a wall")?, mm)
     }
     fn key_down(&mut self, key: &str) {
-        if self.tool != Tool::Length {
+        if !matches!(self.tool, Tool::Length | Tool::Offset { .. }) {
             self.command(key);
             return;
         }
         match key {
-            "backspace" => {
-                self.length_input.pop();
+            "f" => {
+                if let Tool::Offset { right, .. } = &mut self.tool {
+                    *right = !*right;
+                }
             }
-            "delete" => self.length_input.clear(),
-            "." | "," | "-" | "period" | "comma" | "minus" if self.length_input.len() < 9 => {
-                self.length_input.push(match key {
+            "b" => {
+                if let Tool::Offset { openings, .. } = &mut self.tool {
+                    *openings = !*openings;
+                }
+            }
+            "backspace" => {
+                self.distance_input.pop();
+            }
+            "delete" => self.distance_input.clear(),
+            "." | "," | "-" | "period" | "comma" | "minus" if self.distance_input.len() < 9 => {
+                self.distance_input.push(match key {
                     "minus" | "-" => '-',
                     _ => '.',
                 })
             }
             "escape" => self.tool = Tool::Select,
             "enter" | "return" => {
-                if let Ok(walls) = self.typed_walls() {
+                if let Tool::Offset { right, openings } = self.tool {
+                    if let Ok(copy) = self.typed_offset(right, openings) {
+                        self.editor.edit(|p| {
+                            p.selected = Some(p.project.levels[p.level].walls.len());
+                            p.project.append_wall(p.level, copy);
+                        });
+                        self.tool = Tool::Select;
+                    }
+                } else if let Ok(walls) = self.typed_walls() {
                     self.editor
                         .edit(|p| p.project.levels[p.level].walls = walls);
                     self.tool = Tool::Select;
@@ -526,15 +641,15 @@ impl Viewport {
             }
             k if k.len() == 1
                 && k.as_bytes()[0].is_ascii_digit()
-                && self.length_input.len() < 9 =>
+                && self.distance_input.len() < 9 =>
             {
-                self.length_input.push_str(k)
+                self.distance_input.push_str(k)
             }
             _ => {}
         }
     }
     pub fn command(&mut self, key: &str) {
-        if self.tool == Tool::Length {
+        if matches!(self.tool, Tool::Length | Tool::Offset { .. }) {
             self.tool = Tool::Select;
         }
 
@@ -544,10 +659,30 @@ impl Viewport {
             }
             self.tool = Tool::Select;
         }
+        if key == "t" && self.tool == Tool::Wall {
+            let next = self.drawing_type.map_or(0, |k| k + 1);
+            self.drawing_type = (next < self.editor.plan.project.wall_types.len()).then_some(next);
+            return;
+        }
         match key {
+            "g" => {
+                if self.grid_mode().is_some() {
+                    self.cancel();
+                } else {
+                    self.begin_grid(false, None);
+                }
+            }
+            "r" if self.grid_mode().is_some() => self.begin_grid(!self.grid_mode().unwrap(), None),
             "d" => {
                 self.cancel();
                 self.tool = Tool::Measure;
+            }
+            "p" if self.editor.plan.selected.is_some() => {
+                self.distance_input.clear();
+                self.tool = Tool::Offset {
+                    right: false,
+                    openings: false,
+                };
             }
             "l" => {
                 if let Some(index) = self.editor.plan.selected {
@@ -590,6 +725,11 @@ impl Viewport {
                     Tool::Place(kind)
                 };
             }
+            "schedule" => {
+                self.cancel();
+                self.tool = Tool::Schedule;
+                self.message.clear();
+            }
             "rooms" => {
                 let show = !self.viewing_rooms();
                 self.cancel();
@@ -597,8 +737,8 @@ impl Viewport {
                     self.tool = Tool::Rooms;
                 }
             }
-            "csv" | "openings" | "room-csv" | "slabs" | "dim-csv" | "plans" | "elevations"
-            | "section" | "sections" => {
+            "csv" | "openings" | "materials" | "room-csv" | "slabs" | "dim-csv" | "plans"
+            | "elevations" | "section" | "sections" | "table-csv" | "table-pdf" => {
                 let file = match key {
                     "openings" => "openings.csv",
                     "section" => "section.pdf",
@@ -608,6 +748,9 @@ impl Viewport {
                     "dim-csv" => "dimensions.csv",
                     "slabs" => "slabs.csv",
                     "room-csv" => "rooms.csv",
+                    "materials" => "materials.csv",
+                    "table-pdf" => "room-view.pdf",
+                    "table-csv" => "room-view.csv",
                     _ => "walls.csv",
                 };
                 self.message = match self.export(file) {
@@ -630,6 +773,9 @@ impl Viewport {
             }
             "escape" | "v" => self.cancel(),
             "w" => {
+                if let Some(i) = self.editor.plan.selected {
+                    self.drawing_type = self.editor.walls()[i].wall_type;
+                }
                 self.cancel();
                 self.tool = Tool::Wall
             }
@@ -640,6 +786,9 @@ impl Viewport {
                 self.start = None;
                 self.pending = None;
                 self.editor.history(key == "y");
+                self.drawing_type = self
+                    .drawing_type
+                    .filter(|&k| k < self.editor.plan.project.wall_types.len());
                 if self.tool == Tool::Preview {
                     self.editor.plan.selected = None;
                     self.fit_preview();
@@ -738,10 +887,10 @@ impl Render for Viewport {
         let level = self.editor.plan.level;
         let typed = (self.tool == Tool::Length).then(|| self.typed_walls());
         let length_hint = typed.as_ref().map(|result| {
-            let value = if self.length_input.is_empty() {
+            let value = if self.distance_input.is_empty() {
                 "…"
             } else {
-                &self.length_input
+                &self.distance_input
             };
             let status = match result {
                 Ok(walls) => {
@@ -761,6 +910,14 @@ impl Render for Viewport {
             };
             format!("Length  [ {value} mm ]   ·   {status}   ·   Esc to cancel")
         });
+        let interfaces: Vec<_> = self
+            .editor
+            .plan
+            .project
+            .wall_types
+            .iter()
+            .map(|t| t.interfaces())
+            .collect();
         let mut walls = typed
             .and_then(Result::ok)
             .unwrap_or_else(|| self.editor.walls().to_vec());
@@ -813,7 +970,30 @@ impl Render for Viewport {
         } else {
             None
         };
-        let preview = cursor.and_then(|c| self.preview(self.snap(c)));
+        let mut preview = cursor.and_then(|c| self.preview(self.snap(c)));
+        let mut offset_span = None;
+        let offset_hint = if let Tool::Offset { right, openings } = self.tool {
+            let status = match self.typed_offset(right, openings) {
+                Ok(copy) => {
+                    if let Some(i) = selected {
+                        offset_span = Some(if right {
+                            [copy.a, walls[i].a]
+                        } else {
+                            [walls[i].a, copy.a]
+                        });
+                    }
+                    preview = Some(copy);
+                    "Enter to copy".to_string()
+                }
+                Err(reason) => reason,
+            };
+            Some(format!(
+                "Offset [ {} mm ]   ·   {status}",
+                self.distance_input
+            ))
+        } else {
+            None
+        };
         let candidate = cursor.and_then(|at| self.candidate(at));
         let mut split_mark = None;
         let split_hint = if self.tool == Tool::Split {
@@ -844,6 +1024,7 @@ impl Render for Viewport {
                         | Tool::Preview
                         | Tool::Place(_)
                         | Tool::Rooms
+                        | Tool::Offset { .. }
                         | Tool::Length
                         | Tool::Trim(_)
                         | Tool::Split
@@ -865,6 +1046,15 @@ impl Render for Viewport {
         let show_labels = self.viewing_rooms();
         let rooms = (show_labels || self.editor.plan.project.levels[level].slab.is_some())
             .then(|| self.cache.borrow_mut().get(&walls));
+        let room_titles: Vec<_> = if let Some(spaces) = rooms.as_ref().filter(|_| show_labels) {
+            let tags = &self.editor.plan.project.levels[level].tags;
+            let assignments = crate::rooms::Assignments::new(spaces, tags);
+            (0..spaces.len())
+                .map(|i| assignments.title(tags, i))
+                .collect()
+        } else {
+            vec![]
+        };
         let picked = self.room;
         let mut dimensions = self.editor.plan.project.levels[level].dimensions.clone();
         let live = if self.measuring() {
@@ -879,13 +1069,42 @@ impl Render for Viewport {
             d.id = 0;
             dimensions.push(d);
         }
+        let grids = self.editor.plan.project.grids.clone();
+        let grid_cursor = cursor.and_then(|at| self.grid_cursor(at));
+        let grid_hint = self.grid_mode().map(|_| {
+            let label = grid_cursor.map_or_else(
+                || "Pick axis position".into(),
+                |g| {
+                    let occupied = grids.iter().any(|other| {
+                        other.horizontal == g.horizontal && other.coordinate == g.coordinate
+                    });
+                    format!(
+                        "{}   ·   {} {:+.1} m   ·   {}",
+                        g.label(),
+                        if g.horizontal { "Y" } else { "X" },
+                        g.coordinate as f32 / 10.,
+                        if occupied {
+                            "Already occupied"
+                        } else {
+                            "Click to place"
+                        }
+                    )
+                },
+            );
+            format!("Grid {label}   ·   R rotates   ·   Esc to finish")
+        });
         let saved_sections = self.editor.plan.project.sections.clone();
         let guide = if let Tool::Section(side) = self.tool {
             Some(side)
         } else {
             None
         };
-        let hint = if let Some(text) = split_hint.or(target_hint).or(length_hint) {
+        let hint = if let Some(text) = grid_hint
+            .or(offset_hint)
+            .or(split_hint)
+            .or(target_hint)
+            .or(length_hint)
+        {
             text
         } else if let Some(side) = guide {
             let label = marker.map_or_else(
@@ -969,6 +1188,7 @@ impl Render for Viewport {
             ("w", "Wall"),
             ("o", if self.ortho { "Ortho" } else { "Free angle" }),
             ("d", "Measure"),
+            ("g", "Grid"),
             ("3", "3D"),
             ("z", "Undo"),
             ("y", "Redo"),
@@ -980,7 +1200,8 @@ impl Render for Viewport {
                 && (key == "o" && self.ortho
                     || matches!(
                         (key, self.tool),
-                        ("d", Tool::Measure)
+                        ("g", Tool::Grid(..))
+                            | ("d", Tool::Measure)
                             | ("w", Tool::Wall)
                             | ("3", Tool::Preview)
                             | ("v", Tool::Select)
@@ -991,6 +1212,79 @@ impl Render for Viewport {
                     this.focus.focus(window, cx);
                     cx.notify();
                 }),
+            ));
+        }
+        let mut hint_bar = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .bg(cx.theme().secondary)
+            .text_xs();
+        if let Tool::Offset { right, openings } = self.tool {
+            hint_bar = hint_bar.child(hint);
+            for (id, label) in [
+                (
+                    "f",
+                    if right {
+                        "Side: Right (F)"
+                    } else {
+                        "Side: Left (F)"
+                    },
+                ),
+                (
+                    "b",
+                    if openings {
+                        "Openings: On (B)"
+                    } else {
+                        "Openings: Off (B)"
+                    },
+                ),
+                ("enter", "Copy"),
+                ("escape", "Cancel"),
+            ] {
+                let button = Button::new(format!("offset-{id}"))
+                    .small()
+                    .label(label)
+                    .disabled(id == "enter" && offset_span.is_none());
+                let button = if id == "enter" && offset_span.is_some() {
+                    button.primary()
+                } else {
+                    button
+                };
+                hint_bar =
+                    hint_bar.child(button.on_click(cx.listener(move |this, _, window, cx| {
+                        this.key_down(id);
+                        this.focus.focus(window, cx);
+                        cx.notify();
+                    })));
+            }
+        } else {
+            if self.tool == Tool::Wall && !self.editor.plan.project.wall_types.is_empty() {
+                let label = self.drawing_type.map_or_else(
+                    || "Independent · 200 mm".to_owned(),
+                    |i| {
+                        let t = &self.editor.plan.project.wall_types[i];
+                        format!("{} · {} mm", t.name, t.width)
+                    },
+                );
+                hint_bar = hint_bar.child(
+                    Button::new("next-wall-type")
+                        .small()
+                        .label(format!("{label}   ↻ (T)"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.command("t");
+                            this.focus.focus(window, cx);
+                            cx.notify();
+                        })),
+                );
+            }
+            hint_bar = hint_bar.child(format!(
+                "{}   ·   {}    /    {}",
+                self.editor.plan.project.levels[level].title(level),
+                self.editor.plan.project.levels[level].label(),
+                hint
             ));
         }
         let close_bar = self.closing.then(|| {
@@ -1030,6 +1324,269 @@ impl Render for Viewport {
                         })),
                 )
         });
+        if self.tool == Tool::Schedule {
+            use crate::schedule::{Column, Status};
+            let project = &self.editor.plan.project;
+            let options = &self.schedule;
+            let rows = options.rows(project, level);
+            let (count, area, pending) = crate::schedule::totals(&rows);
+            let mut filters = div().flex().items_center().gap_2();
+            for (i, status) in [
+                None,
+                Some(Status::Placed),
+                Some(Status::Unnamed),
+                Some(Status::Review),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let button = Button::new(("room-filter", i))
+                    .small()
+                    .label(status.map_or("All", Status::label));
+                filters = filters.child(
+                    if status == options.filter {
+                        button.primary()
+                    } else {
+                        button
+                    }
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.schedule.filter = status;
+                        this.focus.focus(window, cx);
+                        cx.notify();
+                    })),
+                );
+            }
+            let scope = Button::new("schedule-floor")
+                .small()
+                .label(format!("Only {}", project.levels[level].title(level)));
+            filters = filters.child(
+                if options.current_only {
+                    scope.primary()
+                } else {
+                    scope
+                }
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.schedule.current_only = !this.schedule.current_only;
+                    this.focus.focus(window, cx);
+                    cx.notify();
+                })),
+            );
+            let columns = [
+                (Column::Level, "Level", 132.),
+                (Column::Number, "Number", 96.),
+                (Column::Name, "Name", 164.),
+                (Column::Area, "Area (m²)", 105.),
+                (Column::Perimeter, "Perimeter (m)", 124.),
+                (Column::Status, "Status", 100.),
+            ];
+            let mut header = div()
+                .flex()
+                .items_center()
+                .px_2()
+                .py_2()
+                .bg(cx.theme().secondary);
+            for (i, (col, name, width)) in columns.iter().copied().enumerate() {
+                let suffix = if col != options.sort {
+                    ""
+                } else if options.reverse {
+                    " ↓"
+                } else {
+                    " ↑"
+                };
+                header = header.child(
+                    div().w(px(width)).flex().flex_none().child(
+                        Button::new(("sort", i))
+                            .small()
+                            .label(format!("{name}{suffix}"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.schedule.reverse =
+                                    this.schedule.sort == col && !this.schedule.reverse;
+                                this.schedule.sort = col;
+                                this.focus.focus(window, cx);
+                                cx.notify();
+                            })),
+                    ),
+                );
+            }
+            let mut body = div()
+                .id("room-table")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll();
+            if rows.is_empty() {
+                body = body.child(
+                    div()
+                        .p_4()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("No rooms match this view."),
+                );
+            }
+            for (i, r) in rows.into_iter().enumerate() {
+                let mut row = div()
+                    .id(("space", i))
+                    .flex()
+                    .items_center()
+                    .px_2()
+                    .py_3()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(cx.theme().secondary));
+                let name = r.display_name();
+                let number = if r.number.is_empty() {
+                    "—".into()
+                } else {
+                    r.number
+                };
+                let measure = |n: Option<f64>| n.map_or_else(|| "—".into(), |v| format!("{v:.2}"));
+                let values = [
+                    project.levels[r.level].title(r.level),
+                    number,
+                    name,
+                    measure(r.area),
+                    measure(r.perimeter),
+                    r.status.label().to_owned(),
+                ];
+                for (k, value) in values.into_iter().enumerate() {
+                    let mut cell = div().w(px(columns[k].2)).px_2().flex_none().child(value);
+                    if k == 5 {
+                        cell = cell.text_color(match r.status {
+                            Status::Placed => rgb(0x6bdebb),
+                            Status::Review => rgb(0xffbe72),
+                            Status::Unnamed => rgb(0xb2c2d5),
+                        });
+                    }
+                    row = row.child(cell);
+                }
+                let (floor, room) = (r.level, r.room);
+                body = body.child(row.on_click(cx.listener(move |this, _, window, cx| {
+                    this.cancel();
+                    this.editor.plan.level = floor;
+                    this.tool = Tool::Rooms;
+                    this.room = room;
+                    if let Some(region) = room.and_then(|j| this.rooms().get(j).map(|r| r.label)) {
+                        let ([x, y], radius) = region;
+                        let scale = (1250. / radius.max(0.1) as f32).clamp(0.01, 256.);
+                        this.camera = Camera {
+                            scale,
+                            offset: point(px(-x as f32), px(y as f32)) * (scale / 10.),
+                        };
+                    }
+                    this.focus.focus(window, cx);
+                    cx.notify();
+                })));
+            }
+            let mut actions = div().flex().gap_2();
+            for (key, label) in [
+                ("table-csv", "Export visible CSV"),
+                ("table-pdf", "Export A3 PDF"),
+                ("escape", "Back to plan"),
+            ] {
+                actions = actions.child(Button::new(key).small().label(label).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        this.command(key);
+                        this.focus.focus(window, cx);
+                        cx.notify();
+                    }),
+                ));
+            }
+            let table = div()
+                .id("schedule-width")
+                .overflow_x_scroll()
+                .flex_1()
+                .min_h_0()
+                .border_1()
+                .border_color(cx.theme().border)
+                .rounded_md()
+                .child(
+                    div()
+                        .min_w(px(745.))
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .child(header)
+                        .child(body),
+                );
+            let totals = format!(
+                "{count} room{}    ·    {area:.2} m²    ·    {pending} unplaced label{}",
+                if count == 1 { "" } else { "s" },
+                if pending == 1 { "" } else { "s" }
+            );
+            let layout = div()
+                .id("schedule-view")
+                .track_focus(&self.focus)
+                .on_key_down(
+                    cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
+                        let key = &event.keystroke;
+                        if key.key == "f" && (key.modifiers.control || key.modifiers.platform) {
+                            this.search.update(cx, |input, cx| {
+                                input.focus(window, cx);
+                                input.select_all(window, cx);
+                            });
+                        } else if key.key == "escape" {
+                            if this.search.read(cx).focus_handle(cx).is_focused(window) {
+                                this.focus.focus(window, cx);
+                            } else {
+                                this.command("escape");
+                            }
+                        }
+                        cx.notify();
+                    }),
+                )
+                .flex()
+                .flex_col()
+                .size_full()
+                .p_4()
+                .gap_3()
+                .text_sm()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(div().text_xl().child("Room schedule"))
+                        .child(actions),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(filters)
+                        .child(div().text_xs().child(self.message.clone())),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(Input::new(&self.search).small().cleanable(true)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Ctrl+F"),
+                        ),
+                )
+                .child(table)
+                .child(
+                    div().flex().justify_between().child(totals).child(
+                        div()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Click a row to open its plan"),
+                    ),
+                );
+            return div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .children(close_bar)
+                .child(layout);
+        }
         let drawing = div()
             .id("drawing-canvas")
             .flex_1()
@@ -1144,7 +1701,7 @@ impl Render for Viewport {
                                 let clearance=radius as f32*camera.scale/10.;
                                 if clearance>18.{
                                     let center=camera.origin(area)+point(px(x as f32),px(-y as f32))*(camera.scale/10.);
-                                    for (text,dy,size) in [(format!("Room {}",index+1),-18.,12.),(format!("{:.2} m²",room.area),0.,15.)]{
+                                    for (text,dy,size) in [(room_titles[index].clone(),-18.,12.),(format!("{:.2} m²",room.area),0.,15.)]{
                                         let run=gpui_kit::TextRun{len:text.len(),font:gpui_kit::Font::default(),color:rgb(0xf0f7fe).into(),background_color:None,underline:None,strikethrough:None};
                                         let line=window.text_system().shape_line(text.into(),px(size),&[run],None);
                                         if line.width<px(clearance*1.65){
@@ -1174,6 +1731,15 @@ impl Render for Viewport {
                                 if let Ok(path)=path.build(){window.paint_path(path,rgb(shade));}
                             };
                             band(window,a,b,color);
+                            if let Some(k)=w.wall_type && half>=px(4.) {
+                                for offset in &interfaces[k] {
+                                    let delta=normal*(-2. * offset/f32::from(w.width));
+                                    let mut seam=gpui_kit::PathBuilder::stroke(px(1.));
+                                    seam.move_to(a+delta);
+                                    seam.line_to(b+delta);
+                                    if let Ok(path)=seam.build(){window.paint_path(path,rgb(0x405366));}
+                                }
+                            }
                             let offset_point =
                                 |offset: i32| a + (b - a) * (offset as f32 / (w.length() * 1000.));
                             let mut cut = |width: i32, offset: i32, shade,door:Option<&crate::model::Insert>| {
@@ -1242,10 +1808,20 @@ impl Render for Viewport {
                         if let Some(w) = preview {
                             draw(&w, 0x53dec3, false);
                         }
+                        if let Some([a,b])=offset_span{
+                            let length=f64::from(b[0]-a[0]).hypot(f64::from(b[1]-a[1]))/10.;
+                            crate::dimensions::paint(window,cx,[screen(a),screen(b)],px(22.),length,true);
+                        }
                         for dim in dimensions{
                             if let Some(ends)=dim.points(&walls){
                                 crate::dimensions::paint(window,cx,ends.map(screen),px(dim.offset as f32*camera.scale/10.),dim.length(&walls).unwrap(),dim.id==0);
                             }
+                        }
+                        for g in grids{
+                            g.paint(window,cx,area,screen([g.coordinate;2]),false);
+                        }
+                        if let Some(g)=grid_cursor{
+                            g.paint(window,cx,area,screen([g.coordinate;2]),true);
                         }
                         for section in saved_sections {
                             let a=section.cut.coordinate;
@@ -1328,19 +1904,7 @@ impl Render for Viewport {
                             )),
                     ),
             )
-            .child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .bg(cx.theme().secondary)
-                    .text_xs()
-                    .child(format!(
-                        "Level {}   ·   {}    /    {}",
-                        self.editor.plan.level + 1,
-                        self.editor.plan.project.levels[level].label(),
-                        hint
-                    )),
-            )
+            .child(hint_bar)
             .children(close_bar)
             .child(drawing)
             .child(
@@ -1405,7 +1969,7 @@ fn paint_grid(window: &mut Window, bounds: Bounds<Pixels>, camera: Camera) {
 }
 
 /// Grid units are decimetres. Endpoint attraction stays within eight screen pixels.
-fn snap_point(p: [f32; 2], scale: f32, walls: &[Wall], anchor: Option<XY>) -> XY {
+fn snap_point(p: [f32; 2], scale: f32, walls: &[Wall], axes: &[Grid], anchor: Option<XY>) -> XY {
     let constrain = |q| anchor.map_or(q, |a| Wall::orthogonal(a, q));
     let grid = constrain(p.map(|v| v.round().clamp(-100000., 100000.) as i32));
     let distance = |q: XY| (p[0] - q[0] as f32).hypot(p[1] - q[1] as f32);
@@ -1414,14 +1978,55 @@ fn snap_point(p: [f32; 2], scale: f32, walls: &[Wall], anchor: Option<XY>) -> XY
         .flat_map(|w| [w.a, w.b])
         .filter(|&q| Some(q) != anchor && constrain(q) == q && distance(q) * scale <= 80.)
         .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
-        .unwrap_or(grid)
+        .unwrap_or_else(|| {
+            let mut result = grid;
+            for k in 0..2 {
+                if anchor.is_some_and(|a| grid[k] == a[k]) {
+                    continue;
+                }
+                let distance = |g: &Grid| (p[k] - g.coordinate as f32).abs();
+                if let Some(near) = axes
+                    .iter()
+                    .filter(|g| g.axis() == k && distance(g) * scale <= 70.)
+                    .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+                {
+                    result[k] = near.coordinate;
+                }
+            }
+            result
+        })
 }
 
 #[test]
 fn endpoint_attraction_respects_pixel_tolerance_and_axis_lock() {
     let w = [Wall::between([0, 0], [30, 40]).unwrap()];
-    assert_eq!(snap_point([31., 39.], 32., &w, None), [30, 40]);
-    assert_eq!(snap_point([31., 39.], 128., &w, None), [31, 39]);
-    assert_eq!(snap_point([31., 39.], 32., &w, Some([0, 0])), [0, 39]);
-    assert_eq!(snap_point([31., 39.], 32., &w, Some([30, 0])), [30, 40]);
+    assert_eq!(snap_point([31., 39.], 32., &w, &[], None), [30, 40]);
+    assert_eq!(snap_point([31., 39.], 128., &w, &[], None), [31, 39]);
+    assert_eq!(snap_point([31., 39.], 32., &w, &[], Some([0, 0])), [0, 39]);
+    assert_eq!(
+        snap_point([31., 39.], 32., &w, &[], Some([30, 0])),
+        [30, 40]
+    );
+}
+
+#[test]
+fn grid_attraction_respects_zoom_endpoint_priority_and_ortho() {
+    let axes = [
+        Grid {
+            horizontal: false,
+            number: 1,
+            coordinate: 20,
+        },
+        Grid {
+            horizontal: true,
+            number: 1,
+            coordinate: 40,
+        },
+    ];
+    let p = [21., 39.];
+    assert_eq!(snap_point(p, 32., &[], &axes, None), [20, 40]);
+    assert_eq!(snap_point(p, 128., &[], &axes, None), [21, 39]);
+    assert_eq!(snap_point(p, 32., &[], &axes, Some([22, 0])), [22, 40]);
+    let w = [Wall::between([22, 39], [50, 39]).unwrap()];
+    assert_eq!(snap_point(p, 32., &w, &axes, None), [22, 39]);
 }
