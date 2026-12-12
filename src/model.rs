@@ -90,6 +90,46 @@ fn grid_steps([x, y]: [i64; 2]) -> i64 {
 }
 
 impl Wall {
+    /// Project onto the original centreline. Only interior lattice points
+    /// preserve its bearing without changing the model coordinate system.
+    pub fn split_point(&self, cursor: [f32; 2]) -> Result<XY, &'static str> {
+        let v = [0, 1].map(|i| i64::from(self.b[i] - self.a[i]));
+        let steps = grid_steps(v);
+        if steps < 2 {
+            return Err("No interior grid point on this wall");
+        }
+        let along = (0..2)
+            .map(|i| (f64::from(cursor[i]) - f64::from(self.a[i])) * v[i] as f64)
+            .sum::<f64>();
+        let n = (along * steps as f64 / (v[0] * v[0] + v[1] * v[1]) as f64).round() as i64;
+        if !(1..steps).contains(&n) {
+            return Err("Pick an interior point");
+        }
+        Ok([0, 1].map(|i| self.a[i] + (v[i] / steps * n) as i32))
+    }
+
+    pub fn split_parts(&self, point: XY) -> Result<[Wall; 2], &'static str> {
+        if self.split_point(point.map(|x| x as f32))? != point {
+            return Err("Point outside wall centreline");
+        }
+        let offset = (f64::from(point[0] - self.a[0]).hypot(f64::from(point[1] - self.a[1])) * 100.)
+            .round() as i32;
+        let mut first = self.clone();
+        first.b = point;
+        let mut second = self.clone();
+        second.a = point;
+        second.id = 0;
+        first.inserts.retain(|o| o.offset < offset);
+        second.inserts.retain(|o| o.offset >= offset);
+        for o in &mut second.inserts {
+            o.offset -= offset;
+        }
+        if !first.valid() || !second.valid() {
+            return Err("Split must clear doors and windows");
+        }
+        Ok([first, second])
+    }
+
     /// Intersect the source line with the finite target. Keep the source's
     /// bearing and choose the closest point on its lattice that reaches the
     /// centreline. If it overshoots, it must still be inside the target.
@@ -871,6 +911,28 @@ pub struct Plan {
     pub selected: Option<usize>,
 }
 impl Plan {
+    pub fn split_selected(&mut self, point: XY) {
+        let Some(index) = self.selected else {
+            return;
+        };
+        let level = &mut self.project.levels[self.level];
+        let Ok([first, mut second]) = level.walls[index].split_parts(point) else {
+            return;
+        };
+        second.id = self.project.next_id;
+        self.project.next_id += 1;
+        for anchor in level.dimensions.iter_mut().flat_map(|d| &mut d.anchors) {
+            if let Anchor::Endpoint { wall, end: true } = anchor
+                && *wall == first.id
+            {
+                *wall = second.id;
+            }
+        }
+        level.walls[index] = first;
+        level.walls.insert(index + 1, second);
+        self.selected = Some(index + 1);
+    }
+
     pub fn add_level(&mut self, copy: bool) {
         if !self.project.can_add_level() {
             return;
@@ -1540,5 +1602,104 @@ mod junction_tests {
         assert_eq!(editor.plan.project, original);
         editor.history(true);
         assert_eq!(editor.plan.project, saved);
+    }
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::*;
+
+    #[test]
+    fn splitting_a_linked_wall_preserves_hosts_opening_ids_and_quantities() {
+        let mut e = Editor::default();
+        e.plan.project = Project::load(Path::new("examples/storeys.json")).unwrap();
+        e.plan.selected = Some(0);
+        let before = e.plan.project.clone();
+        let wall = &before.levels[0].walls[0];
+        e.edit(|p| p.split_selected([-29, 53]));
+        let (a, b) = (&e.walls()[0], &e.walls()[1]);
+        assert_eq!((a.id, b.id), (wall.id, 17));
+        assert_eq!(a.b, b.a);
+        assert_eq!((a.length(), b.length()), (4., 7.));
+        assert_eq!(e.plan.selected, Some(1));
+        assert!(a.to_next && b.to_next);
+        assert!((a.net_volume() + b.net_volume() - wall.net_volume()).abs() < 1e-5);
+        assert_eq!(a.inserts, [wall.inserts[1].clone()]);
+        for (opening, original) in b.inserts.iter().zip([&wall.inserts[0], &wall.inserts[2]]) {
+            let mut restored = opening.clone();
+            restored.offset += 4000;
+            assert_eq!(&restored, original);
+        }
+        assert_eq!(b.inserts.len(), 2);
+        assert_eq!(crate::rooms::detect(e.walls())[0].area, 85.8);
+        let after = e.plan.project.clone();
+        assert_eq!(
+            Project::decode(&serde_json::to_vec(&after).unwrap()).unwrap(),
+            after
+        );
+        e.history(false);
+        assert_eq!(e.plan.project, before);
+        e.history(true);
+        assert_eq!(e.plan.project, after);
+        e.edit(|p| p.project.shift(1, 100));
+        assert!(e.walls()[..2].iter().all(|w| w.height == 3700));
+    }
+
+    #[test]
+    fn invalid_splits_do_not_allocate_ids_or_create_history() {
+        let mut e = Editor::default();
+        e.plan.project = Project::load(Path::new("examples/storeys.json")).unwrap();
+        e.plan.selected = Some(0);
+        let original = e.plan.project.clone();
+        for point in [
+            [-69, 53],
+            [41, 53],
+            [45, 53],
+            [-13, 53],
+            [-50, 53],
+            [-29, 54],
+        ] {
+            e.edit(|p| p.split_selected(point));
+            assert_eq!(e.plan.project, original);
+            assert!(e.undo.is_empty());
+        }
+        let mut wall = Wall::between([0, 0], [40, 0]).unwrap();
+        wall.inserts.push(Insert::new(1, Opening::Window, 2000));
+        for x in [14, 26] {
+            assert!(wall.split_parts([x, 0]).is_err());
+        }
+    }
+
+    #[test]
+    fn dimensions_stay_on_outer_ends_after_reversed_and_repeated_splits() {
+        let mut plan = Plan {
+            project: Project::load(Path::new("examples/dimensions.json")).unwrap(),
+            selected: Some(5),
+            level: 0,
+        };
+        let points = plan.project.levels[0].dimensions[0].points(&plan.project.levels[0].walls);
+        plan.split_selected([0, -40]);
+        plan.split_selected([-30, -40]);
+        let level = &plan.project.levels[0];
+        let dim = level.dimensions[0];
+        assert_eq!(dim.points(&level.walls), points);
+        assert_eq!(dim.length(&level.walls), Some(15.));
+        assert_eq!(dim.anchors.map(Anchor::host), [Some(15), Some(6)]);
+        assert_eq!(dim.wall_index(&level.walls), None);
+        plan.add_level(true);
+        let copy = &plan.project.levels[1];
+        assert_eq!(copy.dimensions[0].points(&copy.walls), points);
+        assert_ne!(copy.dimensions[0].anchors, dim.anchors);
+    }
+
+    #[test]
+    fn diagonal_split_only_uses_grid_points_on_original_bearing() {
+        let wall = Wall::between([50, 38], [0, 0]).unwrap();
+        let point = wall.split_point([24.6, 19.2]).unwrap();
+        assert_eq!(point, [25, 19]);
+        let [a, b] = wall.split_parts(point).unwrap();
+        assert_eq!(a.angle(), wall.angle());
+        assert!(b.split_point([12., 9.]).is_err());
+        assert!(wall.split_parts([25, 18]).is_err());
     }
 }

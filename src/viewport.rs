@@ -51,6 +51,7 @@ enum Tool {
     Copy,
     Resize,
     Trim(bool),
+    Split,
     Length,
     Place(Opening),
     Preview,
@@ -345,6 +346,14 @@ impl Viewport {
         let valid = w.fits(&crate::model::Insert::new(0, kind, offset));
         Some((kind, offset, valid))
     }
+    fn split_candidate(&self, at: Point<Pixels>) -> Result<XY, &'static str> {
+        let wall = &self.editor.walls()[self.editor.plan.selected.ok_or("Select a wall")?];
+        let pos = self.world(at);
+        if wall.distance(pos) > wall.width as f32 / 200. + 80. / self.camera.scale {
+            return Err("Pick a point on the selected wall");
+        }
+        wall.split_point(pos)
+    }
     fn trim_candidate(&self, at: Point<Pixels>) -> Option<(usize, Result<Wall, &'static str>)> {
         let Tool::Trim(flip) = self.tool else {
             return None;
@@ -374,6 +383,15 @@ impl Viewport {
         let end = self.snap(at);
         match self.tool {
             Tool::Preview => {}
+            Tool::Split => {
+                if let Ok(point) = self.split_candidate(at) {
+                    let previous = self.editor.plan.selected;
+                    self.editor.edit(|p| p.split_selected(point));
+                    if self.editor.plan.selected != previous {
+                        self.tool = Tool::Select;
+                    }
+                }
+            }
             Tool::Trim(_) => {
                 if let Some((_, Ok(wall))) = self.trim_candidate(at) {
                     self.editor.edit(|p| {
@@ -530,6 +548,7 @@ impl Viewport {
                     self.pending = Some(dim);
                 }
             }
+            "x" if self.editor.plan.selected.is_some() => self.tool = Tool::Split,
             "t" if self.editor.plan.selected.is_some() => self.tool = Tool::Trim(false),
             "f" => {
                 if let Tool::Trim(flip) = self.tool {
@@ -680,7 +699,7 @@ impl Render for Viewport {
         let bounds = self.bounds.clone();
         let entity_id = cx.entity_id();
         let track_coordinates = self.cursor.is_some();
-        let cursor = if matches!(self.tool, Tool::Trim(_)) {
+        let cursor = if matches!(self.tool, Tool::Trim(_) | Tool::Split) {
             Some(window.mouse_position())
         } else {
             self.cursor
@@ -766,6 +785,27 @@ impl Render for Viewport {
             };
         let preview = cursor.and_then(|c| self.preview(self.snap(c)));
         let candidate = cursor.and_then(|at| self.candidate(at));
+        let mut split_mark = None;
+        let split_hint = if self.tool == Tool::Split {
+            let result = cursor
+                .ok_or("Pick a point on the selected wall")
+                .and_then(|c| self.split_candidate(c))
+                .and_then(|point| {
+                    let parts = walls[selected.unwrap()].split_parts(point);
+                    split_mark = Some((point, parts.is_ok()));
+                    parts
+                });
+            Some(match result {
+                Ok([a, b]) => format!(
+                    "Split   ·   {:.3} m + {:.3} m   ·   Click to apply   ·   Esc to cancel",
+                    a.length(),
+                    b.length()
+                ),
+                Err(reason) => format!("Split   ·   {reason}   ·   Esc to cancel"),
+            })
+        } else {
+            None
+        };
         let marker = cursor
             .filter(|_| {
                 !matches!(
@@ -776,6 +816,7 @@ impl Render for Viewport {
                         | Tool::Rooms
                         | Tool::Length
                         | Tool::Trim(_)
+                        | Tool::Split
                 )
             })
             .map(|c| {
@@ -813,7 +854,7 @@ impl Render for Viewport {
         } else {
             None
         };
-        let hint = if let Some(text) = trim_hint.or(length_hint) {
+        let hint = if let Some(text) = split_hint.or(trim_hint).or(length_hint) {
             text
         } else if let Some(side) = guide {
             let label = marker.map_or_else(
@@ -1179,6 +1220,12 @@ impl Render for Viewport {
                             let a=section.cut.coordinate;
                             let anchor=screen([a,a]);
                             section.cut.paint_marker(window,cx,area,anchor,section.id);
+                        }
+                        if let Some((p,valid))=split_mark{
+                            let center=screen(p);
+                            for (r,c) in [(7.,0x101820),(5.,if valid{0x53dec3}else{0xfa6868})]{
+                                window.paint_quad(fill(Bounds{origin:center-point(px(r),px(r)),size:size(px(2.*r),px(2.*r))},rgb(c)));
+                            }
                         }
                         if let Some(p) = marker {
                             if let Some(side)=guide {

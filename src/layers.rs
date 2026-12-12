@@ -578,18 +578,19 @@ impl Render for Layers {
                         })
                     })),
             );
-            panel = panel.child(
-                Button::new("trim-wall")
-                    .small()
-                    .label("Trim / Extend   (T)")
-                    .on_click(cx.listener(|this, _, window, cx| {
+            let mut cuts = div().flex().gap_1();
+            for (key, label) in [("t", "Trim / Extend (T)"), ("x", "Split (X)")] {
+                cuts = cuts.child(Button::new(key).small().label(label).on_click(cx.listener(
+                    move |this, _, window, cx| {
                         this.view.update(cx, |v, cx| {
-                            v.command("t");
+                            v.command(key);
                             v.focus_handle(cx).focus(window, cx);
                             cx.notify();
                         })
-                    })),
-            );
+                    },
+                )));
+            }
+            panel = panel.child(cuts);
             panel = panel.child(modify).child(
                 Button::new("dim-wall")
                     .small()

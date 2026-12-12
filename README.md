@@ -55,6 +55,12 @@ Try `examples/junction.json`. Select the horizontal partition (wall 10), press T
 
 The target stays fixed. The selected centreline must meet the finite target segment. When the crossing falls between grid points, the endpoint advances to the first grid point along the same bearing that reaches the centreline and lies inside the target. This can leave a small overlap. A junction through a door or window is blocked. Moving the start adjusts opening offsets to retain their positions to the nearest millimetre. Check warnings about other junctions before applying.
 
+## Split a wall
+
+Select a wall and press **X** or choose **Split**. Move the pointer along its centreline to preview both lengths. Click a teal marker to split. A red marker means the cut touches a door or window. Press Escape to cancel. Angled walls can split only at interior grid points on their existing bearing.
+
+The start piece keeps its ID. The end piece receives a new ID and becomes selected. Each opening keeps its ID and moves to the appropriate host with its offset measured from the new start, rounded to the nearest millimetre. Both pieces retain the original level constraint. A dimension spanning the original wall continues to measure its outer ends. To drive the length of an individual piece, select that piece and press **L**.
+
 ## Export scaled A3 sheets
 
 Use **Export A3 plans · PDF** in the Project panel. CivilCAD writes a sibling file ending in `.plans.pdf` with one landscape A3 sheet per level. Each sheet automatically fits a standard scale to the plan and its dimensions. The title block shows the level elevation, drawing scale, scale bar and sheet number. Choose actual size (100%) when printing. Check room and dimension labels for overlap before issuing a drawing. An existing export must be renamed before repeating the export.
