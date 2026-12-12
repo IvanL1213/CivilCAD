@@ -6,6 +6,7 @@ use crate::model::{Editor, Opening, Project, Wall, XY};
 use std::path::PathBuf;
 use std::{cell::Cell, rc::Rc};
 
+mod footings;
 mod structure;
 mod underlay;
 use structure::Placement;
@@ -43,6 +44,9 @@ impl Camera {
 enum Tool {
     Column(Placement),
     Beam(Option<u64>),
+    Footing,
+    PadTransform { copy: bool },
+    PadBatch { grids: bool },
     Select,
     Wall,
     Move,
@@ -77,10 +81,13 @@ pub struct Viewport {
     drag: Option<Point>,
     space_held: bool,
     ortho: bool,
+
     pub editor: Editor,
     tool: Tool,
     underlay: Option<Underlay>,
     column_defaults: crate::columns::Column,
+    pad_size: [u16; 3],
+    pad_targets: Vec<bool>,
     drawing_type: Option<usize>,
     schedule: crate::schedule::Options,
 
@@ -135,6 +142,8 @@ impl Viewport {
             tool: Tool::Select,
             underlay: None,
             column_defaults: Default::default(),
+            pad_size: [1500, 1500, 450],
+            pad_targets: vec![],
             drawing_type: None,
             schedule: Default::default(),
 
@@ -231,6 +240,7 @@ impl Viewport {
             "openings.csv" => project.opening_schedule().into_bytes(),
             "issues.csv" => project.review_csv().into_bytes(),
             "model.ifc" => crate::ifc::export(project, &self.path).into_bytes(),
+            "footings.csv" => project.footing_schedule().into_bytes(),
             "beams.csv" => project.beam_schedule().into_bytes(),
             "columns.csv" => project.column_schedule().into_bytes(),
             "walls.csv" => project.schedule().into_bytes(),
@@ -384,12 +394,14 @@ impl Viewport {
         }
         self.tool = Tool::Select;
         self.room = None;
+        self.pad_targets.clear();
         self.pending = None;
         self.start = None;
 
         self.editor.plan.selected = None;
         self.editor.plan.column = None;
         self.editor.plan.beam = None;
+        self.editor.plan.footing = None;
     }
     fn world(&self, at: Point) -> [f32; 2] {
         let d = (at - self.camera.origin(self.bounds.get())) * (10. / self.camera.scale);
@@ -429,6 +441,7 @@ impl Viewport {
                 .iter()
                 .flat_map(|w| [w.a, w.b])
                 .chain(floor.columns.iter().map(|c| c.center))
+                .chain(floor.footings.iter().map(|f| f.center))
         });
         snap_point(
             self.world(at),
@@ -513,6 +526,9 @@ impl Viewport {
     fn click(&mut self, at: Point) {
         let end = self.snap(at);
         match self.tool {
+            Tool::PadBatch { grids } => self.toggle_pad_target(at, grids),
+            Tool::PadTransform { copy } => self.commit_pad_transform(end, copy),
+            Tool::Footing => self.place_pads(vec![end]),
             Tool::Beam(start) => self.beam_click(at, start),
             Tool::Column(mode) => self.commit_column(end, mode),
             Tool::Preview => {}
@@ -592,6 +608,7 @@ impl Viewport {
                 let pos = self.world(at);
                 let p = &mut self.editor.plan;
                 p.beam = None;
+                p.footing = None;
                 p.column = p.project.levels[p.level]
                     .columns
                     .iter()
@@ -610,9 +627,12 @@ impl Viewport {
                     p.selected = None;
                     return;
                 }
-                self.editor.plan.selected = self.editor.walls().iter().rposition(|w| {
+                p.selected = l.walls.iter().rposition(|w| {
                     w.distance(pos) <= w.width as f32 / 200. + 50. / self.camera.scale
                 });
+                if p.selected.is_none() {
+                    p.footing = l.footings.iter().rposition(|f| f.contains(pos));
+                }
             }
 
             Tool::Wall if self.start.is_none() => self.start = Some(end),
@@ -723,6 +743,25 @@ impl Viewport {
             self.tool = Tool::Select;
         }
 
+        if let Some(pad) = self.selected_pad()
+            && matches!(key, "m" | "c")
+        {
+            if key == "m" && pad.host.is_some() {
+                self.message = "Move the linked column or detach the footing first".into();
+                return;
+            }
+            self.tool = Tool::PadTransform { copy: key == "c" };
+            return;
+        }
+        if self.editor.plan.footing.is_some() && matches!(key, "delete" | "backspace") {
+            self.editor.edit(|p| {
+                p.project.levels[p.level]
+                    .footings
+                    .remove(p.footing.take().unwrap());
+            });
+            self.tool = Tool::Select;
+            return;
+        }
         if self.editor.plan.beam.is_some() && matches!(key, "delete" | "backspace") {
             self.editor.edit(|p| {
                 p.project.levels[p.level]
@@ -737,8 +776,7 @@ impl Viewport {
                 "delete" | "backspace" => {
                     self.editor.edit(|p| {
                         let floor = &mut p.project.levels[p.level];
-                        let c = floor.columns.remove(p.column.take().unwrap());
-                        floor.beams.retain(|b| !b.supports.contains(&c.id));
+                        floor.remove_column(p.column.take().unwrap());
                     });
                     self.tool = Tool::Select;
                     return;
@@ -773,6 +811,12 @@ impl Viewport {
             "b" => {
                 self.cancel();
                 self.tool = Tool::Beam(None);
+                self.ui.show_structure();
+            }
+            "enter" if matches!(self.tool, Tool::PadBatch { .. }) => self.finish_pads(),
+            "footing" => {
+                self.cancel();
+                self.tool = Tool::Footing;
                 self.ui.show_structure();
             }
             "k" => {
@@ -852,12 +896,13 @@ impl Viewport {
                     self.tool = Tool::Rooms;
                 }
             }
-            "issues" | "ifc" | "beams" | "columns" | "csv" | "openings" | "materials"
-            | "room-csv" | "slabs" | "dim-csv" | "plans" | "elevations" | "section"
-            | "sections" | "table-csv" | "table-pdf" => {
+            "footings" | "issues" | "ifc" | "beams" | "columns" | "csv" | "openings"
+            | "materials" | "room-csv" | "slabs" | "dim-csv" | "plans" | "elevations"
+            | "section" | "sections" | "table-csv" | "table-pdf" => {
                 let file = match key {
                     "issues" => "issues.csv",
                     "ifc" => "model.ifc",
+                    "footings" => "footings.csv",
                     "beams" => "beams.csv",
                     "columns" => "columns.csv",
                     "openings" => "openings.csv",
@@ -910,6 +955,7 @@ impl Viewport {
                     self.editor.plan.selected = None;
                     self.editor.plan.column = None;
                     self.editor.plan.beam = None;
+                    self.editor.plan.footing = None;
                     self.fit_preview();
                 }
             }
@@ -1095,6 +1141,9 @@ impl Viewport {
                     self.tool,
                     Tool::Select
                         | Tool::Preview
+                        | Tool::PadBatch { .. }
+                        | Tool::PadTransform { .. }
+                        | Tool::Footing
                         | Tool::Beam(_)
                         | Tool::Column(_)
                         | Tool::Place(_)
@@ -1182,7 +1231,25 @@ impl Viewport {
             None
         };
         let column_preview = cursor.and_then(|at| self.candidate_column(self.snap(at)));
-        let hint = if let Tool::Beam(start) = self.tool {
+        let hint = if let Tool::PadBatch { grids } = self.tool {
+            match self.pad_points() {
+                Ok(points) => format!(
+                    "{} positions · Click {} to toggle · Enter to place · Esc to cancel",
+                    points.len(),
+                    if grids { "grid lines" } else { "columns" }
+                ),
+                Err(e) => e.into(),
+            }
+        } else if let Tool::PadTransform { copy } = self.tool {
+            format!(
+                "{} footing · Pick centre · Esc to cancel",
+                if copy { "Copy" } else { "Move" }
+            )
+        } else if self.tool == Tool::Footing {
+            "Pick a centre or column · Esc to finish".into()
+        } else if self.editor.plan.footing.is_some() {
+            "Footing · Change dimensions in Properties · Delete to remove".into()
+        } else if let Tool::Beam(start) = self.tool {
             start.map_or_else(
                 || "Beam · Pick the first column".into(),
                 |id| format!("Beam from C{id} · Pick another column · Esc to finish"),
@@ -1487,6 +1554,7 @@ impl Viewport {
                 let length = f64::from(b[0] - a[0]).hypot(f64::from(b[1] - a[1])) / 10.;
                 crate::dimensions::paint(window, [screen(a), screen(b)], 22., length, true);
             }
+            self.paint_pads(window, camera.origin(area), camera.scale, cursor);
             self.paint_beams(window, camera.origin(area), camera.scale, cursor);
             self.paint_columns(window, camera.origin(area), camera.scale, column_preview);
             for dim in dimensions {
@@ -1500,8 +1568,10 @@ impl Viewport {
                     );
                 }
             }
-            for g in grids {
-                g.paint(window, area, screen([g.coordinate; 2]), false);
+            for (i, g) in grids.into_iter().enumerate() {
+                let active = matches!(self.tool, Tool::PadBatch { grids: true })
+                    && self.pad_targets.get(i) == Some(&true);
+                g.paint(window, area, screen([g.coordinate; 2]), active);
             }
             if let Some(g) = grid_cursor {
                 g.paint(window, area, screen([g.coordinate; 2]), true);

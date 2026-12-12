@@ -3,6 +3,7 @@ use rune::{
     Cursor, Cx, El, Key, KeyEvent, Phase, PointerButton, TextEdit, TextStyle, Tx, col, el, row,
     text, text_input,
 };
+mod footings;
 mod icons;
 mod project;
 mod properties;
@@ -156,7 +157,7 @@ fn cmd(v: &Viewport, key: &'static str, label: &'static str) -> El {
     let enabled = (!needs_wall
         || v.editor.plan.selected.is_some()
         || column_action
-        || key == "delete" && v.editor.plan.beam.is_some())
+        || key == "delete" && (v.editor.plan.beam.is_some() || v.editor.plan.footing.is_some()))
         && match key {
             "section" => v.cut.is_some(),
             "sections" => !v.editor.plan.project.sections.is_empty(),
@@ -166,6 +167,7 @@ fn cmd(v: &Viewport, key: &'static str, label: &'static str) -> El {
         (key, v.tool),
         ("v", Tool::Select)
             | ("w", Tool::Wall)
+            | ("footing", Tool::Footing)
             | ("b", Tool::Beam(_))
             | ("k", Tool::Column(Placement::New))
             | ("m", Tool::Column(Placement::Move))
@@ -219,6 +221,8 @@ fn tools(v: &Viewport) -> El {
         "tools-{}-{:?}-{}-{}",
         match v.tool {
             Tool::Schedule => "rooms",
+            Tool::Footing => "footing",
+            Tool::PadBatch { .. } => "batch",
             Tool::Review => "review",
             Tool::ColumnSchedule => "columns",
             Tool::Preview if v.direction.is_none() && v.cut.is_none() => "axon",
@@ -253,6 +257,9 @@ fn tools(v: &Viewport) -> El {
         return form.controls(v, r);
     }
     match v.ui.tab {
+        Structure if matches!(v.tool, Tool::Footing | Tool::PadBatch { .. }) => {
+            footings::tools(v, r)
+        }
         Structure => structure::tools(v, r),
         Draw => {
             let mut r = r
@@ -363,6 +370,7 @@ fn tools(v: &Viewport) -> El {
             if v.editor.plan.selected.is_none()
                 && v.editor.plan.column.is_none()
                 && v.editor.plan.beam.is_none()
+                && v.editor.plan.footing.is_none()
             {
                 r = r.child(caption("  Select a wall to edit", 13., MUTED))
             }
@@ -383,6 +391,7 @@ fn tools(v: &Viewport) -> El {
                         ("csv", "Walls"),
                         ("columns", "Columns"),
                         ("beams", "Beams"),
+                        ("footings", "Footings"),
                         ("openings", "Openings"),
                         ("materials", "Materials"),
                         ("room-csv", "Rooms"),
@@ -687,3 +696,43 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
 
 #[cfg(test)]
 mod tests;
+/// Keep one control in the ribbon regardless of project size. The menu
+/// holds descriptive labels, while the action receives the model index.
+pub(super) fn picker(
+    key: &'static str,
+    labels: Vec<String>,
+    current: Option<usize>,
+    placeholder: &str,
+    select: impl Fn(&mut Viewport, usize) + Copy + 'static,
+) -> El {
+    let selected = current.filter(|&i| i < labels.len());
+    let title = selected.map_or(placeholder, |i| labels[i].as_str());
+    let count = labels.len();
+    let native = rune::popup_menu_supported() || cfg!(test);
+    let suffix = if native { "▾" } else { "›" };
+    let b = button(format!("{title}   {suffix}"), false, count > 0).key(key);
+    if !native {
+        return b.help("Next option").on_press(move |s: &mut Viewport| {
+            if count > 0 {
+                select(s, selected.map_or(0, |i| (i + 1) % count))
+            }
+        });
+    }
+    let menu = rune::PopupMenu::picker(
+        labels
+            .into_iter()
+            .enumerate()
+            .map(|(i, n)| (i.to_string(), n)),
+        &selected.map(|i| i.to_string()).unwrap_or_default(),
+    );
+    b.on_press(move |_: &mut Viewport, tx: &mut Tx| {
+        tx.popup_menu(menu.clone(), key, move |s: &mut Viewport, picked, _| {
+            if let Some(i) = picked
+                .and_then(|id| id.parse::<usize>().ok())
+                .filter(|&i| i < count)
+            {
+                select(s, i)
+            }
+        })
+    })
+}

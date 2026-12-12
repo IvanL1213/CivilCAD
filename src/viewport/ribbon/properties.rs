@@ -239,6 +239,9 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
     if v.viewing_rooms() {
         return v.room.map(|i| room_details(v, panel, i));
     }
+    if let Some(i) = p.footing {
+        return Some(footings::details(v, i, panel));
+    }
     if let Some(i) = p.beam {
         return Some(structure::beam_details(v, i, panel));
     }

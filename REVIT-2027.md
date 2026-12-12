@@ -7,7 +7,7 @@ Use [Autodesk’s feature overview](https://www.autodesk.com/products/revit/feat
 | Area | CivilCAD evidence | Remaining examples |
 | --- | --- | --- |
 | Building model | Opening, wall-type, compound-layer, room and slab examples. Model validation, persistence and history tests. | Roofs, ceilings, curtain systems, stairs, railings, ramps and site modelling |
-| Structure | Frame and columns examples. Tests for column constraints, beam hosts, copied floors, connected deletions and undo. | Foundations, sloped and curved framing, trusses, reinforcing, steel detailing and analytical models |
+| Structure | Frame, columns and isolated footing examples. Tests for column constraints, beam hosts, copied floors, connected deletions and undo. | Wall and pile foundations, sloped and curved framing, trusses, reinforcing, steel detailing and analytical models |
 | Reusable elements | Shared wall types and project material library | Parametric family editing, loading and nesting, instance and type parameters across categories |
 | Documentation | Aligned dimensions, reference grids, sections, elevations, A3 PDF output, room and column schedules | Project browser, named views, templates, crop regions, reusable title blocks, sheet composition, revision management |
 | Coordination | Checks within each level for parallel wall overlap, framing, openings and misplaced room labels. CSV issue list. | Linked models, configurable category pairs, cross-level tests, issue assignment and synchronisation |
@@ -15,6 +15,8 @@ Use [Autodesk’s feature overview](https://www.autodesk.com/products/revit/feat
 | Collaboration | Local file change detection | Worksets, ownership, central models, synchronisation and cloud collaboration |
 | Mechanical, electrical and plumbing | No working discipline system yet | Connectors, routing, circuits, spaces, zoning, sizing and schedules |
 | Analysis, visualisation and automation | Orthographic 3D with four orientations and floor isolation | Free orbit, perspective, rendering, energy and daylight analysis, programming interfaces and visual scripting |
+
+The [isolated foundation workflow](https://help.autodesk.com/cloudhelp/2027/ENU/RevitLT-StructEng/files/GUID-887EAFE1-12D3-4F63-B906-732723B0B367.htm) has plan placement, column and grid subsets, presets and bottom elevations. Direct 3D placement and persistent elevation tags remain open. The IFC check verifies pad volumes, placement and column relationships.
 
 ## Verification
 

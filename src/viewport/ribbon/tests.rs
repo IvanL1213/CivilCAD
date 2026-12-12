@@ -405,3 +405,91 @@ fn export_ribbon_writes_current_ifc_and_review_to_downloads() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+fn pick(rt: &mut Runtime<Viewport>, key: &str, i: usize) {
+    press(rt, key);
+    rt.resolve_popup(Some(&i.to_string())).unwrap();
+    rt.frame(0.02);
+}
+#[test]
+fn foundation_column_subset_preview_finish_and_undo() {
+    let mut rt = workspace("examples/columns.json");
+    press(&mut rt, "tab-Structure");
+    press(&mut rt, "cmd-footing");
+    pick(&mut rt, "pad-size", 2);
+    press(&mut rt, "pads-at-columns");
+    assert_eq!(rt.state.pad_points().unwrap().len(), 6);
+    press(&mut rt, "pad-clear");
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y - 96.);
+    tap(&mut rt, x + 160., y - 96.);
+    assert_eq!(rt.state.pad_points().unwrap().len(), 2);
+    assert!(rt.state.editor.plan.project.levels[0].footings.is_empty());
+    press(&mut rt, "pad-finish");
+    let pads = &rt.state.editor.plan.project.levels[0].footings;
+    assert_eq!(pads.len(), 2);
+    assert_eq!(pads[0].host, Some(5));
+    assert_eq!(pads[0].width, 1800);
+    press(&mut rt, "cmd-z");
+    assert!(rt.state.editor.plan.project.levels[0].footings.is_empty());
+    press(&mut rt, "cmd-y");
+    tap(&mut rt, x + 20., y - 96. + 16.);
+    assert_eq!(rt.state.editor.plan.footing, Some(0));
+    press(&mut rt, "pad-link");
+    assert_eq!(
+        rt.state.editor.plan.project.levels[0].footings[0].host,
+        None
+    );
+    key(&mut rt, Key::Delete);
+    assert_eq!(rt.state.editor.plan.project.levels[0].footings.len(), 1);
+}
+
+#[test]
+fn grid_footings_can_be_filtered_cancelled_and_placed_without_columns() {
+    let mut rt = workspace("examples/columns.json");
+    press(&mut rt, "tab-Levels");
+    press(&mut rt, "level-1");
+    let before = rt.state.editor.plan.project.clone();
+    press(&mut rt, "tab-Structure");
+    for cancel in [true, false] {
+        press(&mut rt, "cmd-footing");
+        press(&mut rt, "pads-at-grids");
+        let (x, y) = rt.find("drawing").unwrap();
+        tap(&mut rt, x, y);
+        assert_eq!(rt.state.pad_points().unwrap().len(), 4);
+        if cancel {
+            key(&mut rt, Key::Escape);
+            assert!(before == rt.state.editor.plan.project);
+        } else {
+            key(&mut rt, Key::Enter);
+            let p = &rt.state.editor.plan.project;
+            assert_eq!(p.levels[1].footings.len(), 4);
+            assert!(p.levels[1].footings.iter().all(|f| f.host.is_none()));
+            assert!(!p.can_remove(1));
+        }
+    }
+}
+
+#[test]
+fn pad_copy_preserves_dimensions_and_move_preserves_identity() {
+    let mut rt = workspace("examples/footings.json");
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x + 20., y - 80.);
+    let source = rt.state.selected_pad().unwrap();
+    key(&mut rt, Key::Text("m".into()));
+    assert!(rt.state.tool == Tool::Select);
+    key(&mut rt, Key::Text("c".into()));
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y);
+    let copy = rt.state.selected_pad().unwrap();
+    assert_eq!(copy.host, None);
+    assert_ne!(source.id, copy.id);
+    assert_eq!(copy.width, source.width);
+    key(&mut rt, Key::Text("m".into()));
+    tap(&mut rt, x, y - 96.);
+    assert_eq!(rt.state.selected_pad(), Some(copy));
+    tap(&mut rt, x + 160., y);
+    let moved = rt.state.selected_pad().unwrap();
+    assert_eq!(copy.id, moved.id);
+    assert_eq!(moved.center, [50, 0]);
+}

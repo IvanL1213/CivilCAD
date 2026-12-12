@@ -58,6 +58,15 @@ fn solids(building: &Project, view: View) -> Vec<Solid> {
         if !view.visible(level) {
             continue;
         }
+        for f in &floor.footings {
+            push_solid(
+                &mut solids,
+                level,
+                f.footprint().map(|p| view.rotate(p)),
+                floor.metres() + f.bottom(),
+                floor.metres(),
+            );
+        }
         for (_, span) in floor.spans() {
             let [bottom, top] = span.heights();
             push_solid(

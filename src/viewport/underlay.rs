@@ -36,6 +36,9 @@ impl Viewport {
             }
             trace(w.footprint(start, w.length()));
         }
+        for f in &floor.footings {
+            trace(f.footprint())
+        }
         for (_, span) in floor.spans() {
             trace(span.footprint())
         }

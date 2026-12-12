@@ -7,6 +7,7 @@ mod compound;
 mod dimensions;
 mod drawing;
 mod elevation;
+mod footings;
 mod grids;
 mod ifc;
 mod materials;

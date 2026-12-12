@@ -26,6 +26,17 @@ def check(path):
         volume = ifcopenshell.util.shape.get_volume(shape.geometry)
         assert math.isfinite(volume) and volume > 0, (path, obj, volume)
         volumes[obj.id()] = volume
+    if path.stem == "footings":
+        pads = model.by_type("IfcFooting")
+        assert len(pads) == 6
+        for pad in pads:
+            assert pad.PredefinedType == "PAD_FOOTING"
+            assert math.isclose(volumes[pad.id()], 1.35, abs_tol=1e-5)
+            assert len(pad.ConnectedTo) == 1
+            assert pad.ConnectedTo[0].RelatedElement.is_a("IfcColumn")
+            shape = ifcopenshell.geom.create_shape(settings, pad)
+            elevations = shape.geometry.verts[2::3]
+            assert math.isclose(min(elevations), -0.5) and max(elevations) == 0
     if path.stem == "frame":
         assert len(model.by_type("IfcRelConnectsElements")) == 14
         for kind, count, volume in [("IfcBeam", 7, 5.7), ("IfcColumn", 6, 5.184)]:

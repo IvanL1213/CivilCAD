@@ -62,7 +62,10 @@ pub(super) fn levels(v: &Viewport, mut r: El) -> El {
                 label,
                 false,
                 project.can_add_level()
-                    && (!copy || !current.walls.is_empty() || !current.columns.is_empty()),
+                    && (!copy
+                        || !current.walls.is_empty()
+                        || !current.columns.is_empty()
+                        || !current.footings.is_empty()),
             )
             .on_press(move |s: &mut Viewport| {
                 s.switch_floor();

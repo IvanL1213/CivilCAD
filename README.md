@@ -25,14 +25,14 @@ CivilCAD uses [Rune](https://github.com/anomalyco/rune) for the desktop window, 
 | Tab | Tools |
 | --- | --- |
 | Draw | Select, walls, hosted doors and windows, Ortho, grids and measurements |
-| Structure | Rectangular columns, grid placement and live column schedule |
+| Structure | Columns, beams, automatic framing and column schedule |
 | Modify | Move, copy, resize, offset, set length, trim, split, join and delete |
 | Materials | Core materials, finish layers and level takeoffs |
 | Annotate | Aligned dimensions and reference axes |
 | Levels | Floors, underlays, elevation, wall constraints and quantities |
 | Rooms | Room labels, boundary review, slabs and schedules |
-| View | Plan, 3D, elevations and sections |
-| Export | CSV schedules and A3 PDF sheets |
+| View | Plan, 3D, elevations, sections and model review |
+| Export | IFC4 model, CSV schedules and A3 PDF sheets |
 
 Selecting a wall, column or room opens **Properties** on the right. A temporary wall dimension appears if the wall has no dimension yet. Choose **Set length** to edit it or **Dimension** to place a permanent annotation. Deselect or close Properties to restore the full drawing width.
 
@@ -58,11 +58,15 @@ Try `cargo run --locked -- examples/frame.json`. Choose **Structure → Beam** (
 
 A new beam is 300 mm wide and 500 mm deep. Select its outline between supports and use Properties to edit the section. Beams follow moved supports and sit at the lower column top. Deleting a supporting column removes its connected beams in the same undo step. **Copy to top** remaps the connections. **Beams CSV** reports centre-to-centre lengths and gross volumes, including the overlap at supports.
 
+## Place isolated footings
+
+Try `cargo run --locked -- examples/footings.json`. Choose **Structure → Footing** and select a width, depth and thickness preset. Click in the plan for a single pad. **At columns** or **At grids** previews a batch. Click columns or grid lines to toggle targets, then press Enter to place or Escape to cancel. Occupied positions are skipped. Undo reverses the whole batch.
+
+A centred pad links to an existing column and follows it. Select the pad outside the column outline to edit its size, detach it, or read its bottom elevation. Deleting a column leaves its footing freestanding. Use M to move a freestanding pad or C to copy a pad. The pad top follows the level. **Export → Footings** writes dimensions, elevations, host IDs and volumes to CSV. These are geometric presets only.
+
 ## Review and exchange
 
 Choose **View → Review model** to check each level for overlapping parallel walls, columns or beams obstructing openings, beams intersecting without shared supports, columns crossing beam interiors and unassigned room labels. Select a row to locate the issue. **Issues CSV** exports the report. These geometric checks exclude cross-level clashes and structural analysis.
-
-## IFC4 exchange
 
 **Export → IFC4 model** writes the current model to Downloads as `project.model.ifc`. The export contains storeys, wall types and material layers, walls and opening relationships, simple door and window panels, slab geometry, columns, beams and their connections. Rooms carry names and gross areas without space solids. Identifiers for persistent elements are based on the project path and element IDs. Moving the project changes these identifiers. Use the native JSON file for editing. IFC import is pending.
 
@@ -220,7 +224,7 @@ Select a wall and choose **To next level**, or use **Extend all to next level** 
 
 Wall schedules report the base elevation in metres and the top level for linked walls. Opening schedules include both the host level elevation and the absolute bottom of each opening in metres. Sill height remains relative to the host level in millimetres.
 
-**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Version 8 files retain optional level names. Version 9 files retain room labels. Version 10 files retain shared wall types. Earlier projects open with independent wall widths. Version 11 files retain materials. Older files start with unassigned materials. Version 12 files retain compound layers. Earlier wall types open with a single core. Version 13 adds structural columns. Saving writes version 14 with supported beams. Keep a separate copy if you need to open a project in an earlier build.
+**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Version 8 files retain optional level names. Version 9 files retain room labels. Version 10 files retain shared wall types. Earlier projects open with independent wall widths. Version 11 files retain materials. Older files start with unassigned materials. Version 12 files retain compound layers. Earlier wall types open with a single core. Version 13 adds structural columns. Version 14 adds supported beams. Saving writes version 15 with isolated footings. Older projects start with empty collections for missing categories. Keep a separate copy if you need to open a project in an earlier build.
 
 Undo (Z), redo (Y) and save (S) work while the drawing has focus. Undo retains up to 100 edits per session. Gross wall quantities count each segment independently, including overlaps. The fixed-angle 3D preview sorts solids approximately and can show incorrect occlusion. CivilCAD uses its own JSON format and cannot open RVT files.
 

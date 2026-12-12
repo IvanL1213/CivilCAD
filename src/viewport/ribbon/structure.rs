@@ -27,7 +27,15 @@ pub(super) fn tools(v: &Viewport, r: El) -> El {
     let volume = floor.columns.iter().map(|c| c.volume()).sum::<f64>();
     r.child(group(
         "Structure",
-        commands(v, &[("v", "Select"), ("k", "Column"), ("b", "Beam")]),
+        commands(
+            v,
+            &[
+                ("v", "Select"),
+                ("k", "Column"),
+                ("b", "Beam"),
+                ("footing", "Footing"),
+            ],
+        ),
     ))
     .child(group(
         format!("{} beams", floor.beams.len()),
@@ -123,6 +131,20 @@ pub(super) fn details(v: &Viewport, c: Column, mut r: El) -> El {
         );
     }
     let above = p.level + 1;
+    if let Some(i) = level.footings.iter().position(|f| f.center == c.center) {
+        r = r.child(
+            action("Select footing", move |s| {
+                s.cancel();
+                s.editor.plan.footing = Some(i)
+            })
+            .key("select-footing"),
+        );
+    } else {
+        r = r.child(
+            action("Place footing", move |s| s.place_pads(vec![c.center])).key("pad-under-column"),
+        );
+    }
+
     if let Some(target) = p.project.levels.get(above) {
         let gap = p.project.column_gap(above);
         let copy = Column {
