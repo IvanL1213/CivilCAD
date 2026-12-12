@@ -97,6 +97,12 @@ Each label is associated with a point inside its room. When walls change, the la
 
 Room names and numbers appear on plan tags where space allows and in the room CSV. Records marked **Review** have blank quantities so the total area is counted only once. Copying a level also copies its labels.
 
+## Review the room schedule
+
+Choose **Room schedule** in Project. The table opens across all levels. Filter to the current level or by status, then click a column heading to sort. Click again to reverse the order. Totals follow the displayed rows. **Review** includes both conflicted rooms and unplaced labels. Unplaced labels have no area or perimeter and do not count as rooms.
+
+Click a room row to open its floor plan, select the space and edit its label. Unplaced rows open the corresponding floor for review. **Export visible CSV** saves the filtered, sorted rows to `.room-view.csv`. The regular Rooms CSV remains project-wide. Table filters and sorting last for the current session.
+
 ## Create a floor slab
 
 Choose **+ Slab under all rooms** to add a 200 mm slab with its top at the active level elevation. The slab covers every enclosed centreline region on the level, including enclosed inner loops. Its area updates when walls move. Adjust thickness in 25 mm steps from 50 to 1,000 mm. **Slab CSV** lists the project’s slabs, elevations, areas and volumes. If no closed region remains, the slab stays in the project with zero area and a boundary warning. Closing the plan restores its geometry.

@@ -7,6 +7,7 @@ mod grids;
 mod layers;
 mod model;
 mod rooms;
+mod schedule;
 mod sheets;
 mod viewport;
 

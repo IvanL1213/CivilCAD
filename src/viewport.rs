@@ -61,6 +61,7 @@ enum Tool {
     Preview,
     Section(Direction),
     Rooms,
+    Schedule,
     Measure,
     Grid(bool, Option<Grid>),
 }
@@ -78,6 +79,7 @@ pub struct Viewport {
     ortho: bool,
     pub editor: Editor,
     tool: Tool,
+    schedule: crate::schedule::Options,
     distance_input: String,
     cache: std::cell::RefCell<crate::rooms::Cache>,
     pub room: Option<usize>,
@@ -125,6 +127,7 @@ impl Viewport {
             start: None,
             pending: None,
             tool: Tool::Select,
+            schedule: Default::default(),
             distance_input: String::new(),
             cache: Default::default(),
             room: None,
@@ -207,6 +210,10 @@ impl Viewport {
         let data = match file {
             "dimensions.csv" => crate::dimensions::schedule(project),
             "slabs.csv" => project.slab_schedule(),
+            "room-view.csv" => crate::schedule::csv(
+                project,
+                &self.schedule.rows(project, self.editor.plan.level),
+            ),
             "rooms.csv" => crate::rooms::schedule(project),
             "openings.csv" => project.opening_schedule(),
             _ => project.schedule(),
@@ -679,6 +686,11 @@ impl Viewport {
                     Tool::Place(kind)
                 };
             }
+            "schedule" => {
+                self.cancel();
+                self.tool = Tool::Schedule;
+                self.message.clear();
+            }
             "rooms" => {
                 let show = !self.viewing_rooms();
                 self.cancel();
@@ -687,7 +699,7 @@ impl Viewport {
                 }
             }
             "csv" | "openings" | "room-csv" | "slabs" | "dim-csv" | "plans" | "elevations"
-            | "section" | "sections" => {
+            | "section" | "sections" | "table-csv" => {
                 let file = match key {
                     "openings" => "openings.csv",
                     "section" => "section.pdf",
@@ -697,6 +709,7 @@ impl Viewport {
                     "dim-csv" => "dimensions.csv",
                     "slabs" => "slabs.csv",
                     "room-csv" => "rooms.csv",
+                    "table-csv" => "room-view.csv",
                     _ => "walls.csv",
                 };
                 self.message = match self.export(file) {
@@ -1237,6 +1250,241 @@ impl Render for Viewport {
                         })),
                 )
         });
+        if self.tool == Tool::Schedule {
+            use crate::schedule::{Column, Status};
+            let project = &self.editor.plan.project;
+            let options = self.schedule;
+            let rows = options.rows(project, level);
+            let (count, area, pending) = crate::schedule::totals(&rows);
+            let mut filters = div().flex().items_center().gap_2();
+            for (i, status) in [
+                None,
+                Some(Status::Placed),
+                Some(Status::Unnamed),
+                Some(Status::Review),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let button = Button::new(("room-filter", i))
+                    .small()
+                    .label(status.map_or("All", Status::label));
+                filters = filters.child(
+                    if status == options.filter {
+                        button.primary()
+                    } else {
+                        button
+                    }
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.schedule.filter = status;
+                        this.focus.focus(window, cx);
+                        cx.notify();
+                    })),
+                );
+            }
+            let scope = Button::new("schedule-floor")
+                .small()
+                .label(format!("Only {}", project.levels[level].title(level)));
+            filters = filters.child(
+                if options.current_only {
+                    scope.primary()
+                } else {
+                    scope
+                }
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.schedule.current_only = !this.schedule.current_only;
+                    this.focus.focus(window, cx);
+                    cx.notify();
+                })),
+            );
+            let columns = [
+                (Column::Level, "Level", 132.),
+                (Column::Number, "Number", 96.),
+                (Column::Name, "Name", 164.),
+                (Column::Area, "Area (m²)", 105.),
+                (Column::Perimeter, "Perimeter (m)", 124.),
+                (Column::Status, "Status", 100.),
+            ];
+            let mut header = div()
+                .flex()
+                .items_center()
+                .px_2()
+                .py_2()
+                .bg(cx.theme().secondary);
+            for (i, (col, name, width)) in columns.iter().copied().enumerate() {
+                let suffix = if col != options.sort {
+                    ""
+                } else if options.reverse {
+                    " ↓"
+                } else {
+                    " ↑"
+                };
+                header = header.child(
+                    div().w(px(width)).flex().flex_none().child(
+                        Button::new(("sort", i))
+                            .small()
+                            .label(format!("{name}{suffix}"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.schedule.reverse =
+                                    this.schedule.sort == col && !this.schedule.reverse;
+                                this.schedule.sort = col;
+                                this.focus.focus(window, cx);
+                                cx.notify();
+                            })),
+                    ),
+                );
+            }
+            let mut body = div()
+                .id("room-table")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll();
+            if rows.is_empty() {
+                body = body.child(
+                    div()
+                        .p_4()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("No rooms match this view."),
+                );
+            }
+            for (i, r) in rows.into_iter().enumerate() {
+                let mut row = div()
+                    .id(("space", i))
+                    .flex()
+                    .items_center()
+                    .px_2()
+                    .py_3()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(cx.theme().secondary));
+                let name = if r.name.is_empty() {
+                    format!("Room {}", r.room.unwrap_or_default() + 1)
+                } else {
+                    r.name
+                };
+                let number = if r.number.is_empty() {
+                    "—".into()
+                } else {
+                    r.number
+                };
+                let measure = |n: Option<f64>| n.map_or_else(|| "—".into(), |v| format!("{v:.2}"));
+                let values = [
+                    project.levels[r.level].title(r.level),
+                    number,
+                    name,
+                    measure(r.area),
+                    measure(r.perimeter),
+                    r.status.label().to_owned(),
+                ];
+                for (k, value) in values.into_iter().enumerate() {
+                    let mut cell = div().w(px(columns[k].2)).px_2().flex_none().child(value);
+                    if k == 5 {
+                        cell = cell.text_color(match r.status {
+                            Status::Placed => rgb(0x6bdebb),
+                            Status::Review => rgb(0xffbe72),
+                            Status::Unnamed => rgb(0xb2c2d5),
+                        });
+                    }
+                    row = row.child(cell);
+                }
+                let (floor, room) = (r.level, r.room);
+                body = body.child(row.on_click(cx.listener(move |this, _, window, cx| {
+                    this.cancel();
+                    this.editor.plan.level = floor;
+                    this.tool = Tool::Rooms;
+                    this.room = room;
+                    if let Some(region) = room.and_then(|j| this.rooms().get(j).map(|r| r.label)) {
+                        let ([x, y], radius) = region;
+                        let scale = (1250. / radius.max(0.1) as f32).clamp(0.01, 256.);
+                        this.camera = Camera {
+                            scale,
+                            offset: point(px(-x as f32), px(y as f32)) * (scale / 10.),
+                        };
+                    }
+                    this.focus.focus(window, cx);
+                    cx.notify();
+                })));
+            }
+            let mut actions = div().flex().gap_2();
+            for (key, label) in [
+                ("table-csv", "Export visible CSV"),
+                ("escape", "Back to plan"),
+            ] {
+                actions = actions.child(Button::new(key).small().label(label).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        this.command(key);
+                        this.focus.focus(window, cx);
+                        cx.notify();
+                    }),
+                ));
+            }
+            let table = div()
+                .id("schedule-width")
+                .overflow_x_scroll()
+                .flex_1()
+                .min_h_0()
+                .border_1()
+                .border_color(cx.theme().border)
+                .rounded_md()
+                .child(
+                    div()
+                        .min_w(px(745.))
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .child(header)
+                        .child(body),
+                );
+            let totals = format!(
+                "{count} room{}    ·    {area:.2} m²    ·    {pending} unplaced label{}",
+                if count == 1 { "" } else { "s" },
+                if pending == 1 { "" } else { "s" }
+            );
+            let layout = div()
+                .id("schedule-view")
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, cx| {
+                    this.key_down(&event.keystroke.key);
+                    cx.notify();
+                }))
+                .flex()
+                .flex_col()
+                .size_full()
+                .p_4()
+                .gap_3()
+                .text_sm()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(div().text_xl().child("Room schedule"))
+                        .child(actions),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(filters)
+                        .child(div().text_xs().child(self.message.clone())),
+                )
+                .child(table)
+                .child(
+                    div().flex().justify_between().child(totals).child(
+                        div()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Click a row to open its plan"),
+                    ),
+                );
+            return div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .children(close_bar)
+                .child(layout);
+        }
         let drawing = div()
             .id("drawing-canvas")
             .flex_1()

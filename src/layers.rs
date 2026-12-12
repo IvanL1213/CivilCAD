@@ -470,6 +470,18 @@ impl Render for Layers {
                 })
             })),
         );
+        levels = levels.child(
+            Button::new("room-schedule")
+                .small()
+                .label("Room schedule")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.view.update(cx, |v, cx| {
+                        v.command("schedule");
+                        v.focus_handle(cx).focus(window, cx);
+                        cx.notify();
+                    })
+                })),
+        );
         if !view.viewing_rooms()
             || self
                 .tag_editor
