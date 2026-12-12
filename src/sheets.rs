@@ -76,6 +76,11 @@ impl Drawing {
                 }
             }
         }
+        for c in &floor.columns {
+            let [a, b, c, d1] = c.footprint().map(|pt| pt.map(f64::from));
+            d.paths.push((vec![a, b, c, d1, a, c], 0., INK));
+            d.paths.push((vec![b, d1], 0., INK));
+        }
         for dim in &floor.dimensions {
             let Some(ends) = dim.points(&floor.walls) else {
                 continue;
@@ -108,11 +113,11 @@ impl Drawing {
         }
         d
     }
-    fn frame(&self, axes: &[crate::grids::Grid]) -> (Pt, u32) {
+    fn bounds(&self, axes: &[crate::grids::Grid]) -> Option<(Pt, Pt)> {
         let mut lo = [f64::INFINITY; 2];
         let mut hi = [f64::NEG_INFINITY; 2];
         if self.paths.is_empty() && axes.is_empty() {
-            return ([0., 0.], 100);
+            return None;
         }
         for (path, width, _) in &self.paths {
             for p in path {
@@ -134,11 +139,27 @@ impl Drawing {
                 hi[k] = 5.;
             }
         }
+        Some((lo, hi))
+    }
+    fn frame(&self, axes: &[crate::grids::Grid]) -> (Pt, u32) {
+        let Some((lo, hi)) = self.bounds(axes) else {
+            return ([0., 0.], 100);
+        };
         let center = [(lo[0] + hi[0]) / 2., (lo[1] + hi[1]) / 2.];
         let need = ((hi[0] - lo[0]) / 350.).max((hi[1] - lo[1]) / 210.) * 1000.;
         let scale = standard_scale(need);
         (center, scale)
     }
+}
+
+pub fn plan_bounds(project: &Project, level: usize, reference: Option<usize>) -> Option<(Pt, Pt)> {
+    let mut drawing = Drawing::plan(&project.levels[level], project);
+    if let Some(i) = reference {
+        drawing
+            .paths
+            .extend(Drawing::plan(&project.levels[i], project).paths);
+    }
+    drawing.bounds(&project.grids)
 }
 
 // The only text supplied to the PDF writer is generated ASCII.

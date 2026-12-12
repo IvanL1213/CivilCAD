@@ -23,19 +23,32 @@ CivilCAD uses [Rune](https://github.com/anomalyco/rune) for the desktop window, 
 | Tab | Tools |
 | --- | --- |
 | Draw | Select, walls, hosted doors and windows, Ortho, grids and measurements |
+| Structure | Rectangular columns, grid placement and live column schedule |
 | Modify | Move, copy, resize, offset, set length, trim, split, join and delete |
 | Materials | Core materials, finish layers and level takeoffs |
 | Annotate | Aligned dimensions and reference axes |
-| Levels | Floors, elevation, wall constraints and quantities |
+| Levels | Floors, underlays, elevation, wall constraints and quantities |
 | Rooms | Room labels, boundary review, slabs and schedules |
 | View | Plan, 3D, elevations and sections |
 | Export | CSV schedules and A3 PDF sheets |
 
-Selecting a wall or room opens **Properties** on the right. A temporary wall dimension appears if the wall has no dimension yet. Choose **Set length** to edit it or **Dimension** to place a permanent annotation. Deselect or close Properties to restore the full drawing width.
+Selecting a wall, column or room opens **Properties** on the right. A temporary wall dimension appears if the wall has no dimension yet. Choose **Set length** to edit it or **Dimension** to place a permanent annotation. Deselect or close Properties to restore the full drawing width.
 
 The bottom bar shows CivilCAD’s CPU and resident RAM use, sampled once per second. CPU usage of 100% represents one core. CSV and PDF exports go to the system Downloads folder. Repeated exports add a number to the filename. Hover over the status message to see the full path.
 
 Switching tabs keeps your selection. Select a wall in the plan to enable wall editing and hosted openings. White buttons indicate active tools.
+
+## Model structural columns
+
+Open the two-level example with `cargo run --locked -- examples/columns.json`. The ground floor has six rectangular columns and a saved section. **View → Fit plan** frames the active floor, grids and visible underlay.
+
+1. Choose **Structure** and a size in millimetres, or press **K** to use the current size. Click to place column centres and press Escape to finish. **Place at grids** fills all horizontal and vertical grid intersections in one undo step, skipping occupied positions. The limit is 400 intersections per operation.
+2. Select a column to change its dimensions or top constraint. Use **M** to move, **C** to copy, **R** to rotate 90° or Delete to remove it. **Copy aligned to level above** keeps its centre and assigns a new ID. Columns on the same floor cannot overlap each other.
+3. A new column extends to the next level when the gap is 100–20,000 mm. Moving either level updates its height. **Unlink top** keeps the current height and enables manual editing. On the highest floor, a new column starts at 3 m.
+4. In **Levels**, switch to Upper and choose **Below** to trace the ground floor. The grey outlines provide snaps to wall ends and column centres. Only the active floor is editable. Underlays are temporary and excluded from exports.
+5. Choose **Structure → Schedule** to review all levels. Click a heading to sort and a row to locate the instance and edit its properties. **Columns CSV** exports all instances to Downloads with coordinates, dimensions, constraints and volumes. Columns also appear in 3D, elevations, sections and drawing sheets.
+
+Columns are axis-aligned geometric elements. They do not define room boundaries, reduce slab quantities or perform structural analysis.
 
 ## Draw a floor plan
 
@@ -47,7 +60,7 @@ Launch with an optional project path, for example `cargo run --locked -- ~/house
 2. Choose **Select** (V) and click a wall. Change its width and height in **Properties**. **Move** (M) and **Copy** (C) place the wall by its original start point. **Resize** (R) moves its end using the current drawing mode. Turn Ortho off before resizing a diagonal wall. Click to commit or press Escape to cancel. Delete removes the selection.
 3. Select **+ Door** or **+ Window** and click along the selected wall. An outline marks the opening. A cross indicates an overlap or insufficient clearance. Keep clicking to place more openings. Click the active button again to finish or press Escape to deselect.
 4. Expand an opening in **Properties**. Offset measures the distance from the wall's highlighted start point to the opening center. Adjust offset, width, height and window sill in 100 mm increments. **Flip hinge** and **Flip swing** change the plan symbol. **Remove opening** leaves its wall in place.
-5. Use **+ Level** to add an empty floor or **Copy to top** to duplicate the active floor with new wall and opening IDs. Both commands place the new floor 3 m above the highest one. Choose **3D** to preview the building. The active floor appears brighter. **Fit building** frames the whole model. Press Escape to restore the plan view.
+5. Use **+ Level** to add an empty floor or **Copy to top** to duplicate the active floor with new wall, opening and column IDs. Both commands place the new floor 3 m above the highest one. Choose **3D** to preview the building. The active floor appears brighter. Use the 90° arrows on **View** to look from another corner. **Active level only** isolates the floor you choose in **Levels**. **Fit building** frames visible geometry. Press Escape to restore the plan view.
 6. Check the live quantities in **Levels**. Under **Export**, choose **Walls** or **Openings** to create `house.walls.csv` or `house.openings.csv` in Downloads. Match rows by WallID.
 
 Doors start at 900 × 2100 mm. Windows start at 1200 × 1200 mm with a 900 mm sill. Leave at least 100 mm of wall above each opening and a positive gap between openings and at both wall ends. Resizing keeps offsets measured from the start. Copying a wall assigns new IDs to the wall and its openings. Swing direction is relative to travel from the wall start toward its end. The 3D preview displays cutouts only.
@@ -191,7 +204,7 @@ Select a wall and choose **To next level**, or use **Extend all to next level** 
 
 Wall schedules report the base elevation in metres and the top level for linked walls. Opening schedules include both the host level elevation and the absolute bottom of each opening in metres. Sill height remains relative to the host level in millimetres.
 
-**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Version 8 files retain optional level names. Version 9 files retain room labels. Version 10 files retain shared wall types. Earlier projects open with independent wall widths. Version 11 files retain materials. Older files start with unassigned materials. Saving writes version 12 with compound layers. Earlier wall types open with a single core. Keep a separate copy if you need to open a project in an earlier build.
+**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Version 8 files retain optional level names. Version 9 files retain room labels. Version 10 files retain shared wall types. Earlier projects open with independent wall widths. Version 11 files retain materials. Older files start with unassigned materials. Version 12 files retain compound layers. Earlier wall types open with a single core. Saving writes version 13 with structural columns. Older projects open with no columns. Keep a separate copy if you need to open a project in an earlier build.
 
 Undo (Z), redo (Y) and save (S) work while the drawing has focus. Undo retains up to 100 edits per session. Gross wall quantities count each segment independently, including overlaps. The fixed-angle 3D preview sorts solids approximately and can show incorrect occlusion. CivilCAD uses its own JSON format and cannot open RVT files.
 

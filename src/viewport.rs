@@ -6,6 +6,10 @@ use crate::model::{Editor, Opening, Project, Wall, XY};
 use std::path::PathBuf;
 use std::{cell::Cell, rc::Rc};
 
+mod structure;
+mod underlay;
+use structure::Placement;
+use underlay::Underlay;
 const INITIAL_SCALE: f32 = 32.0;
 
 #[derive(Clone, Copy)]
@@ -37,6 +41,7 @@ impl Camera {
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tool {
+    Column(Placement),
     Select,
     Wall,
     Move,
@@ -52,6 +57,7 @@ enum Tool {
     Section(Direction),
     Rooms,
     Schedule,
+    ColumnSchedule,
     Measure,
     Grid(bool, Option<Grid>),
 }
@@ -59,6 +65,8 @@ pub struct Viewport {
     ui: ribbon::Ribbon,
     camera: Camera,
     plan_camera: Option<Camera>,
+    turns: u8,
+    isolate_floor: bool,
     pub direction: Option<Direction>,
     pub cut: Option<Section>,
     elevation_cache: std::cell::RefCell<Option<(Project, Rc<Elevation>)>>,
@@ -69,6 +77,8 @@ pub struct Viewport {
     ortho: bool,
     pub editor: Editor,
     tool: Tool,
+    underlay: Option<Underlay>,
+    column_defaults: crate::columns::Column,
     drawing_type: Option<usize>,
     schedule: crate::schedule::Options,
 
@@ -121,6 +131,8 @@ impl Viewport {
             start: None,
             pending: None,
             tool: Tool::Select,
+            underlay: None,
+            column_defaults: Default::default(),
             drawing_type: None,
             schedule: Default::default(),
 
@@ -130,6 +142,8 @@ impl Viewport {
             ui: Default::default(),
             camera: Camera::default(),
             plan_camera: None,
+            turns: 0,
+            isolate_floor: false,
             direction: None,
             cut: None,
             elevation_cache: Default::default(),
@@ -213,6 +227,7 @@ impl Viewport {
             "rooms.csv" => crate::rooms::schedule(project).into_bytes(),
             "materials.csv" => project.material_schedule().into_bytes(),
             "openings.csv" => project.opening_schedule().into_bytes(),
+            "columns.csv" => project.column_schedule().into_bytes(),
             "walls.csv" => project.schedule().into_bytes(),
             _ => return Err(ErrorKind::InvalidInput.into()),
         };
@@ -292,6 +307,29 @@ impl Viewport {
             self.fit_preview();
         }
     }
+    fn fit_plan(&mut self) {
+        let p = &self.editor.plan;
+        let Some((lo, hi)) =
+            crate::sheets::plan_bounds(&p.project, p.level, self.reference_level())
+        else {
+            self.camera = Camera::default();
+            return;
+        };
+        let size = self.bounds.get().size;
+        let scale = (size.width / (hi[0] - lo[0]).max(1.) as f32)
+            .min(size.height / (hi[1] - lo[1]).max(1.) as f32);
+        let scale = (scale * 0.82).clamp(0.01, 256.);
+        self.camera = Camera {
+            scale,
+            offset: point(-(lo[0] + hi[0]) as f32, (lo[1] + hi[1]) as f32) * (scale / 2.),
+        };
+    }
+    fn axon_view(&self) -> crate::axon::View {
+        crate::axon::View {
+            turns: self.turns,
+            only: self.isolate_floor.then_some(self.editor.plan.level),
+        }
+    }
     pub fn fit_preview(&mut self) {
         if self.tool != Tool::Preview {
             return;
@@ -319,7 +357,8 @@ impl Viewport {
             };
             return;
         }
-        let Some((min, max)) = crate::axon::extents(&self.editor.plan.project) else {
+        let Some((min, max)) = crate::axon::extents(&self.editor.plan.project, self.axon_view())
+        else {
             self.camera = Camera::default();
             return;
         };
@@ -344,6 +383,7 @@ impl Viewport {
         self.start = None;
 
         self.editor.plan.selected = None;
+        self.editor.plan.column = None;
     }
     fn world(&self, at: Point) -> [f32; 2] {
         let d = (at - self.camera.origin(self.bounds.get())) * (10. / self.camera.scale);
@@ -374,10 +414,20 @@ impl Viewport {
             Tool::Resize => self.editor.plan.selected.map(|i| self.editor.walls()[i].a),
             _ => None,
         };
+        let p = &self.editor.plan;
+        let floor = &p.project.levels[p.level];
+        let reference = self.reference_level().map(|i| &p.project.levels[i]);
+        let targets = std::iter::once(floor).chain(reference).flat_map(|floor| {
+            floor
+                .walls
+                .iter()
+                .flat_map(|w| [w.a, w.b])
+                .chain(floor.columns.iter().map(|c| c.center))
+        });
         snap_point(
             self.world(at),
             self.camera.scale,
-            self.editor.walls(),
+            targets,
             if self.grid_mode().is_some() {
                 &[]
             } else {
@@ -457,6 +507,7 @@ impl Viewport {
     fn click(&mut self, at: Point) {
         let end = self.snap(at);
         match self.tool {
+            Tool::Column(mode) => self.commit_column(end, mode),
             Tool::Preview => {}
             Tool::Grid(horizontal, moving) => {
                 if let Some(g) = self.grid_cursor(at) {
@@ -532,6 +583,15 @@ impl Viewport {
             }
             Tool::Select => {
                 let pos = self.world(at);
+                let p = &mut self.editor.plan;
+                p.column = p.project.levels[p.level]
+                    .columns
+                    .iter()
+                    .rposition(|c| c.contains(pos, 30. / self.camera.scale));
+                if p.column.is_some() {
+                    p.selected = None;
+                    return;
+                }
                 self.editor.plan.selected = self.editor.walls().iter().rposition(|w| {
                     w.distance(pos) <= w.width as f32 / 200. + 50. / self.camera.scale
                 });
@@ -645,6 +705,32 @@ impl Viewport {
             self.tool = Tool::Select;
         }
 
+        if self.editor.plan.column.is_some() {
+            match key {
+                "delete" | "backspace" => {
+                    self.editor.edit(|p| {
+                        p.project.levels[p.level]
+                            .columns
+                            .remove(p.column.take().unwrap());
+                    });
+                    self.tool = Tool::Select;
+                    return;
+                }
+                "m" | "c" => {
+                    self.tool = Tool::Column(if key == "m" {
+                        Placement::Move
+                    } else {
+                        Placement::Copy
+                    });
+                    return;
+                }
+                "r" => {
+                    self.change_column(|c| std::mem::swap(&mut c.width, &mut c.depth));
+                    return;
+                }
+                _ => {}
+            }
+        }
         if key == "delete" || key == "backspace" {
             if self.editor.plan.selected.is_none() {
                 return;
@@ -657,6 +743,11 @@ impl Viewport {
             return;
         }
         match key {
+            "k" => {
+                self.cancel();
+                self.tool = Tool::Column(Placement::New);
+                self.ui.show_structure();
+            }
             "g" => {
                 if self.grid_mode().is_some() {
                     self.cancel();
@@ -729,9 +820,10 @@ impl Viewport {
                     self.tool = Tool::Rooms;
                 }
             }
-            "csv" | "openings" | "materials" | "room-csv" | "slabs" | "dim-csv" | "plans"
-            | "elevations" | "section" | "sections" | "table-csv" | "table-pdf" => {
+            "columns" | "csv" | "openings" | "materials" | "room-csv" | "slabs" | "dim-csv"
+            | "plans" | "elevations" | "section" | "sections" | "table-csv" | "table-pdf" => {
                 let file = match key {
+                    "columns" => "columns.csv",
                     "openings" => "openings.csv",
                     "section" => "section.pdf",
                     "sections" => "sections.pdf",
@@ -780,6 +872,7 @@ impl Viewport {
                     .filter(|&k| k < self.editor.plan.project.wall_types.len());
                 if self.tool == Tool::Preview {
                     self.editor.plan.selected = None;
+                    self.editor.plan.column = None;
                     self.fit_preview();
                 }
             }
@@ -965,6 +1058,7 @@ impl Viewport {
                     self.tool,
                     Tool::Select
                         | Tool::Preview
+                        | Tool::Column(_)
                         | Tool::Place(_)
                         | Tool::Rooms
                         | Tool::Offset { .. }
@@ -1049,7 +1143,17 @@ impl Viewport {
         } else {
             None
         };
-        let hint = if let Some(text) = grid_hint
+        let column_preview = cursor.and_then(|at| self.candidate_column(self.snap(at)));
+        let hint = if let Tool::Column(mode) = self.tool {
+            let action = match mode {
+                Placement::New => "Place column",
+                Placement::Move => "Move column",
+                Placement::Copy => "Copy column",
+            };
+            format!("{action} · Pick centre or grid intersection · Esc to finish")
+        } else if self.editor.plan.column.is_some() {
+            "Column · M move · C copy · R rotate · Delete to remove".into()
+        } else if let Some(text) = grid_hint
             .or(offset_hint)
             .or(split_hint)
             .or(target_hint)
@@ -1106,7 +1210,15 @@ impl Viewport {
         } else if let Some(direction) = self.direction {
             format!("{} elevation   ·   Esc for plan", direction.name())
         } else if self.tool == Tool::Preview {
-            "3D preview   ·   Active level highlighted   ·   Esc for plan".into()
+            format!(
+                "3D from {}   ·   {}   ·   Esc for plan",
+                ["SE", "SW", "NW", "NE"][self.turns as usize],
+                if self.isolate_floor {
+                    "Active level only"
+                } else {
+                    "Active level highlighted"
+                }
+            )
         } else if matches!(self.tool, Tool::Move | Tool::Copy) {
             format!(
                 "{}   ·   Place start point   ·   Esc to cancel",
@@ -1130,7 +1242,7 @@ impl Viewport {
         } else if self.tool == Tool::Wall {
             "Pick wall point   ·   100 mm snap   ·   Esc to end".into()
         } else {
-            "Select a wall   ·   Middle drag to pan   ·   Scroll to zoom".into()
+            "Select a wall or column   ·   Middle drag to pan   ·   Scroll to zoom".into()
         };
 
         let area = bounds;
@@ -1144,10 +1256,18 @@ impl Viewport {
             }
             if let Some(building) = building {
                 window.rect(area, rgb(0x090909));
-                crate::axon::paint(window, camera.origin(area), camera.scale, &building, level);
+                crate::axon::paint(
+                    window,
+                    camera.origin(area),
+                    camera.scale,
+                    &building,
+                    level,
+                    self.axon_view(),
+                );
                 return;
             }
             paint_grid(window, area, camera);
+            self.paint_underlay(window, camera.origin(area), camera.scale);
             if let Some(rooms) = rooms {
                 for (index, room) in rooms.iter().enumerate() {
                     let mut fill = rune::shape::Path::new();
@@ -1322,6 +1442,7 @@ impl Viewport {
                 let length = f64::from(b[0] - a[0]).hypot(f64::from(b[1] - a[1])) / 10.;
                 crate::dimensions::paint(window, [screen(a), screen(b)], 22., length, true);
             }
+            self.paint_columns(window, camera.origin(area), camera.scale, column_preview);
             for dim in dimensions {
                 if let Some(ends) = dim.points(&walls) {
                     crate::dimensions::paint(
@@ -1428,13 +1549,18 @@ fn paint_grid(window: &mut Drawing, bounds: Bounds, camera: Camera) {
 }
 
 /// Grid units are decimetres. Endpoint attraction stays within eight screen pixels.
-fn snap_point(p: [f32; 2], scale: f32, walls: &[Wall], axes: &[Grid], anchor: Option<XY>) -> XY {
+fn snap_point(
+    p: [f32; 2],
+    scale: f32,
+    targets: impl IntoIterator<Item = XY>,
+    axes: &[Grid],
+    anchor: Option<XY>,
+) -> XY {
     let constrain = |q| anchor.map_or(q, |a| Wall::orthogonal(a, q));
     let grid = constrain(p.map(|v| v.round().clamp(-100000., 100000.) as i32));
     let distance = |q: XY| (p[0] - q[0] as f32).hypot(p[1] - q[1] as f32);
-    walls
-        .iter()
-        .flat_map(|w| [w.a, w.b])
+    targets
+        .into_iter()
         .filter(|&q| Some(q) != anchor && constrain(q) == q && distance(q) * scale <= 80.)
         .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
         .unwrap_or_else(|| {
@@ -1459,11 +1585,20 @@ fn snap_point(p: [f32; 2], scale: f32, walls: &[Wall], axes: &[Grid], anchor: Op
 #[test]
 fn endpoint_attraction_respects_pixel_tolerance_and_axis_lock() {
     let w = [Wall::between([0, 0], [30, 40]).unwrap()];
-    assert_eq!(snap_point([31., 39.], 32., &w, &[], None), [30, 40]);
-    assert_eq!(snap_point([31., 39.], 128., &w, &[], None), [31, 39]);
-    assert_eq!(snap_point([31., 39.], 32., &w, &[], Some([0, 0])), [0, 39]);
     assert_eq!(
-        snap_point([31., 39.], 32., &w, &[], Some([30, 0])),
+        snap_point([31., 39.], 32., [w[0].a, w[0].b], &[], None),
+        [30, 40]
+    );
+    assert_eq!(
+        snap_point([31., 39.], 128., [w[0].a, w[0].b], &[], None),
+        [31, 39]
+    );
+    assert_eq!(
+        snap_point([31., 39.], 32., [w[0].a, w[0].b], &[], Some([0, 0])),
+        [0, 39]
+    );
+    assert_eq!(
+        snap_point([31., 39.], 32., [w[0].a, w[0].b], &[], Some([30, 0])),
         [30, 40]
     );
 }
@@ -1483,9 +1618,9 @@ fn grid_attraction_respects_zoom_endpoint_priority_and_ortho() {
         },
     ];
     let p = [21., 39.];
-    assert_eq!(snap_point(p, 32., &[], &axes, None), [20, 40]);
-    assert_eq!(snap_point(p, 128., &[], &axes, None), [21, 39]);
-    assert_eq!(snap_point(p, 32., &[], &axes, Some([22, 0])), [22, 40]);
+    assert_eq!(snap_point(p, 32., [], &axes, None), [20, 40]);
+    assert_eq!(snap_point(p, 128., [], &axes, None), [21, 39]);
+    assert_eq!(snap_point(p, 32., [], &axes, Some([22, 0])), [22, 40]);
     let w = [Wall::between([22, 39], [50, 39]).unwrap()];
-    assert_eq!(snap_point(p, 32., &w, &axes, None), [22, 39]);
+    assert_eq!(snap_point(p, 32., [w[0].a, w[0].b], &axes, None), [22, 39]);
 }

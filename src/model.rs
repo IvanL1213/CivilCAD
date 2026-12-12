@@ -434,6 +434,8 @@ impl Slab {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Level {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<crate::columns::Column>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<crate::rooms::Tag>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -615,6 +617,7 @@ impl Level {
 
     fn empty(elevation_mm: i32) -> Self {
         Self {
+            columns: vec![],
             tags: vec![],
             name: None,
             elevation_mm,
@@ -664,7 +667,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 12,
+            version: 13,
             materials: vec![],
             wall_types: vec![],
             grids: vec![],
@@ -836,6 +839,7 @@ impl Project {
         let fits = |level: &Level, base: i32, top: i32| {
             top.checked_sub(base).is_some_and(|gap| {
                 gap > 0
+                    && (gap <= 20000 || !level.columns.iter().any(|c| c.to_next))
                     && level
                         .walls
                         .iter()
@@ -856,6 +860,9 @@ impl Project {
             self.levels[i].elevation_mm = z;
             for j in i.saturating_sub(1)..=i {
                 if let Some(gap) = self.gap(j) {
+                    for c in self.levels[j].columns.iter_mut().filter(|c| c.to_next) {
+                        c.height = gap as u16;
+                    }
                     for w in self.levels[j].walls.iter_mut().filter(|w| w.to_next) {
                         w.height = gap as u16;
                     }
@@ -865,6 +872,8 @@ impl Project {
     }
     pub fn can_remove(&self, i: usize) -> bool {
         self.levels.len() > 1
+            && self.levels[i].columns.is_empty()
+            && (i == 0 || !self.levels[i - 1].columns.iter().any(|c| c.to_next))
             && self.levels[i].walls.is_empty()
             && self.levels[i].slab.is_none()
             && self.levels[i].dimensions.is_empty()
@@ -939,6 +948,17 @@ impl Project {
         dim.id = self.next_id;
         self.next_id += 1;
         floor.dimensions.push(dim);
+    }
+    pub fn place_column(&mut self, level: usize, mut c: crate::columns::Column) -> bool {
+        if !self.levels[level].fits_column(c, None)
+            || (c.to_next && self.column_gap(level) != Some(c.height))
+        {
+            return false;
+        }
+        c.id = self.next_id;
+        self.next_id += 1;
+        self.levels[level].columns.push(c);
+        true
     }
     pub fn append_wall(&mut self, level: usize, mut wall: Wall) {
         wall.id = self.next_id;
@@ -1034,9 +1054,9 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3..=12 => {
+            3..=13 => {
                 let mut p: Self = serde_json::from_slice(bytes)?;
-                p.version = 12;
+                p.version = 13;
                 p
             }
             _ => return Err(invalid()),
@@ -1057,6 +1077,14 @@ impl Project {
             || project.levels.is_empty()
             || project.next_id == 0
             || project.next_id > i64::MAX as u64
+            || !project.levels.iter().enumerate().all(|(i, l)| {
+                l.columns.iter().enumerate().all(|(k, c)| {
+                    unique(c.id)
+                        && c.valid()
+                        && (!c.to_next || project.column_gap(i) == Some(c.height))
+                        && l.fits_column(*c, Some(k))
+                })
+            })
             || !project.levels.iter().flat_map(|l| &l.walls).all(|w| {
                 unique(w.id)
                     && w.wall_type.is_none_or(|i| {
@@ -1202,6 +1230,7 @@ pub struct Plan {
     pub project: Project,
     pub level: usize,
     pub selected: Option<usize>,
+    pub column: Option<usize>,
 }
 impl Plan {
     pub fn join_selected(&mut self, remove: usize) {
@@ -1257,7 +1286,12 @@ impl Plan {
         self.level = self.project.levels.len();
         self.project.levels.push(Level::empty(top + FLOOR_STEP));
         self.selected = None;
+        self.column = None;
         if copy {
+            for mut c in self.project.levels[source].columns.clone() {
+                c.to_next = false;
+                self.project.place_column(self.level, c);
+            }
             self.project.levels[self.level].tags = self.project.levels[source].tags.clone();
             if let Some(s) = &self.project.levels[source].slab {
                 self.project.add_slab(self.level, s.thickness_mm);
@@ -1342,7 +1376,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 12);
+        assert_eq!(p.version, 13);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -1469,7 +1503,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 12);
+        assert_eq!(p.version, 13);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -1793,7 +1827,7 @@ fn diagonal_walls_preserve_station_and_dimensions() {
 #[test]
 fn slab_follows_boundaries_and_level_copy() {
     let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
-    assert_eq!(project.version, 12);
+    assert_eq!(project.version, 13);
     assert!(
         project
             .slab_schedule()
@@ -1994,6 +2028,7 @@ mod split_tests {
         let mut plan = Plan {
             project: Project::load(Path::new("examples/dimensions.json")).unwrap(),
             selected: Some(5),
+            column: None,
             level: 0,
         };
         let points = plan.project.levels[0].dimensions[0].points(&plan.project.levels[0].walls);
@@ -2385,5 +2420,43 @@ mod wall_type_tests {
                 .new_wall([0, 0], [10, 0], Some(1))
                 .is_none()
         );
+    }
+}
+
+#[cfg(test)]
+mod column_tests {
+    use super::*;
+    #[test]
+    fn column_constraints_schedules_and_views_survive_round_trip() {
+        let mut p = Project::decode(include_bytes!("../examples/columns.json")).unwrap();
+        assert!(!p.can_remove(1));
+        assert!(!p.accepts_elevation(1, 20100));
+        p.shift(1, 100);
+        assert!(p.levels[0].columns.iter().all(|c| c.height == 3700));
+        assert!(
+            p.column_schedule()
+                .contains("1,1,-5000,-3000,0,3700,400,600,3700,Next level,0.8880")
+        );
+        let p = Project::decode(&serde_json::to_vec(&p).unwrap()).unwrap();
+        assert!(crate::axon::extents(&p, Default::default()).is_some());
+        let section = crate::elevation::Elevation::section(&p, p.sections[0].cut);
+        assert!(
+            section
+                .panels
+                .iter()
+                .any(|f| f.material == crate::elevation::Material::Cut)
+        );
+    }
+    #[test]
+    fn invalid_or_conflicting_columns_are_rejected() {
+        let p = Project::decode(include_bytes!("../examples/columns.json")).unwrap();
+        for (id, center, height) in [(1, [0, 0], 3600), (2, [-48, -30], 3600), (2, [0, 0], 3100)] {
+            let mut bad = p.clone();
+            let c = &mut bad.levels[0].columns[1];
+            c.id = id;
+            c.center = center;
+            c.height = height;
+            assert!(Project::decode(&serde_json::to_vec(&bad).unwrap()).is_err());
+        }
     }
 }

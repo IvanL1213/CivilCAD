@@ -89,6 +89,18 @@ fn faces(project: &Project, direction: Direction) -> Vec<Face> {
                 });
             }
         };
+        for c in &floor.columns {
+            let points = c.footprint();
+            for i in 0..4 {
+                face(
+                    points[i],
+                    points[(i + 1) % 4],
+                    0.,
+                    c.height as f32 / 1000.,
+                    Material::Return,
+                );
+            }
+        }
         for w in &floor.walls {
             for [a, b, base, top] in w.sections() {
                 let p = w.footprint(a, b);
@@ -203,7 +215,7 @@ impl Section {
         let origin = if horizontal {
             position(
                 if self.side == Direction::South {
-                    length - width - 8.
+                    length - width - 76.
                 } else {
                     8.
                 },
@@ -212,7 +224,7 @@ impl Section {
         } else {
             position(
                 if self.side == Direction::West {
-                    length - 28.
+                    length - 76.
                 } else {
                     8.
                 },
@@ -279,6 +291,10 @@ impl Section {
                 }
                 xs.clear();
             };
+            for c in &floor.columns {
+                intersect(&c.footprint(), &mut crossings);
+                cap(&mut crossings, 0., c.height as f32 / 1000., Material::Cut);
+            }
             for w in &floor.walls {
                 let bands = w
                     .wall_type

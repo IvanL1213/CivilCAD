@@ -239,6 +239,9 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
     if v.viewing_rooms() {
         return v.room.map(|i| room_details(v, panel, i));
     }
+    if let Some(c) = v.selected_column() {
+        return Some(structure::details(v, c, panel));
+    }
     let i = p.selected?;
     let project = &p.project;
     let mut r = panel;

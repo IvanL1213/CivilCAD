@@ -23,21 +23,46 @@ pub(super) fn levels(v: &Viewport, mut r: El) -> El {
     let current = &project.levels[p.level];
     let mut floors = line();
     for (i, l) in project.levels.iter().enumerate() {
-        floors = floors.child(button(l.title(i), i == p.level, true).on_press(
-            move |s: &mut Viewport| {
-                s.switch_floor();
-                s.editor.plan.level = i;
-            },
-        ))
+        floors = floors.child(
+            button(l.title(i), i == p.level, true)
+                .key(format!("level-{i}"))
+                .on_press(move |s: &mut Viewport| {
+                    s.switch_floor();
+                    s.editor.plan.level = i;
+                    if s.isolate_floor && s.direction.is_none() && s.cut.is_none() {
+                        s.fit_preview()
+                    }
+                }),
+        )
     }
     r = r.child(group("Active level", floors));
+    if project.levels.len() > 1 {
+        let mut reference = line();
+        for (label, mode, enabled) in [
+            ("Off", None, true),
+            ("Below", Some(Underlay::Below), p.level > 0),
+            (
+                "Above",
+                Some(Underlay::Above),
+                p.level + 1 < project.levels.len(),
+            ),
+        ] {
+            reference = reference.child(
+                button(label, v.underlay == mode, enabled)
+                    .key(format!("underlay-{label}"))
+                    .on_press(move |s: &mut Viewport| s.underlay = mode),
+            );
+        }
+        r = r.child(group("Plan underlay", reference));
+    }
     let mut create = line();
     for (copy, label) in [(false, "+ Level"), (true, "Copy to top")] {
         create = create.child(
             button(
                 label,
                 false,
-                project.can_add_level() && (!copy || !current.walls.is_empty()),
+                project.can_add_level()
+                    && (!copy || !current.walls.is_empty() || !current.columns.is_empty()),
             )
             .on_press(move |s: &mut Viewport| {
                 s.switch_floor();
@@ -163,6 +188,13 @@ pub(super) fn views(v: &Viewport, mut r: El) -> El {
             .child(cmd(v, "3", "3D"))
             .child(reset(v)),
     ));
+    r = orbit(v, r);
+    if v.tool != Tool::Preview {
+        r = r.child(group(
+            "Zoom",
+            action("Fit plan", Viewport::fit_plan).key("fit-plan"),
+        ));
+    }
     for section in [false, true] {
         let mut a = line();
         for side in crate::elevation::DIRECTIONS {
@@ -218,4 +250,31 @@ pub(super) fn views(v: &Viewport, mut r: El) -> El {
         ))
     }
     r
+}
+
+pub(super) fn orbit(v: &Viewport, r: El) -> El {
+    if v.tool != Tool::Preview || v.direction.is_some() || v.cut.is_some() {
+        return r;
+    }
+    let mut controls = line();
+    for (label, step) in [("↶ 90°", 3), ("↷ 90°", 1)] {
+        controls = controls.child(
+            action(label, move |s| {
+                s.turns = (s.turns + step) % 4;
+                s.fit_preview()
+            })
+            .key(format!("orbit-{step}")),
+        );
+    }
+    r.child(group(
+        "3D view",
+        controls.child(
+            button("Active level only", v.isolate_floor, true)
+                .key("isolate-level")
+                .on_press(|s: &mut Viewport| {
+                    s.isolate_floor = !s.isolate_floor;
+                    s.fit_preview()
+                }),
+        ),
+    ))
 }

@@ -190,3 +190,121 @@ fn repeat_exports_keep_earlier_files_and_include_sections() {
     assert!(std::fs::read(path).unwrap().starts_with(b"%PDF"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn grid_columns_skip_occupied_positions_and_undo_together() {
+    let mut rt = workspace("examples/grids.json");
+    press(&mut rt, "tab-Structure");
+    for _ in 0..2 {
+        press(&mut rt, "place-grid-columns");
+        assert_eq!(rt.state.editor.plan.project.levels[0].columns.len(), 6);
+    }
+    press(&mut rt, "cmd-z");
+    assert!(rt.state.editor.plan.project.levels[0].columns.is_empty());
+    press(&mut rt, "cmd-y");
+    assert_eq!(rt.state.editor.plan.project.levels[0].columns.len(), 6);
+}
+
+#[test]
+fn underlay_is_read_only_and_supports_snapping_and_aligned_copy() {
+    let mut rt = workspace("examples/columns.json");
+    rt.state.editor.plan.project.grids.clear();
+    press(&mut rt, "tab-Levels");
+    press(&mut rt, "level-1");
+    press(&mut rt, "underlay-Below");
+    assert_eq!(rt.state.reference_level(), Some(0));
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y - 96.);
+    assert!(rt.state.selected_column().is_none());
+    let near = rt.state.bounds.get().center() + point(5., -96.);
+    assert_eq!(rt.state.snap(near), [0, 30]);
+    press(&mut rt, "underlay-Off");
+    assert_ne!(rt.state.snap(near), [0, 30]);
+    press(&mut rt, "level-0");
+    tap(&mut rt, x, y - 96.);
+    assert!(rt.find("properties").is_some());
+    press(&mut rt, "column-copy-above");
+    let levels = &rt.state.editor.plan.project.levels;
+    let copy = levels[1].columns[0];
+    assert_eq!(copy.center, [0, 30]);
+    assert!(!copy.to_next);
+    assert_ne!(copy.id, levels[0].columns[4].id);
+    press(&mut rt, "cmd-z");
+    assert!(rt.state.editor.plan.project.levels[1].columns.is_empty());
+}
+#[test]
+fn column_placement_copy_and_delete() {
+    let mut rt = workspace("examples/empty-test.json");
+    press(&mut rt, "cmd-k");
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y);
+    tap(&mut rt, x, y);
+    assert_eq!(rt.state.editor.plan.project.levels[0].columns.len(), 1);
+    key(&mut rt, Key::Escape);
+    tap(&mut rt, x, y);
+    assert_eq!(rt.state.editor.plan.column, Some(0));
+    key(&mut rt, Key::Text("c".into()));
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x + 160., y);
+    assert_eq!(rt.state.selected_column().unwrap().center, [50, 0]);
+    key(&mut rt, Key::Delete);
+    assert_eq!(rt.state.editor.plan.project.levels[0].columns.len(), 1);
+    press(&mut rt, "cmd-z");
+    assert_eq!(rt.state.editor.plan.project.levels[0].columns.len(), 2);
+}
+
+#[test]
+fn fit_plan_centres_remote_columns_without_editing() {
+    let mut rt = workspace("examples/columns.json");
+    let p = &mut rt.state.editor.plan.project;
+    p.grids.clear();
+    for c in &mut p.levels[0].columns {
+        c.center[0] += 2000;
+        c.center[1] -= 1000;
+    }
+    let before = p.clone();
+    press(&mut rt, "tab-View");
+    press(&mut rt, "fit-plan");
+    let center = rt.state.bounds.get().center();
+    assert_eq!(rt.state.snap(center), [2000, -1000]);
+    assert!(before == rt.state.editor.plan.project);
+}
+
+#[test]
+fn column_schedule_locates_selected_instance_after_sorting() {
+    let mut rt = workspace("examples/columns.json");
+    press(&mut rt, "tab-Levels");
+    press(&mut rt, "level-1");
+    press(&mut rt, "tab-Structure");
+    press(&mut rt, "column-schedule");
+    press(&mut rt, "column-sort-0");
+    assert_eq!(rt.state.ui.column_sort, (0, true));
+    assert!(rt.find("column-row-6").unwrap().1 < rt.find("column-row-1").unwrap().1);
+    press(&mut rt, "column-row-6");
+    assert_eq!(rt.state.editor.plan.level, 0);
+    assert_eq!(rt.state.selected_column().unwrap().id, 6);
+    assert!(rt.find("properties").is_some());
+    assert_eq!(rt.state.snap(rt.state.bounds.get().center()), [50, 30]);
+}
+
+#[test]
+fn orbit_and_isolation_follow_active_floor_without_changing_model() {
+    let mut rt = workspace("examples/columns.json");
+    let before = rt.state.editor.plan.project.clone();
+    press(&mut rt, "tab-View");
+    press(&mut rt, "cmd-3");
+    press(&mut rt, "orbit-1");
+    assert_eq!(rt.state.turns, 1);
+    press(&mut rt, "orbit-3");
+    assert_eq!(rt.state.turns, 0);
+    press(&mut rt, "isolate-level");
+    assert!(rt.state.isolate_floor);
+    assert!(crate::axon::extents(&before, rt.state.axon_view()).is_some());
+    press(&mut rt, "tab-Levels");
+    press(&mut rt, "level-1");
+    assert_eq!(rt.state.editor.plan.level, 1);
+    assert!(crate::axon::extents(&before, rt.state.axon_view()).is_none());
+    key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.camera.scale, INITIAL_SCALE);
+    assert!(before == rt.state.editor.plan.project);
+}

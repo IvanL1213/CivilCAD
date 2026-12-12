@@ -7,6 +7,7 @@ mod icons;
 mod project;
 mod properties;
 mod rooms;
+mod structure;
 use project::*;
 use properties::*;
 use rooms::*;
@@ -15,6 +16,7 @@ use rooms::*;
 enum Tab {
     #[default]
     Draw,
+    Structure,
     Modify,
     Materials,
     Annotate,
@@ -24,8 +26,8 @@ enum Tab {
     Export,
 }
 use Tab::*;
-const TABS: [Tab; 8] = [
-    Draw, Modify, Materials, Annotate, Levels, Rooms, View, Export,
+const TABS: [Tab; 9] = [
+    Draw, Structure, Modify, Materials, Annotate, Levels, Rooms, View, Export,
 ];
 #[derive(Default)]
 pub(super) struct Ribbon {
@@ -35,6 +37,7 @@ pub(super) struct Ribbon {
     first: TextEdit,
     second: TextEdit,
     search: TextEdit,
+    column_sort: (usize, bool),
 }
 const HEADER: f32 = 42.;
 const RIBBON: f32 = 84.;
@@ -148,7 +151,8 @@ fn cmd(v: &Viewport, key: &'static str, label: &'static str) -> El {
             | "delete"
             | "dimension-wall"
     );
-    let enabled = (!needs_wall || v.editor.plan.selected.is_some())
+    let column_action = v.editor.plan.column.is_some() && matches!(key, "m" | "c" | "r" | "delete");
+    let enabled = (!needs_wall || v.editor.plan.selected.is_some() || column_action)
         && match key {
             "section" => v.cut.is_some(),
             "sections" => !v.editor.plan.project.sections.is_empty(),
@@ -158,6 +162,9 @@ fn cmd(v: &Viewport, key: &'static str, label: &'static str) -> El {
         (key, v.tool),
         ("v", Tool::Select)
             | ("w", Tool::Wall)
+            | ("k", Tool::Column(Placement::New))
+            | ("m", Tool::Column(Placement::Move))
+            | ("c", Tool::Column(Placement::Copy))
             | ("door", Tool::Place(Opening::Door))
             | ("window", Tool::Place(Opening::Window))
             | ("m", Tool::Move)
@@ -205,7 +212,13 @@ fn reset(v: &Viewport) -> El {
 fn tools(v: &Viewport) -> El {
     let r = strip(format!(
         "tools-{}-{:?}-{}-{}",
-        v.tool == Tool::Schedule,
+        match v.tool {
+            Tool::Schedule => "rooms",
+            Tool::ColumnSchedule => "columns",
+            Tool::Preview if v.direction.is_none() && v.cut.is_none() => "axon",
+            Tool::Preview => "elevation",
+            _ => "plan",
+        },
         v.ui.tab,
         v.closing,
         v.ui.form.is_some()
@@ -234,6 +247,7 @@ fn tools(v: &Viewport) -> El {
         return form.controls(v, r);
     }
     match v.ui.tab {
+        Structure => structure::tools(v, r),
         Draw => {
             let mut r = r
                 .child(group(
@@ -243,6 +257,7 @@ fn tools(v: &Viewport) -> El {
                         &[
                             ("v", "Select"),
                             ("w", "Wall"),
+                            ("k", "Column"),
                             ("door", "+ Door"),
                             ("window", "+ Window"),
                         ],
@@ -266,10 +281,13 @@ fn tools(v: &Viewport) -> El {
                 });
                 r = r.child(group("Wall type · T", action(label, |s| s.command("t"))))
             }
-            r.child(group(
-                "Navigate",
-                line().child(cmd(v, "3", "3D")).child(reset(v)),
-            ))
+            orbit(
+                v,
+                r.child(group(
+                    "Navigate",
+                    line().child(cmd(v, "3", "3D")).child(reset(v)),
+                )),
+            )
         }
         Modify => {
             let mut r = r
@@ -280,7 +298,14 @@ fn tools(v: &Viewport) -> El {
                         &[
                             ("m", "Move"),
                             ("c", "Copy"),
-                            ("r", "Resize"),
+                            (
+                                "r",
+                                if v.editor.plan.column.is_some() {
+                                    "Rotate"
+                                } else {
+                                    "Resize"
+                                },
+                            ),
                             ("p", "Offset"),
                         ],
                     ),
@@ -329,7 +354,7 @@ fn tools(v: &Viewport) -> El {
                     )
                 }
             }
-            if v.editor.plan.selected.is_none() {
+            if v.editor.plan.selected.is_none() && v.editor.plan.column.is_none() {
                 r = r.child(caption("  Select a wall to edit", 13., MUTED))
             }
             r
@@ -346,6 +371,7 @@ fn tools(v: &Viewport) -> El {
                     v,
                     &[
                         ("csv", "Walls"),
+                        ("columns", "Columns"),
                         ("openings", "Openings"),
                         ("materials", "Materials"),
                         ("room-csv", "Rooms"),
@@ -537,6 +563,8 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
     let drawing_width = if sidebar.is_some() { w - 270. } else { w };
     let (body, hint, coords) = if v.tool == Tool::Schedule && !v.closing && v.ui.form.is_none() {
         table(v)
+    } else if v.tool == Tool::ColumnSchedule && !v.closing && v.ui.form.is_none() {
+        structure::table(v)
     } else {
         v.bounds.set(Bounds {
             origin: Point::ZERO,
@@ -555,15 +583,26 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
     };
     let p = &v.editor.plan;
     let l = &p.project.levels[p.level];
+    let level_label = if let Some(i) = v.reference_level().filter(|_| {
+        !matches!(
+            v.tool,
+            Tool::Schedule | Tool::ColumnSchedule | Tool::Preview
+        )
+    }) {
+        format!(
+            "{}   {}   ·   Underlay: {}",
+            l.title(p.level),
+            l.label(),
+            p.project.levels[i].title(i)
+        )
+    } else {
+        format!("{}   {}", l.title(p.level), l.label())
+    };
     let info = line()
         .h(STATUS)
         .px(14.)
         .gap(16.)
-        .child(caption(
-            format!("{}   {}", l.title(p.level), l.label()),
-            12.,
-            WHITE,
-        ))
+        .child(caption(level_label, 12., WHITE))
         .child(caption(hint, 12., INK).truncate().shrink());
     let mut workspace = row()
         .w_full()
