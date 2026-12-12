@@ -3,6 +3,7 @@
 mod axon;
 mod layers;
 mod model;
+mod rooms;
 mod viewport;
 
 use gpui_kit::component::{

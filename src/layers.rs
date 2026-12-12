@@ -188,6 +188,27 @@ impl Render for Layers {
                 .child(label)
                 .child(value)
         };
+        let view = self.view.read(cx);
+        let rooms = view.rooms();
+        let button = Button::new("room-mode").small().label(format!(
+            "Rooms  ·  {}   /   {:.2} m²",
+            rooms.len(),
+            rooms.iter().map(|r| r.area).sum::<f64>()
+        ));
+        levels = levels.child(
+            if view.viewing_rooms() {
+                button.primary()
+            } else {
+                button
+            }
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.view.update(cx, |v, cx| {
+                    v.command("rooms");
+                    v.focus_handle(cx).focus(window, cx);
+                    cx.notify();
+                })
+            })),
+        );
         panel = panel
             .child(levels)
             .child(heading("LEVEL QUANTITIES"))
@@ -215,21 +236,52 @@ impl Render for Layers {
                     )),
             )
             .child(heading("EXPORT CSV"))
-            .child(div().flex().gap_1().py_1().children(
-                [("csv", "Walls"), ("openings", "Openings")].map(|(key, label)| {
-                    Button::new(key).small().label(label).on_click(cx.listener(
+            .child(
+                div().flex().gap_1().py_1().children(
+                    [
+                        ("csv", "Walls"),
+                        ("openings", "Openings"),
+                        ("room-csv", "Rooms"),
+                    ]
+                    .map(|(key, label)| {
+                        Button::new(key).small().label(label).on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.view.update(cx, |v, cx| {
+                                    v.command(key);
+                                    v.focus_handle(cx).focus(window, cx);
+                                    cx.notify();
+                                })
+                            },
+                        ))
+                    }),
+                ),
+            )
+            .child(heading("PROPERTIES"));
+        if view.viewing_rooms() {
+            panel = panel.child(heading("WALL CENTRELINES"));
+            for (i, room) in rooms.iter().enumerate() {
+                let button = Button::new(("room", i)).small().label(format!(
+                    "Room {}   ·   {:.2} m²",
+                    i + 1,
+                    room.area
+                ));
+                let picked = view.room == Some(i);
+                panel = panel.child(div().mt_1().flex().flex_col().child(
+                    if picked { button.primary() } else { button }.on_click(cx.listener(
                         move |this, _, window, cx| {
                             this.view.update(cx, |v, cx| {
-                                v.command(key);
+                                v.room = Some(i);
                                 v.focus_handle(cx).focus(window, cx);
                                 cx.notify();
                             })
                         },
-                    ))
-                }),
-            ))
-            .child(heading("PROPERTIES"));
-        if let Some(i) = p.selected {
+                    )),
+                ));
+                if picked {
+                    panel = panel.child(row("Perimeter", format!("{:.2} m", room.perimeter())));
+                }
+            }
+        } else if let Some(i) = p.selected {
             let w = &walls[i];
             panel = panel
                 .child(row("Wall", format!("#{}", w.id)))

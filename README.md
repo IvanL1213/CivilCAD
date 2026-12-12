@@ -31,6 +31,12 @@ Launch with an optional project path, for example `cargo run --locked -- ~/house
 
 Doors start at 900 × 2100 mm. Windows start at 1200 × 1200 mm with a 900 mm sill. Leave at least 100 mm of wall above each opening and a positive gap between openings and at both wall ends. Resizing keeps offsets measured from the start. Copying a wall assigns new IDs to the wall and its openings. Swing direction is relative to travel from the wall start toward its end. The 3D preview displays cutouts only.
 
+## Review enclosed rooms
+
+Open `examples/rooms.json` and choose **Rooms** below the elevation controls. Click a coloured region or its entry in the sidebar to inspect its area and perimeter. Labels hide when there is insufficient space. Press Escape to return to editing. Under **Export CSV**, choose **Rooms** for a project-wide `.rooms.csv` file.
+
+Measurements follow wall centrelines and include wall thickness up to that line. They do not represent clear floor area. Closed loops, crossing partitions, T-junctions and nested loops are detected on each level. Openings do not break boundaries. Gaps between wall endpoints can prevent detection. Room numbers are regenerated from geometry and may change after edits.
+
 ## Coordinate floor elevations and wall heights
 
 Open the two-storey example with `cargo run --locked -- examples/storeys.json`. Select a floor in **Project** and use the elevation buttons to move it in 100 mm increments. Negative elevations are supported. Floors must stay in ascending order. Removing an empty, unreferenced level renumbers higher levels and keeps their elevations unchanged.

@@ -50,6 +50,7 @@ enum Tool {
     Resize,
     Place(Opening),
     Preview,
+    Rooms,
 }
 pub struct Viewport {
     focus: FocusHandle,
@@ -62,6 +63,8 @@ pub struct Viewport {
     ortho: bool,
     pub editor: Editor,
     tool: Tool,
+    cache: std::cell::RefCell<crate::rooms::Cache>,
+    pub room: Option<usize>,
     start: Option<XY>,
     path: PathBuf,
     saved: Option<Project>,
@@ -104,6 +107,8 @@ impl Viewport {
             closing: false,
             start: None,
             tool: Tool::Select,
+            cache: Default::default(),
+            room: None,
             focus,
             camera: Camera::default(),
             plan_camera: None,
@@ -129,21 +134,23 @@ impl Viewport {
         cx.notify();
         false
     }
-    fn export(&self, openings: bool) -> std::io::Result<PathBuf> {
+    pub fn rooms(&self) -> Rc<Vec<crate::rooms::Room>> {
+        self.cache.borrow_mut().get(self.editor.walls())
+    }
+    pub fn viewing_rooms(&self) -> bool {
+        self.tool == Tool::Rooms
+    }
+    fn export(&self, file: &str) -> std::io::Result<()> {
         use std::io::Write;
-        let path = self.path.with_extension(if openings {
-            "openings.csv"
-        } else {
-            "walls.csv"
-        });
+        let path = self.path.with_extension(file);
         let mut f = std::fs::File::create_new(&path)?;
-        let data = if openings {
-            self.editor.plan.project.opening_schedule()
-        } else {
-            self.editor.plan.project.schedule()
+        let project = &self.editor.plan.project;
+        let data = match file {
+            "rooms.csv" => crate::rooms::schedule(project),
+            "openings.csv" => project.opening_schedule(),
+            _ => project.schedule(),
         };
-        f.write_all(data.as_bytes())?;
-        Ok(path)
+        f.write_all(data.as_bytes())
     }
     pub fn switch_floor(&mut self) {
         if self.tool != Tool::Preview {
@@ -172,6 +179,7 @@ impl Viewport {
             self.camera = camera;
         }
         self.tool = Tool::Select;
+        self.room = None;
         self.start = None;
 
         self.editor.plan.selected = None;
@@ -221,6 +229,11 @@ impl Viewport {
         let end = self.snap(at);
         match self.tool {
             Tool::Preview => {}
+            Tool::Rooms => {
+                let pos = self.world(at);
+                self.room = self.rooms().iter().position(|r| r.includes(pos));
+            }
+
             Tool::Place(_) => {
                 if let Some((kind, offset, true)) = self.candidate(at) {
                     self.editor.edit(|p| {
@@ -287,20 +300,26 @@ impl Viewport {
                     Tool::Place(kind)
                 };
             }
-            "csv" | "openings" => {
-                let openings = key == "openings";
-                let file = if openings {
-                    ".openings.csv"
-                } else {
-                    ".walls.csv"
+            "rooms" => {
+                let show = !self.viewing_rooms();
+                self.cancel();
+                if show {
+                    self.tool = Tool::Rooms;
+                }
+            }
+            "csv" | "openings" | "room-csv" => {
+                let file = match key {
+                    "openings" => "openings.csv",
+                    "room-csv" => "rooms.csv",
+                    _ => "walls.csv",
                 };
-                self.message = match self.export(openings) {
-                    Ok(_) => format!("Exported {file}"),
+                self.message = match self.export(file) {
+                    Ok(()) => format!("Exported .{file}"),
                     Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                        format!("Rename existing {file} first")
+                        format!("Rename existing .{file} first")
                     }
                     Err(e) => format!("Export failed · {e}"),
-                }
+                };
             }
             "3" => {
                 let next = self.tool != Tool::Preview;
@@ -416,7 +435,12 @@ impl Render for Viewport {
         let preview = cursor.and_then(|c| self.preview(self.snap(c)));
         let candidate = cursor.and_then(|at| self.candidate(at));
         let marker = cursor
-            .filter(|_| !matches!(self.tool, Tool::Select | Tool::Preview | Tool::Place(_)))
+            .filter(|_| {
+                !matches!(
+                    self.tool,
+                    Tool::Select | Tool::Preview | Tool::Place(_) | Tool::Rooms
+                )
+            })
             .map(|c| {
                 preview.as_ref().map_or_else(
                     || self.snap(c),
@@ -429,7 +453,15 @@ impl Render for Viewport {
                     },
                 )
             });
-        let hint = if let Tool::Place(kind) = self.tool {
+        let rooms = self.viewing_rooms().then(|| self.rooms());
+        let picked = self.room;
+        let hint = if let Some(rooms) = &rooms {
+            if rooms.is_empty() {
+                "No closed wall boundaries on this level".to_string()
+            } else {
+                "Click inside a room   ·   Areas use wall centrelines   ·   Esc to exit".to_string()
+            }
+        } else if let Tool::Place(kind) = self.tool {
             match candidate {
                 Some((_, offset, true)) => format!(
                     "{kind:?}   ·   {offset} mm from start   ·   Click to place   ·   Esc to finish"
@@ -606,7 +638,7 @@ impl Render for Viewport {
                             window.on_next_frame(move |_, cx| cx.notify(entity_id));
                         }
                     },
-                    move |area, (), window, _| {
+                    move |area, (), window, cx| {
                         if let Some(building) = building {
                             window.paint_quad(fill(area, rgb(0x14181e)));
                             crate::axon::paint(
@@ -619,6 +651,30 @@ impl Render for Viewport {
                             return;
                         }
                         paint_grid(window, area, camera);
+                        if let Some(rooms)=rooms{
+                            for (index,room) in rooms.iter().enumerate(){
+                                let mut fill=gpui_kit::PathBuilder::fill();
+                                for ring in &room.rings{
+                                    let at=|p:[f64;2]|camera.origin(area)+point(px(p[0] as f32),px(-p[1] as f32))*(camera.scale/10.);
+                                    fill.move_to(at(ring[0]));
+                                    for &p in &ring[1..]{fill.line_to(at(p));}
+                                    fill.close();
+                                }
+                                if let Ok(path)=fill.build(){window.paint_path(path,rgb(if picked==Some(index){0x207166}else{[0x254051,0x3c384e,0x254644][index%3]}));}
+                                let ([x,y],radius)=room.label;
+                                let clearance=radius as f32*camera.scale/10.;
+                                if clearance>18.{
+                                    let center=camera.origin(area)+point(px(x as f32),px(-y as f32))*(camera.scale/10.);
+                                    for (text,dy,size) in [(format!("Room {}",index+1),-18.,12.),(format!("{:.2} m²",room.area),0.,15.)]{
+                                        let run=gpui_kit::TextRun{len:text.len(),font:gpui_kit::Font::default(),color:rgb(0xf0f7fe).into(),background_color:None,underline:None,strikethrough:None};
+                                        let line=window.text_system().shape_line(text.into(),px(size),&[run],None);
+                                        if line.width<px(clearance*1.65){
+                                            let _=line.paint(center+point(line.width*(-0.5),px(dy)),px(18.),gpui_kit::TextAlign::Left,None,window,cx);
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         let screen = |[x, y]: XY| {
                             camera.origin(area)
                                 + point(px(x as f32), px(-y as f32)) * (camera.scale / 10.)

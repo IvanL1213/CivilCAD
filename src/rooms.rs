@@ -1,0 +1,312 @@
+//! Planar faces bounded by wall centrelines. Splits are local to the analysis,
+//! so a partition crossing a host does not change host or opening IDs.
+use crate::model::{Project, Wall, XY};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
+
+type Node = [i64; 2];
+type Point = [f64; 2];
+// Quantise intersections far below the model grid to coalesce concurrent edges.
+const SCALE: f64 = 1_000_000.;
+fn node([x, y]: XY) -> Node {
+    [x as i64 * SCALE as i64, y as i64 * SCALE as i64]
+}
+fn point([x, y]: Node) -> Point {
+    [x as f64 / SCALE, y as f64 / SCALE]
+}
+fn sub(a: Point, b: Point) -> Point {
+    [a[0] - b[0], a[1] - b[1]]
+}
+fn cross(a: Point, b: Point) -> f64 {
+    a[0] * b[1] - a[1] * b[0]
+}
+fn edges(ring: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
+    ring.iter()
+        .copied()
+        .zip(ring.iter().copied().cycle().skip(1))
+}
+fn signed_area(ring: &[Point]) -> f64 {
+    let origin = ring[0];
+    edges(ring)
+        .map(|(a, b)| cross(sub(a, origin), sub(b, origin)))
+        .sum::<f64>()
+        / 200.
+}
+fn contains(ring: &[Point], [x, y]: Point) -> bool {
+    edges(ring)
+        .filter(|(a, b)| {
+            (a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+        })
+        .count()
+        % 2
+        == 1
+}
+pub struct Room {
+    pub rings: Vec<Vec<Point>>,
+    pub area: f64,
+    pub label: (Point, f64),
+}
+impl Room {
+    pub fn includes(&self, p: [f32; 2]) -> bool {
+        self.rings
+            .iter()
+            .filter(|ring| contains(ring, p.map(f64::from)))
+            .count()
+            % 2
+            == 1
+    }
+    // Sample a small grid once per boundary change and retain the point
+    // with most space for a tag, including inside concave rooms.
+    fn label_position(&self) -> (Point, f64) {
+        let mut lo = self.rings[0][0];
+        let mut hi = lo;
+        for &p in &self.rings[0] {
+            for i in 0..2 {
+                lo[i] = lo[i].min(p[i]);
+                hi[i] = hi[i].max(p[i]);
+            }
+        }
+        let mut best = ([0., 0.], 0.);
+        for x in [5, 4, 6, 3, 7, 2, 8, 1, 9] {
+            for y in [5, 4, 6, 3, 7, 2, 8, 1, 9] {
+                let p = [
+                    lo[0] + (hi[0] - lo[0]) * x as f64 / 10.,
+                    lo[1] + (hi[1] - lo[1]) * y as f64 / 10.,
+                ];
+                if !self.includes(p.map(|v| v as f32)) {
+                    continue;
+                }
+                let radius = self
+                    .rings
+                    .iter()
+                    .flat_map(|r| edges(r))
+                    .map(|(a, b)| {
+                        let [u, v] = sub(b, a);
+                        let [dx, dy] = sub(p, a);
+                        let t = ((dx * u + dy * v) / (u * u + v * v)).clamp(0., 1.);
+                        (dx - u * t).hypot(dy - v * t)
+                    })
+                    .fold(f64::INFINITY, f64::min);
+                if radius > best.1 {
+                    best = (p, radius);
+                }
+            }
+        }
+        best
+    }
+    pub fn perimeter(&self) -> f64 {
+        self.rings
+            .iter()
+            .flat_map(|r| edges(r))
+            .map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]))
+            .sum::<f64>()
+            / 10.
+    }
+}
+
+fn graph(walls: &[Wall]) -> BTreeMap<Node, Vec<Node>> {
+    let mut graph: BTreeMap<Node, Vec<Node>> = BTreeMap::new();
+    for w in walls {
+        let mut cuts = BTreeSet::from([node(w.a), node(w.b)]);
+        let a = w.a.map(f64::from);
+        let u = sub(w.b.map(f64::from), a);
+        for other in walls {
+            if (0..2).any(|k| {
+                w.a[k].max(w.b[k]) < other.a[k].min(other.b[k])
+                    || other.a[k].max(other.b[k]) < w.a[k].min(w.b[k])
+            }) {
+                continue;
+            }
+            let c = other.a.map(f64::from);
+            let v = sub(other.b.map(f64::from), c);
+            let den = cross(u, v);
+            let diff = sub(c, a);
+            if den == 0. {
+                if cross(diff, u) == 0. {
+                    for p in [other.a, other.b] {
+                        if (0..2).all(|k| (w.a[k].min(w.b[k])..=w.a[k].max(w.b[k])).contains(&p[k]))
+                        {
+                            cuts.insert(node(p));
+                        }
+                    }
+                }
+            } else {
+                let t = cross(diff, v) / den;
+                let s = cross(diff, u) / den;
+                if (0. ..=1.).contains(&t) && (0. ..=1.).contains(&s) {
+                    cuts.insert([0, 1].map(|k| ((a[k] + t * u[k]) * SCALE).round() as i64));
+                }
+            }
+        }
+        for (&a, &b) in cuts.iter().zip(cuts.iter().skip(1)) {
+            graph.entry(a).or_default().push(b);
+            graph.entry(b).or_default().push(a);
+        }
+    }
+    for (&v, neighbours) in &mut graph {
+        let bearing = |p: Node| ((p[1] - v[1]) as f64).atan2((p[0] - v[0]) as f64);
+        neighbours.sort_by(|&a, &b| bearing(a).total_cmp(&bearing(b)).then(a.cmp(&b)));
+        neighbours.dedup();
+    }
+    graph
+}
+
+pub fn detect(walls: &[Wall]) -> Vec<Room> {
+    let graph = graph(walls);
+    let mut seen = BTreeSet::new();
+    let mut rooms = vec![];
+    let mut outside = vec![];
+    for (&start, neighbours) in &graph {
+        for &next in neighbours {
+            let (mut a, mut b) = (start, next);
+            let mut path = vec![a];
+            let mut positions = BTreeMap::from([(a, 0)]);
+            while seen.insert((a, b)) {
+                // Split a walk at repeated vertices. A dangling edge gives a
+                // two-vertex walk and contributes no perimeter.
+                if let Some(&i) = positions.get(&b) {
+                    let ring = path[i..].iter().copied().map(point).collect::<Vec<_>>();
+                    for v in path.drain(i + 1..) {
+                        positions.remove(&v);
+                    }
+                    if ring.len() >= 3 {
+                        let area = signed_area(&ring);
+                        if area > 0. {
+                            rooms.push(Room {
+                                rings: vec![ring],
+                                area,
+                                label: ([0., 0.], 0.),
+                            });
+                        } else if area < 0. {
+                            outside.push(ring);
+                        }
+                    }
+                } else {
+                    positions.insert(b, path.len());
+                    path.push(b);
+                }
+                // Clockwise neighbour of the incoming reverse edge keeps the
+                // face on the left of the walk.
+                let fan = &graph[&b];
+                let i = fan.iter().position(|&v| v == a).unwrap();
+                (a, b) = (b, fan[(i + fan.len() - 1) % fan.len()]);
+            }
+        }
+    }
+    // A disconnected inner loop cuts a hole in its smallest enclosing face.
+    for ring in outside {
+        let [dx, dy] = sub(ring[1], ring[0]);
+        let epsilon = 1e-8 / dx.hypot(dy);
+        let sample = [
+            ring[0][0] + dx * 0.5 - dy * epsilon,
+            ring[0][1] + dy * 0.5 + dx * epsilon,
+        ];
+        if let Some(parent) = rooms
+            .iter_mut()
+            .filter(|r| contains(&r.rings[0], sample))
+            .min_by(|a, b| signed_area(&a.rings[0]).total_cmp(&signed_area(&b.rings[0])))
+        {
+            parent.area += signed_area(&ring);
+            parent.rings.push(ring);
+        }
+    }
+    for room in &mut rooms {
+        room.label = room.label_position();
+    }
+    rooms
+}
+pub fn schedule(project: &Project) -> String {
+    let mut out = "Level,Elevation_m,Room,CentrelineArea_m2,CentrelinePerimeter_m\n".to_string();
+    for (level, floor) in project.levels.iter().enumerate() {
+        for (i, r) in detect(&floor.walls).iter().enumerate() {
+            writeln!(
+                out,
+                "{},{},{},{:.3},{:.3}",
+                level + 1,
+                floor.metres(),
+                i + 1,
+                r.area,
+                r.perimeter()
+            )
+            .unwrap();
+        }
+    }
+    out
+}
+
+#[derive(Default)]
+pub struct Cache {
+    segments: Vec<(XY, XY)>,
+    rooms: std::rc::Rc<Vec<Room>>,
+}
+impl Cache {
+    pub fn get(&mut self, walls: &[Wall]) -> std::rc::Rc<Vec<Room>> {
+        if !self
+            .segments
+            .iter()
+            .copied()
+            .eq(walls.iter().map(|w| (w.a, w.b)))
+        {
+            self.segments = walls.iter().map(|w| (w.a, w.b)).collect();
+            self.rooms = std::rc::Rc::new(detect(walls));
+        }
+        self.rooms.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn rect(lo: i32, hi: i32) -> Vec<Wall> {
+        let corners = [[lo, lo], [lo, hi], [hi, hi], [hi, lo]];
+        (0..4)
+            .map(|i| Wall::between(corners[i], corners[(i + 1) % 4]).unwrap())
+            .collect()
+    }
+    #[test]
+    fn partition_and_crossing() {
+        let mut walls = rect(0, 100);
+        walls.push(Wall::between([50, 0], [50, 100]).unwrap());
+        walls.push(Wall::between([-10, 50], [100, 50]).unwrap());
+        walls.push(Wall::between([10, 0], [20, 0]).unwrap());
+        let rooms = detect(&walls);
+        assert_eq!(rooms.len(), 4);
+        assert!(rooms.iter().all(|r| r.area == 25. && r.perimeter() == 20.));
+    }
+    #[test]
+    fn nested_and_dangling() {
+        let mut walls = rect(0, 100);
+        walls.extend(rect(25, 75));
+        walls.push(Wall::between([5, 0], [5, 10]).unwrap());
+        let rooms = detect(&walls);
+        assert_eq!(rooms.len(), 2);
+        let outer = rooms.iter().find(|r| r.includes([10., 10.])).unwrap();
+        assert!(!outer.includes([50., 50.]));
+        assert!(outer.includes(outer.label.0.map(|v| v as f32)));
+        assert_eq!((outer.area, outer.perimeter()), (75., 60.));
+        walls.pop();
+        walls.pop();
+        assert_eq!(detect(&walls).len(), 1);
+    }
+    #[test]
+    fn diagonal_and_gap() {
+        let mut walls = rect(0, 40);
+        walls.pop();
+        assert!(detect(&walls).is_empty());
+        walls.push(Wall::between([0, 0], [40, 40]).unwrap());
+        assert_eq!(detect(&walls)[0].area, 8.);
+    }
+}
+
+#[test]
+fn example_schedule_and_cache_follow_boundary_edits() {
+    let mut project = Project::load(std::path::Path::new("examples/rooms.json")).unwrap();
+    let mut cache = Cache::default();
+    let rooms = cache.get(&project.levels[0].walls);
+    assert_eq!(rooms.len(), 4);
+    assert_eq!(rooms.iter().map(|room| room.area).sum::<f64>(), 140.);
+    assert_eq!(schedule(&project).lines().count(), 5);
+    project.levels[0].walls.pop();
+    assert_eq!(cache.get(&project.levels[0].walls).len(), 2);
+    assert_eq!(schedule(&project).lines().count(), 3);
+}
