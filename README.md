@@ -101,6 +101,8 @@ Room names and numbers appear on plan tags where space allows and in the room CS
 
 Choose **Room schedule** in Project. The table opens across all levels. Filter to the current level or by status, then click a column heading to sort. Click again to reverse the order. Totals follow the displayed rows. **Review** includes both conflicted rooms and unplaced labels. Unplaced labels have no area or perimeter and do not count as rooms.
 
+Press **Ctrl+F** to search by room number, displayed room name or level. Search ignores capitalization and works together with the level and status filters. Use the × in the search field to clear the query. Totals and both visible exports follow the results. PDF headers show up to 40 characters of the search.
+
 Click a room row to open its floor plan, select the space and edit its label. Unplaced rows open the corresponding floor for review. **Export visible CSV** saves the filtered, sorted rows to `.room-view.csv`. The regular Rooms CSV remains project-wide. Table filters and sorting last for the current session.
 
 **Export A3 PDF** writes the same filtered rows in display order to `.room-view.pdf` beside the model. The landscape sheets start at A-601 and repeat the column headers. Level subtotals and a grand total follow the detail rows. Areas use wall centrelines and are summed before rounding. Move an existing export before printing again.

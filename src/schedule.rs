@@ -1,4 +1,4 @@
-//! One row source for the room table and both CSV exports.
+//! One row source for the room table and its exports.
 use crate::{
     model::Project,
     rooms::{Assignments, detect},
@@ -39,8 +39,20 @@ pub enum Column {
     Perimeter,
     Status,
 }
-#[derive(Default, Clone, Copy)]
+impl Row {
+    pub fn display_name(&self) -> String {
+        if self.name.is_empty() {
+            self.room
+                .map(|i| format!("Room {}", i + 1))
+                .unwrap_or_default()
+        } else {
+            self.name.clone()
+        }
+    }
+}
+#[derive(Default, Clone)]
 pub struct Options {
+    pub query: String,
     pub current_only: bool,
     pub filter: Option<Status>,
     pub sort: Column,
@@ -49,10 +61,13 @@ pub struct Options {
 impl Options {
     pub fn rows(&self, project: &Project, current: usize) -> Vec<Row> {
         let mut rows = Vec::new();
+        let query = self.query.trim().to_ascii_lowercase();
         for (level, floor) in project.levels.iter().enumerate() {
             if self.current_only && level != current {
                 continue;
             }
+            let level_matches =
+                query.is_empty() || floor.title(level).to_ascii_lowercase().contains(&query);
             let rooms = detect(&floor.walls);
             let assignments = Assignments::new(&rooms, &floor.tags);
             let mut push = |room: Option<usize>, tag: Option<usize>, status: Status| {
@@ -62,7 +77,7 @@ impl Options {
                 let (number, name) = tag
                     .map(|i| (floor.tags[i].number.clone(), floor.tags[i].name.clone()))
                     .unwrap_or_default();
-                rows.push(Row {
+                let row = Row {
                     level,
                     room,
                     area: room.map(|i| rooms[i].area),
@@ -70,7 +85,13 @@ impl Options {
                     number,
                     name,
                     status,
-                });
+                };
+                if level_matches
+                    || row.number.to_ascii_lowercase().contains(&query)
+                    || row.display_name().to_ascii_lowercase().contains(&query)
+                {
+                    rows.push(row);
+                }
             };
             for (i, &slot) in assignments.slots.iter().enumerate() {
                 let status = if assignments.conflict[i] {
@@ -226,5 +247,41 @@ mod tests {
         let legacy = Project::load(Path::new("examples/rooms.json")).unwrap();
         let text = csv(&legacy, &Options::default().rows(&legacy, 0));
         assert!(text.lines().all(|line| line.split(',').count() == 5));
+    }
+
+    #[test]
+    fn search_includes_display_names_levels_and_numbers() {
+        let p = project();
+        let mut options = Options::default();
+        for (query, expected) in [
+            ("  studio ", 2),
+            ("OffICe", 4),
+            ("Room 3", 2),
+            ("102", 2),
+            ("  ", 8),
+            ("xyz", 0),
+        ] {
+            options.query = query.into();
+            assert_eq!(options.rows(&p, 0).len(), expected, "{query}");
+        }
+        options.query = "Office".into();
+        options.current_only = true;
+        assert!(options.rows(&p, 0).is_empty());
+        options.filter = Some(Status::Placed);
+        let rows = options.rows(&p, 1);
+        assert_eq!(totals(&rows), (2, 80., 0));
+        assert_eq!(csv(&p, &rows).lines().count(), 3);
+    }
+
+    #[test]
+    fn searching_unplaced_labels_keeps_quantities_empty() {
+        let mut p = project();
+        p.levels[0].walls.retain(|w| w.id != 9);
+        let options = Options {
+            query: "meeting".into(),
+            filter: Some(Status::Review),
+            ..Options::default()
+        };
+        assert_eq!(totals(&options.rows(&p, 0)), (0, 0., 1));
     }
 }

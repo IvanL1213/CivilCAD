@@ -2,6 +2,8 @@ use crate::dimensions::Dimension;
 use crate::elevation::{Direction, Elevation, Section};
 use crate::grids::Grid;
 use gpui_kit::component::Disableable;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::{AppContext, Entity};
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::base::dock::{Panel, PanelEvent};
@@ -80,6 +82,7 @@ pub struct Viewport {
     pub editor: Editor,
     tool: Tool,
     schedule: crate::schedule::Options,
+    search: Entity<InputState>,
     distance_input: String,
     cache: std::cell::RefCell<crate::rooms::Cache>,
     pub room: Option<usize>,
@@ -98,6 +101,22 @@ impl Viewport {
             this.space_held = false;
             this.drag = None;
         })
+        .detach();
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Find room name, number or level"));
+        cx.subscribe_in(
+            &search,
+            window,
+            |this, input, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    this.schedule.query = input.read(cx).value().to_string();
+                    this.message.clear();
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => this.focus.focus(window, cx),
+                _ => {}
+            },
+        )
         .detach();
         let path = std::env::args_os()
             .nth(1)
@@ -128,6 +147,7 @@ impl Viewport {
             pending: None,
             tool: Tool::Select,
             schedule: Default::default(),
+            search,
             distance_input: String::new(),
             cache: Default::default(),
             room: None,
@@ -201,7 +221,7 @@ impl Viewport {
         if file == "room-view.pdf" {
             return f.write_all(&crate::sheets::room_schedule(
                 project,
-                self.schedule,
+                &self.schedule,
                 self.editor.plan.level,
             ));
         }
@@ -1261,7 +1281,7 @@ impl Render for Viewport {
         if self.tool == Tool::Schedule {
             use crate::schedule::{Column, Status};
             let project = &self.editor.plan.project;
-            let options = self.schedule;
+            let options = &self.schedule;
             let rows = options.rows(project, level);
             let (count, area, pending) = crate::schedule::totals(&rows);
             let mut filters = div().flex().items_center().gap_2();
@@ -1366,11 +1386,7 @@ impl Render for Viewport {
                     .border_color(cx.theme().border)
                     .cursor_pointer()
                     .hover(|s| s.bg(cx.theme().secondary));
-                let name = if r.name.is_empty() {
-                    format!("Room {}", r.room.unwrap_or_default() + 1)
-                } else {
-                    r.name
-                };
+                let name = r.display_name();
                 let number = if r.number.is_empty() {
                     "—".into()
                 } else {
@@ -1453,10 +1469,24 @@ impl Render for Viewport {
             let layout = div()
                 .id("schedule-view")
                 .track_focus(&self.focus)
-                .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, cx| {
-                    this.key_down(&event.keystroke.key);
-                    cx.notify();
-                }))
+                .on_key_down(
+                    cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
+                        let key = &event.keystroke;
+                        if key.key == "f" && (key.modifiers.control || key.modifiers.platform) {
+                            this.search.update(cx, |input, cx| {
+                                input.focus(window, cx);
+                                input.select_all(window, cx);
+                            });
+                        } else if key.key == "escape" {
+                            if this.search.read(cx).focus_handle(cx).is_focused(window) {
+                                this.focus.focus(window, cx);
+                            } else {
+                                this.command("escape");
+                            }
+                        }
+                        cx.notify();
+                    }),
+                )
                 .flex()
                 .flex_col()
                 .size_full()
@@ -1478,6 +1508,23 @@ impl Render for Viewport {
                         .justify_between()
                         .child(filters)
                         .child(div().text_xs().child(self.message.clone())),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(Input::new(&self.search).small().cleanable(true)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Ctrl+F"),
+                        ),
                 )
                 .child(table)
                 .child(
