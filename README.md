@@ -31,6 +31,14 @@ Launch with an optional project path, for example `cargo run --locked -- ~/house
 
 Doors start at 900 × 2100 mm. Windows start at 1200 × 1200 mm with a 900 mm sill. Leave at least 100 mm of wall above each opening and a positive gap between openings and at both wall ends. Resizing keeps offsets measured from the start. Copying a wall assigns new IDs to the wall and its openings. Swing direction is relative to travel from the wall start toward its end. The 3D preview displays cutouts only.
 
+## Measure and annotate a plan
+
+Open `examples/dimensions.json` or choose **Measure** (D) in a plan. Click two points to read the distance, then press Escape to discard the measurement or click a third time to position a permanent aligned dimension. The grid interval is 100 mm. Labels show metres rounded to the nearest millimetre. The displayed precision does not change the snap interval.
+
+For a specific wall, select it and choose **Dimension wall**, then click to place the label. A snapped wall endpoint follows its wall when it moves or changes length. If both ends match the same wall, both anchors follow that wall. Other shared corners use the first matching wall on the level. Free grid points stay fixed. Deleting a referenced wall deletes its dimensions. Copying a whole level rebinds dimensions to the copied walls.
+
+Choose **Measure** to move or flip annotation lines, remove individual dimensions, or export the project’s `.dimensions.csv`. The signed offset is positive to the left of the direction from the first point to the second. Dimensions report measurements and do not constrain geometry.
+
 ## Review enclosed rooms
 
 Open `examples/rooms.json` and choose **Rooms** below the elevation controls. Click a coloured region or its entry in the sidebar to inspect its area and perimeter. Labels hide when there is insufficient space. Press Escape to return to editing. Under **Export CSV**, choose **Rooms** for a project-wide `.rooms.csv` file.
@@ -51,7 +59,7 @@ Select a wall and choose **Extend to next level**, or use **Extend all to next l
 
 Wall schedules report the base elevation in metres and the top level for linked walls. Opening schedules include both the host level elevation and the absolute bottom of each opening in metres. Sill height remains relative to the host level in millimetres.
 
-**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Saving writes version 4 with support for slabs and angled geometry. Keep a separate copy if you need to open a project in an earlier build.
+**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Saving writes version 5 with aligned dimensions. Keep a separate copy if you need to open a project in an earlier build.
 
 Undo (Z), redo (Y) and save (S) work while the drawing has focus. Undo retains up to 100 edits per session. Gross wall quantities count each segment independently, including overlaps. The fixed-angle 3D preview sorts solids approximately and can show incorrect occlusion. CivilCAD uses its own JSON format and cannot open RVT files.
 

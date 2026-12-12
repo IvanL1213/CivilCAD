@@ -1,3 +1,4 @@
+use crate::dimensions::{Anchor, Dimension};
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
 
@@ -263,6 +264,8 @@ impl Slab {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Level {
     #[serde(default)]
+    pub dimensions: Vec<Dimension>,
+    #[serde(default)]
     pub slab: Option<Slab>,
     pub elevation_mm: i32,
     pub walls: Vec<Wall>,
@@ -272,6 +275,7 @@ impl Level {
         Self {
             elevation_mm,
             slab: None,
+            dimensions: vec![],
             walls: vec![],
         }
     }
@@ -291,7 +295,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 4,
+            version: 5,
             next_id: 1,
             levels: vec![Level::empty(0)],
         }
@@ -366,6 +370,7 @@ impl Project {
         self.levels.len() > 1
             && self.levels[i].walls.is_empty()
             && self.levels[i].slab.is_none()
+            && self.levels[i].dimensions.is_empty()
             && (i == 0 || self.levels[i - 1].walls.iter().all(|w| !w.to_next))
     }
     pub fn can_add_level(&self) -> bool {
@@ -424,6 +429,18 @@ impl Project {
             }
         }
         out
+    }
+    pub fn add_dimension(&mut self, level: usize, mut dim: Dimension) {
+        let floor = &mut self.levels[level];
+        if dim.points(&floor.walls).is_none()
+            || dim.anchors[0] == dim.anchors[1]
+            || dim.offset.unsigned_abs() > 300000
+        {
+            return;
+        }
+        dim.id = self.next_id;
+        self.next_id += 1;
+        floor.dimensions.push(dim);
     }
     pub fn append_wall(&mut self, level: usize, mut wall: Wall) {
         wall.id = self.next_id;
@@ -518,9 +535,9 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3 | 4 => {
+            3 | 4 | 5 => {
                 let mut p: Self = serde_json::from_slice(bytes)?;
-                p.version = 4;
+                p.version = 5;
                 p
             }
             _ => return Err(invalid()),
@@ -540,6 +557,14 @@ impl Project {
                 .iter()
                 .filter_map(|l| l.slab.as_ref())
                 .all(|s| unique(s.id) && (50..=1000).contains(&s.thickness_mm))
+            || !project.levels.iter().all(|l| {
+                l.dimensions.iter().all(|d| {
+                    unique(d.id)
+                        && d.offset.unsigned_abs() <= 300000
+                        && d.anchors[0] != d.anchors[1]
+                        && d.points(&l.walls).is_some()
+                })
+            })
             || !project.levels.iter().enumerate().all(|(i, l)| {
                 project.accepts_elevation(i, l.elevation_mm)
                     && l.walls
@@ -662,9 +687,19 @@ impl Plan {
             if let Some(s) = &self.project.levels[source].slab {
                 self.project.add_slab(self.level, s.thickness_mm);
             }
+            let mut hosts = std::collections::HashMap::new();
             for mut wall in self.project.levels[source].walls.clone() {
+                hosts.insert(wall.id, self.project.next_id);
                 wall.to_next = false;
                 self.project.append_wall(self.level, wall);
+            }
+            for mut dim in self.project.levels[source].dimensions.clone() {
+                for anchor in &mut dim.anchors {
+                    if let Anchor::Endpoint { wall, .. } = anchor {
+                        *wall = hosts[wall];
+                    }
+                }
+                self.project.add_dimension(self.level, dim);
             }
         }
     }
@@ -727,7 +762,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 4);
+        assert_eq!(p.version, 5);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -854,7 +889,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 4);
+        assert_eq!(p.version, 5);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -1074,7 +1109,7 @@ fn diagonal_walls_preserve_station_and_dimensions() {
 #[test]
 fn slab_follows_boundaries_and_level_copy() {
     let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
-    assert_eq!(project.version, 4);
+    assert_eq!(project.version, 5);
     assert!(
         project
             .slab_schedule()

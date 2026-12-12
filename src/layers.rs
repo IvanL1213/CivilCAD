@@ -329,7 +329,43 @@ impl Render for Layers {
                 ),
             )
             .child(heading("PROPERTIES"));
-        if view.viewing_rooms() {
+        if view.measuring() {
+            panel = panel.child(heading("ALIGNED DIMENSIONS")).child(
+                Button::new("dim-csv")
+                    .small()
+                    .label("Export dimensions · CSV")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.view.update(cx, |v, cx| {
+                            v.command("dim-csv");
+                            v.focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        })
+                    })),
+            );
+            for dim in &current.dimensions {
+                let id = dim.id;
+                panel = panel.child(row(
+                    "Dimension",
+                    format!("#{id}   {:.3} m", dim.length(walls).unwrap_or_default()),
+                ));
+                let mut actions = div().flex().gap_1();
+                for label in ["Move", "Flip", "Remove"] {
+                    actions = actions.child(
+                        Button::new(format!("dim-{id}-{label}"))
+                            .small()
+                            .label(label)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.view.update(cx, |v, cx| {
+                                    v.edit_dimension(id, label);
+                                    v.focus_handle(cx).focus(window, cx);
+                                    cx.notify();
+                                })
+                            })),
+                    );
+                }
+                panel = panel.child(actions);
+            }
+        } else if view.viewing_rooms() {
             panel = panel.child(heading("WALL CENTRELINES"));
             for (i, room) in rooms.iter().enumerate() {
                 let button = Button::new(("room", i)).small().label(format!(
@@ -371,7 +407,18 @@ impl Render for Layers {
                     },
                 )));
             }
-            panel = panel.child(modify);
+            panel = panel.child(modify).child(
+                Button::new("dim-wall")
+                    .small()
+                    .label("Dimension wall")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.view.update(cx, |v, cx| {
+                            v.command("dimension-wall");
+                            v.focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        })
+                    })),
+            );
             for (label, value, step) in [("Width", w.width, 50), ("Height", w.height, 100)] {
                 if label == "Height" && w.to_next {
                     panel = panel.child(row("To next level", format!("{} mm", w.height)));

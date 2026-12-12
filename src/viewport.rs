@@ -1,3 +1,4 @@
+use crate::dimensions::Dimension;
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::base::dock::{Panel, PanelEvent};
@@ -51,6 +52,7 @@ enum Tool {
     Place(Opening),
     Preview,
     Rooms,
+    Measure,
 }
 pub struct Viewport {
     focus: FocusHandle,
@@ -66,6 +68,7 @@ pub struct Viewport {
     cache: std::cell::RefCell<crate::rooms::Cache>,
     pub room: Option<usize>,
     start: Option<XY>,
+    pending: Option<Dimension>,
     path: PathBuf,
     saved: Option<Project>,
     message: String,
@@ -106,6 +109,7 @@ impl Viewport {
             message,
             closing: false,
             start: None,
+            pending: None,
             tool: Tool::Select,
             cache: Default::default(),
             room: None,
@@ -137,6 +141,29 @@ impl Viewport {
     pub fn rooms(&self) -> Rc<Vec<crate::rooms::Room>> {
         self.cache.borrow_mut().get(self.editor.walls())
     }
+    pub fn edit_dimension(&mut self, id: u64, action: &str) {
+        self.pending = None;
+        self.start = None;
+        if action == "Move" {
+            self.pending = self.editor.plan.project.levels[self.editor.plan.level]
+                .dimensions
+                .iter()
+                .copied()
+                .find(|d| d.id == id);
+            return;
+        }
+        self.editor.edit(|p| {
+            let dims = &mut p.project.levels[p.level].dimensions;
+            if action == "Remove" {
+                dims.retain(|d| d.id != id);
+            } else if let Some(d) = dims.iter_mut().find(|d| d.id == id) {
+                d.offset = if d.offset == 0 { 10 } else { -d.offset };
+            }
+        });
+    }
+    pub fn measuring(&self) -> bool {
+        self.tool == Tool::Measure
+    }
     pub fn viewing_rooms(&self) -> bool {
         self.tool == Tool::Rooms
     }
@@ -146,6 +173,7 @@ impl Viewport {
         let mut f = std::fs::File::create_new(&path)?;
         let project = &self.editor.plan.project;
         let data = match file {
+            "dimensions.csv" => crate::dimensions::schedule(project),
             "slabs.csv" => project.slab_schedule(),
             "rooms.csv" => crate::rooms::schedule(project),
             "openings.csv" => project.opening_schedule(),
@@ -181,6 +209,7 @@ impl Viewport {
         }
         self.tool = Tool::Select;
         self.room = None;
+        self.pending = None;
         self.start = None;
 
         self.editor.plan.selected = None;
@@ -230,6 +259,27 @@ impl Viewport {
         let end = self.snap(at);
         match self.tool {
             Tool::Preview => {}
+            Tool::Measure => {
+                if let Some(dim) = self.pending.take() {
+                    let dim = dim.placed(self.editor.walls(), end);
+                    self.editor.edit(|p| {
+                        if dim.id == 0 {
+                            p.project.add_dimension(p.level, dim);
+                        } else if let Some(old) = p.project.levels[p.level]
+                            .dimensions
+                            .iter_mut()
+                            .find(|d| d.id == dim.id)
+                        {
+                            old.offset = dim.offset;
+                        }
+                    });
+                    self.start = None;
+                } else if let Some(a) = self.start {
+                    self.pending = Dimension::between(self.editor.walls(), a, end);
+                } else {
+                    self.start = Some(end);
+                }
+            }
             Tool::Rooms => {
                 let pos = self.world(at);
                 self.room = self.rooms().iter().position(|r| r.includes(pos));
@@ -281,6 +331,18 @@ impl Viewport {
             self.tool = Tool::Select;
         }
         match key {
+            "d" => {
+                self.cancel();
+                self.tool = Tool::Measure;
+            }
+            "dimension-wall" => {
+                if let Some(i) = self.editor.plan.selected {
+                    let dim = Dimension::wall(&self.editor.walls()[i]);
+                    self.cancel();
+                    self.tool = Tool::Measure;
+                    self.pending = Some(dim);
+                }
+            }
             "o" => self.ortho = !self.ortho,
             "m" | "c" | "r" if self.editor.plan.selected.is_some() => {
                 self.tool = match key {
@@ -308,9 +370,10 @@ impl Viewport {
                     self.tool = Tool::Rooms;
                 }
             }
-            "csv" | "openings" | "room-csv" | "slabs" => {
+            "csv" | "openings" | "room-csv" | "slabs" | "dim-csv" => {
                 let file = match key {
                     "openings" => "openings.csv",
+                    "dim-csv" => "dimensions.csv",
                     "slabs" => "slabs.csv",
                     "room-csv" => "rooms.csv",
                     _ => "walls.csv",
@@ -342,6 +405,7 @@ impl Viewport {
                     self.tool = Tool::Select;
                 }
                 self.start = None;
+                self.pending = None;
                 self.editor.history(key == "y");
                 if self.tool == Tool::Preview {
                     self.editor.plan.selected = None;
@@ -350,7 +414,7 @@ impl Viewport {
             }
             "delete" | "backspace" => self.editor.edit(|p| {
                 if let Some(i) = p.selected.take() {
-                    p.project.levels[p.level].walls.remove(i);
+                    p.project.levels[p.level].delete_wall(i);
                 }
             }),
             "s" => {
@@ -459,7 +523,36 @@ impl Render for Viewport {
         let rooms = (show_labels || self.editor.plan.project.levels[level].slab.is_some())
             .then(|| self.rooms());
         let picked = self.room;
-        let hint = if let Some(rooms) = rooms.as_ref().filter(|_| show_labels) {
+        let mut dimensions = self.editor.plan.project.levels[level].dimensions.clone();
+        let live = if self.measuring() {
+            self.pending
+                .map(|d| cursor.map_or(d, |c| d.placed(&walls, self.snap(c))))
+                .or_else(|| Dimension::between(&walls, self.start?, self.snap(cursor?)))
+        } else {
+            None
+        };
+        if let Some(mut d) = live {
+            dimensions.retain(|old| old.id != d.id);
+            d.id = 0;
+            dimensions.push(d);
+        }
+        let hint = if self.measuring() {
+            if let Some(d) = live {
+                let distance = d.length(&walls).unwrap_or_default();
+                let step = if d.id != 0 {
+                    "Click to move dimension"
+                } else if self.pending.is_some() {
+                    "Click to place dimension"
+                } else {
+                    "Pick second point"
+                };
+                format!("{distance:.3} m   ·   {step}   ·   Esc to cancel")
+            } else if self.start.is_some() {
+                "Pick a different second point".into()
+            } else {
+                "Pick first point   ·   Snap to wall ends or grid".into()
+            }
+        } else if let Some(rooms) = rooms.as_ref().filter(|_| show_labels) {
             if rooms.is_empty() {
                 "No closed wall boundaries on this level".to_string()
             } else {
@@ -505,6 +598,7 @@ impl Render for Viewport {
             ("v", "Select"),
             ("w", "Wall"),
             ("o", if self.ortho { "Ortho" } else { "Free angle" }),
+            ("d", "Measure"),
             ("3", "3D"),
             ("z", "Undo"),
             ("y", "Redo"),
@@ -514,7 +608,10 @@ impl Render for Viewport {
             let active = key == "o" && self.ortho
                 || matches!(
                     (key, self.tool),
-                    ("w", Tool::Wall) | ("3", Tool::Preview) | ("v", Tool::Select)
+                    ("d", Tool::Measure)
+                        | ("w", Tool::Wall)
+                        | ("3", Tool::Preview)
+                        | ("v", Tool::Select)
                 );
             tools = tools.child(if active { button.primary() } else { button }.on_click(
                 cx.listener(move |this, _, window, cx| {
@@ -765,6 +862,11 @@ impl Render for Viewport {
                         }
                         if let Some(w) = preview {
                             draw(&w, 0x53dec3, false);
+                        }
+                        for dim in dimensions{
+                            if let Some(ends)=dim.points(&walls){
+                                crate::dimensions::paint(window,cx,ends.map(screen),px(dim.offset as f32*camera.scale/10.),dim.length(&walls).unwrap(),dim.id==0);
+                            }
                         }
                         if let Some(p) = marker {
                             window.paint_quad(fill(
