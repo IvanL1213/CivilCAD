@@ -198,6 +198,13 @@ impl Viewport {
         let path = self.path.with_extension(file);
         let mut f = std::fs::File::create_new(&path)?;
         let project = &self.editor.plan.project;
+        if file == "room-view.pdf" {
+            return f.write_all(&crate::sheets::room_schedule(
+                project,
+                self.schedule,
+                self.editor.plan.level,
+            ));
+        }
         if file == "sections.pdf" {
             return f.write_all(&crate::sheets::sections(project));
         }
@@ -699,7 +706,7 @@ impl Viewport {
                 }
             }
             "csv" | "openings" | "room-csv" | "slabs" | "dim-csv" | "plans" | "elevations"
-            | "section" | "sections" | "table-csv" => {
+            | "section" | "sections" | "table-csv" | "table-pdf" => {
                 let file = match key {
                     "openings" => "openings.csv",
                     "section" => "section.pdf",
@@ -709,6 +716,7 @@ impl Viewport {
                     "dim-csv" => "dimensions.csv",
                     "slabs" => "slabs.csv",
                     "room-csv" => "rooms.csv",
+                    "table-pdf" => "room-view.pdf",
                     "table-csv" => "room-view.csv",
                     _ => "walls.csv",
                 };
@@ -1409,6 +1417,7 @@ impl Render for Viewport {
             let mut actions = div().flex().gap_2();
             for (key, label) in [
                 ("table-csv", "Export visible CSV"),
+                ("table-pdf", "Export A3 PDF"),
                 ("escape", "Back to plan"),
             ] {
                 actions = actions.child(Button::new(key).small().label(label).on_click(

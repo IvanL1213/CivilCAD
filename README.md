@@ -103,6 +103,8 @@ Choose **Room schedule** in Project. The table opens across all levels. Filter t
 
 Click a room row to open its floor plan, select the space and edit its label. Unplaced rows open the corresponding floor for review. **Export visible CSV** saves the filtered, sorted rows to `.room-view.csv`. The regular Rooms CSV remains project-wide. Table filters and sorting last for the current session.
 
+**Export A3 PDF** writes the same filtered rows in display order to `.room-view.pdf` beside the model. The landscape sheets start at A-601 and repeat the column headers. Level subtotals and a grand total follow the detail rows. Areas use wall centrelines and are summed before rounding. Move an existing export before printing again.
+
 ## Create a floor slab
 
 Choose **+ Slab under all rooms** to add a 200 mm slab with its top at the active level elevation. The slab covers every enclosed centreline region on the level, including enclosed inner loops. Its area updates when walls move. Adjust thickness in 25 mm steps from 50 to 1,000 mm. **Slab CSV** lists the project’s slabs, elevations, areas and volumes. If no closed region remains, the slab stays in the project with zero area and a boundary warning. Closing the plan restores its geometry.

@@ -1,8 +1,10 @@
 //! A3 landscape plans. Geometry is in metres, sheet coordinates in millimetres.
+mod room_schedule;
 use crate::{
     model::{Level, Opening, Project, XY},
     rooms,
 };
+pub use room_schedule::room_schedule;
 use std::fmt::Write;
 
 type Pt = [f64; 2];
