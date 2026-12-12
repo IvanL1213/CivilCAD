@@ -2,7 +2,7 @@
 //! faces project to rectangles whose depth varies linearly across the page.
 use crate::model::{Opening, Project};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Direction {
     North,
     East,
@@ -41,6 +41,7 @@ pub enum Material {
     Door,
     Slab,
     Cut,
+    Finish(usize),
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Panel {
@@ -146,7 +147,7 @@ fn faces(project: &Project, direction: Direction) -> Vec<Face> {
 }
 
 /// Position in plan grid units, viewed from the named side.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Section {
     pub side: Direction,
     pub coordinate: i32,
@@ -159,6 +160,95 @@ impl Direction {
 }
 
 impl Section {
+    pub fn paint_marker(
+        self,
+        window: &mut Window,
+        cx: &mut App,
+        area: Bounds<Pixels>,
+        anchor: Point<Pixels>,
+        id: u64,
+    ) {
+        let horizontal = self.side.horizontal();
+        let (offset, length, limit) = if horizontal {
+            (anchor.y - area.origin.y, area.size.width, area.size.height)
+        } else {
+            (anchor.x - area.origin.x, area.size.height, area.size.width)
+        };
+        if offset < px(0.) || offset > limit {
+            return;
+        }
+        let position = |along, across| {
+            area.origin
+                + if horizontal {
+                    point(along, offset + across)
+                } else {
+                    point(offset + across, along)
+                }
+        };
+        let mut along = px(0.);
+        while along < length {
+            let dash = (length - along).min(px(9.));
+            window.paint_quad(fill(
+                Bounds {
+                    origin: position(along, px(0.)),
+                    size: if horizontal {
+                        size(dash, px(1.))
+                    } else {
+                        size(px(1.), dash)
+                    },
+                },
+                rgb(0xb38c58),
+            ));
+            along += px(17.);
+        }
+        let text = format!("S{id}  {}", &self.side.name()[..1]);
+        let run = TextRun {
+            len: text.len(),
+            font: Default::default(),
+            color: rgb(0xffcf8a).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window
+            .text_system()
+            .shape_line(text.into(), px(12.), &[run], None);
+        let width = line.width + px(12.);
+        let origin = if horizontal {
+            position(
+                if self.side == Direction::South {
+                    length - width - px(8.)
+                } else {
+                    px(8.)
+                },
+                px(-10.),
+            )
+        } else {
+            position(
+                if self.side == Direction::West {
+                    length - px(28.)
+                } else {
+                    px(8.)
+                },
+                width * (-0.5),
+            )
+        };
+        window.paint_quad(fill(
+            Bounds {
+                origin,
+                size: size(width, px(20.)),
+            },
+            rgb(0x463720),
+        ));
+        let _ = line.paint(
+            origin + point(px(6.), px(0.)),
+            px(20.),
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
+    }
     pub fn at(side: Direction, point: crate::model::XY) -> Self {
         Self {
             side,
@@ -190,7 +280,7 @@ impl Section {
             }
         };
         for (level, floor) in project.levels.iter().enumerate() {
-            let mut cap = |xs: &mut Vec<f32>, bottom: f32, top: f32| {
+            let mut cap = |xs: &mut Vec<f32>, bottom: f32, top: f32, material: Material| {
                 xs.sort_by(f32::total_cmp);
                 for pair in xs.chunks_exact(2) {
                     if pair[1] > pair[0] {
@@ -200,7 +290,7 @@ impl Section {
                                 right: pair[1],
                                 bottom: floor.metres() + bottom,
                                 top: floor.metres() + top,
-                                material: Material::Cut,
+                                material,
                                 level,
                             },
                             near_left: depth,
@@ -211,9 +301,33 @@ impl Section {
                 xs.clear();
             };
             for w in &floor.walls {
+                let bands = w
+                    .wall_type
+                    .map(|k| &project.wall_types[k])
+                    .filter(|t| !t.layers.is_empty())
+                    .map(|t| t.bands());
                 for [a, b, base, top] in w.sections() {
-                    intersect(&w.footprint(a, b), &mut crossings);
-                    cap(&mut crossings, base, top);
+                    if let Some(layers) = &bands {
+                        for &(low, high, depth) in layers {
+                            intersect(
+                                &w.layer_footprint(a, b, low / 1000., high / 1000.),
+                                &mut crossings,
+                            );
+                            cap(
+                                &mut crossings,
+                                base,
+                                top,
+                                if depth == 0 {
+                                    Material::Cut
+                                } else {
+                                    Material::Finish(depth)
+                                },
+                            );
+                        }
+                    } else {
+                        intersect(&w.footprint(a, b), &mut crossings);
+                        cap(&mut crossings, base, top, Material::Cut);
+                    }
                 }
             }
             if let Some(slab) = &floor.slab {
@@ -223,7 +337,12 @@ impl Section {
                             ring.iter().map(|p| p.map(|v| v as f32 / 10.)).collect();
                         intersect(&points, &mut crossings);
                     }
-                    cap(&mut crossings, -(slab.thickness_mm as f32) / 1000., 0.);
+                    cap(
+                        &mut crossings,
+                        -(slab.thickness_mm as f32) / 1000.,
+                        0.,
+                        Material::Cut,
+                    );
                 }
             }
         }
@@ -339,6 +458,7 @@ fn visible(faces: &[Face]) -> Vec<Panel> {
 pub struct Elevation {
     pub panels: Vec<Panel>,
     pub levels: Vec<f32>,
+    pub names: Vec<String>,
     pub min: [f32; 2],
     pub max: [f32; 2],
 }
@@ -368,6 +488,12 @@ impl Elevation {
         Self {
             panels,
             levels,
+            names: project
+                .levels
+                .iter()
+                .enumerate()
+                .map(|(i, l)| l.datum(i))
+                .collect(),
             min,
             max,
         }
@@ -420,6 +546,13 @@ impl Elevation {
                 Material::Door => 0x293a48,
                 Material::Slab => 0xbac4cc,
                 Material::Cut => 0xffbf69,
+                Material::Finish(depth) => {
+                    if depth % 2 == 1 {
+                        0xcc692f
+                    } else {
+                        0xffe5b8
+                    }
+                }
             };
             rect(upper, w, h, color);
             if matches!(p.material, Material::Window | Material::Door) && w > 4. && h > 4. {
@@ -452,7 +585,7 @@ impl Elevation {
                 continue;
             }
             previous = z;
-            let text = format!("L{}  {z:+.2} m", i + 1);
+            let text = format!("{}  {z:+.2} m", self.names[i]);
             let run = TextRun {
                 len: text.len(),
                 font: Default::default(),
@@ -633,5 +766,68 @@ mod tests {
         let empty = Elevation::section(&project, Section::at(Direction::South, [0, 100]));
         assert!(empty.panels.is_empty());
         assert!(empty.min[0].is_finite() && empty.max[0] > empty.min[0]);
+    }
+
+    #[test]
+    fn oblique_window_cut_keeps_finish_widths_and_opening_clear_in_both_directions() {
+        let mut p = Project::load(Path::new("examples/compound-sections.json")).unwrap();
+        p.levels[0].walls.retain(|w| !w.inserts.is_empty());
+        let factor = 5f32.hypot(3.8) / 5.;
+        for side in [Direction::East, Direction::West] {
+            let view = Elevation::section(&p, Section::at(side, [-40, 0]));
+            let cuts: Vec<_> = view
+                .panels
+                .iter()
+                .filter(|r| matches!(r.material, Material::Cut | Material::Finish(_)))
+                .collect();
+            assert_eq!(cuts.len(), 6);
+            assert!(cuts.iter().all(|r| r.top <= 0.90001 || r.bottom >= 2.09999));
+            for bottom in [0., 2.1] {
+                let row: Vec<_> = cuts
+                    .iter()
+                    .filter(|r| (r.bottom - bottom).abs() < 1e-5)
+                    .collect();
+                assert_eq!(row.len(), 3);
+                assert_eq!(row[1].material, Material::Cut);
+                let widths = if side == Direction::East {
+                    [0.01, 0.25, 0.03]
+                } else {
+                    [0.03, 0.25, 0.01]
+                };
+                for (panel, width) in row.iter().zip(widths) {
+                    assert!((panel.right - panel.left - factor * width).abs() < 1e-5);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nested_layers_follow_their_own_side_of_the_core() {
+        let mut p = Project::load(Path::new("examples/compound-sections.json")).unwrap();
+        p.levels[0].walls.retain(|w| w.id == 9);
+        p.change_layers(0, |layers| {
+            layers.push(crate::compound::Layer {
+                left: true,
+                width: 20,
+                material: None,
+            })
+        });
+        let view = Elevation::section(&p, Section::at(Direction::South, [0, 15]));
+        let bands: Vec<_> = view
+            .panels
+            .iter()
+            .filter(|r| matches!(r.material, Material::Cut | Material::Finish(_)))
+            .collect();
+        assert_eq!(bands.len(), 4);
+        for (panel, (expected, width)) in bands.iter().zip([
+            (Material::Finish(1), 0.01),
+            (Material::Cut, 0.25),
+            (Material::Finish(1), 0.03),
+            (Material::Finish(2), 0.02),
+        ]) {
+            assert_eq!(panel.material, expected);
+            assert!((panel.right - panel.left - width).abs() < 1e-5);
+        }
+        assert!(bands.windows(2).all(|pair| pair[0].right == pair[1].left));
     }
 }
