@@ -27,7 +27,7 @@ Launch with an optional project path, for example `cargo run --locked -- ~/house
 3. Select **+ Door** or **+ Window** and click along the selected wall. A teal preview marks valid positions. Red indicates an overlap or insufficient clearance. Keep clicking to place more openings. Click the active button again to finish or press Escape to deselect.
 4. Expand an opening in **Properties**. Offset measures the distance from the wall's highlighted start point to the opening center. Adjust offset, width, height and window sill in 100 mm increments. **Flip hinge** and **Flip swing** change the plan symbol. **Remove opening** leaves its wall in place.
 5. Use **+ Level** to add an empty floor or **Copy to top** to duplicate the active floor with new wall and opening IDs. Both commands place the new floor 3 m above the highest one. Choose **3D** to preview the building. The active floor appears in teal. **Fit building** frames the whole model. Press Escape to restore the plan view.
-6. Check the live quantities in **Project**. Under **Export CSV**, choose **Walls** or **Openings** to create `house.walls.csv` or `house.openings.csv` beside the project. Match rows by WallID. Rename an existing export before exporting again.
+6. Check the live quantities in **Project**. Under **Export**, choose **Walls** or **Openings** to create `house.walls.csv` or `house.openings.csv` beside the project. Match rows by WallID. Rename an existing export before exporting again.
 
 Doors start at 900 × 2100 mm. Windows start at 1200 × 1200 mm with a 900 mm sill. Leave at least 100 mm of wall above each opening and a positive gap between openings and at both wall ends. Resizing keeps offsets measured from the start. Copying a wall assigns new IDs to the wall and its openings. Swing direction is relative to travel from the wall start toward its end. The 3D preview displays cutouts only.
 
@@ -45,7 +45,7 @@ Use **Export A3 plans · PDF** in the Project panel. CivilCAD writes a sibling f
 
 ## Review enclosed rooms
 
-Open `examples/rooms.json` and choose **Rooms** below the elevation controls. Click a coloured region or its entry in the sidebar to inspect its area and perimeter. Labels hide when there is insufficient space. Press Escape to return to editing. Under **Export CSV**, choose **Rooms** for a project-wide `.rooms.csv` file.
+Open `examples/rooms.json` and choose **Rooms** below the elevation controls. Click a coloured region or its entry in the sidebar to inspect its area and perimeter. Labels hide when there is insufficient space. Press Escape to return to editing. Under **Export**, choose **Rooms** for a project-wide `.rooms.csv` file.
 
 Measurements follow wall centrelines and include wall thickness up to that line. They do not represent clear floor area. Closed loops, crossing partitions, T-junctions and nested loops are detected on each level. Openings do not break boundaries. Gaps between wall endpoints can prevent detection. Room numbers are regenerated from geometry and may change after edits.
 
@@ -54,6 +54,12 @@ Measurements follow wall centrelines and include wall thickness up to that line.
 Choose **+ Slab under all rooms** to add a 200 mm slab with its top at the active level elevation. The slab covers every enclosed centreline region on the level, including enclosed inner loops. Its area updates when walls move. Adjust thickness in 25 mm steps from 50 to 1,000 mm. **Slab CSV** lists the project’s slabs, elevations, areas and volumes. If no closed region remains, the slab stays in the project with zero area and a boundary warning. Closing the plan restores its geometry.
 
 The current model allows one automatic slab per level. It does not support independent slab outlines or shaft openings. Open `examples/slab.json` to inspect a 250 mm slab under four rooms.
+
+## Inspect and print building elevations
+
+Open `examples/storeys.json` and choose **N**, **E**, **S** or **W** under **Elevation** in the Project panel. Each view looks toward the building from that compass direction. The active storey is teal. Level lines show absolute heights. Use **Fit building** after changing heights. Press Escape to return to the plan.
+
+**Export A3 elevations · PDF** writes a separate `.elevations.pdf` beside the project. Sheets A-201 through A-204 share a scale. Print at 100%. Doors and windows are flat symbols on the host face. The elevations hide geometry behind nearer walls and slabs. Closely spaced level labels may be omitted to avoid overlap.
 
 ## Coordinate floor elevations and wall heights
 

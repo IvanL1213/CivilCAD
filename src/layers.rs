@@ -95,6 +95,25 @@ impl Render for Layers {
                 })),
             );
         }
+        let mut sides = div().flex().gap_1().items_center().child("Elevation");
+        for side in crate::elevation::DIRECTIONS {
+            let button = Button::new(side.name()).small().label(&side.name()[..1]);
+            sides = sides.child(
+                if self.view.read(cx).direction == Some(side) {
+                    button.primary()
+                } else {
+                    button
+                }
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.view.update(cx, |v, cx| {
+                        v.show_elevation(side);
+                        v.focus_handle(cx).focus(window, cx);
+                        cx.notify();
+                    })
+                })),
+            );
+        }
+        levels = levels.child(sides);
         let mut actions = div().flex().gap_1();
         for (id, label) in [("add", "+ Level"), ("duplicate", "Copy to top")] {
             actions = actions.child(
@@ -335,6 +354,18 @@ impl Render for Layers {
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.view.update(cx, |v, cx| {
                             v.command("plans");
+                            v.focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        })
+                    })),
+            )
+            .child(
+                Button::new("elevations")
+                    .small()
+                    .label("Export A3 elevations · PDF")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.view.update(cx, |v, cx| {
+                            v.command("elevations");
                             v.focus_handle(cx).focus(window, cx);
                             cx.notify();
                         })

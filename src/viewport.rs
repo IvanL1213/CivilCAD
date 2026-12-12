@@ -1,4 +1,5 @@
 use crate::dimensions::Dimension;
+use crate::elevation::{Direction, Elevation};
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::base::dock::{Panel, PanelEvent};
@@ -58,6 +59,8 @@ pub struct Viewport {
     focus: FocusHandle,
     camera: Camera,
     plan_camera: Option<Camera>,
+    pub direction: Option<Direction>,
+    elevation_cache: Option<(Project, Rc<Elevation>)>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     cursor: Option<Point<Pixels>>,
     drag: Option<(MouseButton, Point<Pixels>)>,
@@ -116,6 +119,8 @@ impl Viewport {
             focus,
             camera: Camera::default(),
             plan_camera: None,
+            direction: None,
+            elevation_cache: None,
             bounds: Rc::default(),
             cursor: None,
             drag: None,
@@ -172,6 +177,9 @@ impl Viewport {
         let path = self.path.with_extension(file);
         let mut f = std::fs::File::create_new(&path)?;
         let project = &self.editor.plan.project;
+        if file == "elevations.pdf" {
+            return f.write_all(&crate::sheets::elevations(project));
+        }
         if file == "plans.pdf" {
             return f.write_all(&crate::sheets::pdf(project));
         }
@@ -189,8 +197,46 @@ impl Viewport {
             self.cancel();
         }
     }
+    fn elevation(&mut self) -> Option<Rc<Elevation>> {
+        let direction = self.direction?;
+        let project = &self.editor.plan.project;
+        if let Some((built, scene)) = &self.elevation_cache
+            && built == project
+        {
+            return Some(scene.clone());
+        }
+        let scene = Rc::new(Elevation::new(project, direction));
+        self.elevation_cache = Some((project.clone(), scene.clone()));
+        Some(scene)
+    }
+    pub fn show_elevation(&mut self, direction: Direction) {
+        let exit = self.direction == Some(direction);
+        self.cancel();
+        if !exit {
+            self.plan_camera = Some(self.camera);
+            self.tool = Tool::Preview;
+            self.direction = Some(direction);
+            self.fit_preview();
+        }
+    }
     pub fn fit_preview(&mut self) {
         if self.tool != Tool::Preview {
+            return;
+        }
+        if let Some(scene) = self.elevation() {
+            let size = self.bounds.get().size;
+            let [x, z] = scene.min;
+            let [right, top] = scene.max;
+            let scale = ((f32::from(size.width) - 164.).max(10.) / (right - x).max(0.01))
+                .min((f32::from(size.height) - 100.).max(10.) / (top - z).max(0.01))
+                .clamp(0.001, 256.);
+            self.camera = Camera {
+                scale,
+                offset: point(
+                    px(-46. - (x + right) * scale / 2.),
+                    px((z + top) * scale / 2.),
+                ),
+            };
             return;
         }
         let Some((min, max)) = crate::axon::extents(&self.editor.plan.project) else {
@@ -207,6 +253,8 @@ impl Viewport {
         };
     }
     pub fn cancel(&mut self) {
+        self.direction = None;
+        self.elevation_cache = None;
         if let Some(camera) = self.plan_camera.take() {
             self.camera = camera;
         }
@@ -373,9 +421,10 @@ impl Viewport {
                     self.tool = Tool::Rooms;
                 }
             }
-            "csv" | "openings" | "room-csv" | "slabs" | "dim-csv" | "plans" => {
+            "csv" | "openings" | "room-csv" | "slabs" | "dim-csv" | "plans" | "elevations" => {
                 let file = match key {
                     "openings" => "openings.csv",
+                    "elevations" => "elevations.pdf",
                     "plans" => "plans.pdf",
                     "dim-csv" => "dimensions.csv",
                     "slabs" => "slabs.csv",
@@ -391,7 +440,7 @@ impl Viewport {
                 };
             }
             "3" => {
-                let next = self.tool != Tool::Preview;
+                let next = self.tool != Tool::Preview || self.direction.is_some();
                 self.cancel();
                 if next {
                     self.plan_camera = Some(self.camera);
@@ -498,7 +547,9 @@ impl Render for Viewport {
             },
         );
 
-        let building = (self.tool == Tool::Preview).then(|| self.editor.plan.project.clone());
+        let elevation = self.elevation();
+        let building = (self.tool == Tool::Preview && elevation.is_none())
+            .then(|| self.editor.plan.project.clone());
         let level = self.editor.plan.level;
         let walls = self.editor.walls().to_vec();
         let selected = self.editor.plan.selected;
@@ -570,6 +621,8 @@ impl Render for Viewport {
                 Some(_) => format!("{kind:?}   ·   Pick a clear span on the selected wall"),
                 None => format!("Place {kind:?}   ·   Click the selected wall   ·   Esc to finish"),
             }
+        } else if let Some(direction) = self.direction {
+            format!("{} elevation   ·   Esc for plan", direction.name())
         } else if self.tool == Tool::Preview {
             "3D preview   ·   Active level in teal   ·   Esc for plan".into()
         } else if matches!(self.tool, Tool::Move | Tool::Copy) {
@@ -609,14 +662,15 @@ impl Render for Viewport {
             ("s", "Save"),
         ] {
             let button = Button::new(key).small().label(label);
-            let active = key == "o" && self.ortho
-                || matches!(
-                    (key, self.tool),
-                    ("d", Tool::Measure)
-                        | ("w", Tool::Wall)
-                        | ("3", Tool::Preview)
-                        | ("v", Tool::Select)
-                );
+            let active = self.direction.is_none()
+                && (key == "o" && self.ortho
+                    || matches!(
+                        (key, self.tool),
+                        ("d", Tool::Measure)
+                            | ("w", Tool::Wall)
+                            | ("3", Tool::Preview)
+                            | ("v", Tool::Select)
+                    ));
             tools = tools.child(if active { button.primary() } else { button }.on_click(
                 cx.listener(move |this, _, window, cx| {
                     this.command(key);
@@ -744,6 +798,11 @@ impl Render for Viewport {
                         }
                     },
                     move |area, (), window, cx| {
+                        if let Some(scene)=elevation{
+                            window.paint_quad(fill(area,rgb(0x14181e)));
+                            scene.paint(window,cx,camera.origin(area),camera.scale,level);
+                            return;
+                        }
                         if let Some(building) = building {
                             window.paint_quad(fill(area, rgb(0x14181e)));
                             crate::axon::paint(

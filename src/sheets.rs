@@ -113,13 +113,7 @@ impl Drawing {
         }
         let center = [(lo[0] + hi[0]) / 2., (lo[1] + hi[1]) / 2.];
         let need = ((hi[0] - lo[0]) / 350.).max((hi[1] - lo[1]) / 210.) * 1000.;
-        let scale = [
-            20, 25, 50, 75, 100, 150, 200, 250, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000,
-            200000, 500000,
-        ]
-        .into_iter()
-        .find(|&s| s as f64 >= need)
-        .unwrap_or(500000);
+        let scale = standard_scale(need);
         (center, scale)
     }
 }
@@ -137,14 +131,21 @@ fn text(out: &mut String, x: f64, y: f64, size: f64, bold: bool, color: &str, s:
     )
     .unwrap();
 }
+fn standard_scale(need: f64) -> u32 {
+    [
+        20, 25, 50, 75, 100, 150, 200, 250, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000,
+        200000, 500000,
+    ]
+    .into_iter()
+    .find(|&s| s as f64 >= need)
+    .unwrap_or(500000)
+}
 fn page(floor: &Level, index: usize, count: usize) -> String {
     let drawing = Drawing::plan(floor);
     let (center, scale) = drawing.frame();
     let unit = 1000. / scale as f64;
     let place = |[x, y]: Pt| [210. + (x - center[0]) * unit, 164. + (y - center[1]) * unit];
-    let mut out = format!(
-        "q 2.83464567 0 0 2.83464567 0 0 cm\n{INK} RG 0.3 w 10 10 400 277 re S 10 41 m 410 41 l S\n"
-    );
+    let mut out = sheet_frame();
     for (path, width, color) in &drawing.paths {
         writeln!(
             out,
@@ -217,6 +218,15 @@ fn page(floor: &Level, index: usize, count: usize) -> String {
         INK,
         "Dimensions in metres. Room areas to wall centrelines.",
     );
+    finish(out, scale, index, count, 101)
+}
+
+fn sheet_frame() -> String {
+    format!(
+        "q 2.83464567 0 0 2.83464567 0 0 cm\n{INK} RG 0.3 w 10 10 400 277 re S 10 41 m 410 41 l S\n"
+    )
+}
+fn finish(mut out: String, scale: u32, index: usize, count: usize, first: usize) -> String {
     text(
         &mut out,
         250.,
@@ -246,15 +256,136 @@ fn page(floor: &Level, index: usize, count: usize) -> String {
         8.,
         true,
         INK,
-        &format!("A-{:03}", index + 101),
+        &format!("A-{:03}", index + first),
     );
     out.push_str("Q\n");
     out
 }
 
-/// Emit vector pages and a byte-accurate PDF cross-reference table.
 pub fn pdf(project: &Project) -> Vec<u8> {
     let count = project.levels.len();
+    document(count, |i| page(&project.levels[i], i, count))
+}
+
+pub fn elevations(project: &Project) -> Vec<u8> {
+    use crate::elevation::{DIRECTIONS, Elevation, Material};
+    let views = DIRECTIONS.map(|direction| Elevation::new(project, direction));
+    // Match all views to the largest projected envelope for comparison.
+    let scale = standard_scale(
+        views
+            .iter()
+            .map(|v| {
+                ((v.max[0] - v.min[0]) as f64 / 312.).max((v.max[1] - v.min[1]) as f64 / 205.)
+                    * 1000.
+            })
+            .fold(0., f64::max),
+    );
+    let unit = 1000. / scale as f64;
+    document(4, |i| {
+        let view = &views[i];
+        let mut out = sheet_frame();
+        let x = |v: f32| 194. + (v as f64 - (view.min[0] + view.max[0]) as f64 / 2.) * unit;
+        let y = |v: f32| 164. + (v as f64 - (view.min[1] + view.max[1]) as f64 / 2.) * unit;
+        for p in &view.panels {
+            let color = match p.material {
+                Material::Wall => "0.87 0.9 0.92",
+                Material::Return => "0.65 0.71 0.76",
+                Material::Door => "0.30 0.41 0.47",
+                Material::Window => "0.55 0.83 0.88",
+                Material::Slab => "0.48 0.57 0.61",
+            };
+            let (l, b, w, h) = (
+                x(p.left),
+                y(p.bottom),
+                x(p.right) - x(p.left),
+                y(p.top) - y(p.bottom),
+            );
+            let outline = matches!(p.material, Material::Door | Material::Window);
+            writeln!(
+                out,
+                "{color} rg {INK} RG 0.18 w {l:.4} {b:.4} {w:.4} {h:.4} re {}",
+                if outline { "B" } else { "f" }
+            )
+            .unwrap();
+            if p.material == Material::Window && w > 3. {
+                writeln!(
+                    out,
+                    "{:.4} {b:.4} m {:.4} {:.4} l S",
+                    l + w / 2.,
+                    l + w / 2.,
+                    b + h
+                )
+                .unwrap();
+            }
+        }
+        let mut prior = f64::NEG_INFINITY;
+        for (n, &z) in view.levels.iter().enumerate() {
+            let height = y(z);
+            writeln!(
+                out,
+                "{ACCENT} RG 0.18 w {:.3} {height:.3} m {:.3} {height:.3} l S",
+                x(view.min[0]) - 4.,
+                x(view.max[0]) + 4.
+            )
+            .unwrap();
+            if height - prior >= 4. {
+                text(
+                    &mut out,
+                    x(view.max[0]) + 6.,
+                    height - 1.,
+                    3.,
+                    true,
+                    ACCENT,
+                    &format!("L{}   {z:+.2} m", n + 1),
+                );
+                prior = height;
+            }
+        }
+        if view.panels.is_empty() {
+            text(&mut out, 170., 184., 4., false, INK, "No building geometry");
+        }
+        out.push_str(
+            "0.25 w 0.1 0.18 0.24 RG 117 10 m 117 41 l 243 10 m 243 41 l 333 10 m 333 41 l S\n",
+        );
+        text(
+            &mut out,
+            16.,
+            32.,
+            3.,
+            true,
+            ACCENT,
+            "CIVILCAD    /    ELEVATION",
+        );
+        text(&mut out, 16., 18., 8., true, INK, DIRECTIONS[i].name());
+        text(&mut out, 124., 32., 3., true, ACCENT, "BUILDING EXTERIOR");
+        text(
+            &mut out,
+            124.,
+            23.,
+            4.,
+            true,
+            INK,
+            &format!(
+                "{} level{}",
+                view.levels.len(),
+                if view.levels.len() == 1 { "" } else { "s" }
+            ),
+        );
+        text(
+            &mut out,
+            124.,
+            15.,
+            3.,
+            false,
+            INK,
+            "Level heights in metres. Doors and windows shown symbolically.",
+        );
+        finish(out, scale, i, 4, 201)
+    })
+}
+
+/// Emit vector pages and a byte-accurate PDF cross-reference table.
+fn document(count: usize, render: impl Fn(usize) -> String) -> Vec<u8> {
     let kids = (0..count)
         .map(|i| format!("{} 0 R", 5 + 2 * i))
         .collect::<Vec<_>>()
@@ -265,8 +396,8 @@ pub fn pdf(project: &Project) -> Vec<u8> {
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".into(),
     ];
-    for (i, floor) in project.levels.iter().enumerate() {
-        let stream = page(floor, i, count);
+    for i in 0..count {
+        let stream = render(i);
         objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1190.55118 841.88976] /Resources << /Font << /R 3 0 R /B 4 0 R >> >> /Contents {} 0 R >>",6+2*i));
         objects.push(format!(
             "<< /Length {} >>\nstream\n{stream}endstream",
@@ -297,6 +428,25 @@ pub fn pdf(project: &Project) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::model::Plan;
+
+    #[test]
+    fn elevations_share_one_scale_and_have_distinct_drawing_numbers() {
+        let project = Project::load(std::path::Path::new("examples/storeys.json")).unwrap();
+        let doc = String::from_utf8(elevations(&project)).unwrap();
+        assert!(doc.contains("/Count 4 /Kids [5 0 R 7 0 R 9 0 R 11 0 R]"));
+        for (i, direction) in crate::elevation::DIRECTIONS.iter().enumerate() {
+            assert!(doc.contains(&format!("({})", direction.name())));
+            assert!(doc.contains(&format!("(A-{})", 201 + i)));
+        }
+        for text in [
+            "(SCALE   1:50   /   A3)",
+            "(L1   -0.30 m)",
+            "(L2   +3.30 m)",
+        ] {
+            assert_eq!(doc.matches(text).count(), 4);
+        }
+    }
+
     #[test]
     fn multiple_levels_have_distinct_sheets_and_valid_object_offsets() {
         let mut plan = Plan {

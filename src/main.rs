@@ -2,6 +2,7 @@
 
 mod axon;
 mod dimensions;
+mod elevation;
 mod layers;
 mod model;
 mod rooms;
