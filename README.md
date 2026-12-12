@@ -31,6 +31,14 @@ Launch with an optional project path, for example `cargo run --locked -- ~/house
 
 Doors start at 900 × 2100 mm. Windows start at 1200 × 1200 mm with a 900 mm sill. Leave at least 100 mm of wall above each opening and a positive gap between openings and at both wall ends. Resizing keeps offsets measured from the start. Copying a wall assigns new IDs to the wall and its openings. Swing direction is relative to travel from the wall start toward its end. The 3D preview displays cutouts only.
 
+## Share wall widths across levels
+
+Open `examples/wall-types.json` to try two linked partitions. Select a wall and open **Wall type** under Properties. Choose **New type**, enter a unique name of up to 20 printable ASCII characters and choose **Create and assign**. The type starts with the selected wall’s width. Select another wall and choose the type to apply that width.
+
+**Shared width** shows how many walls will change across all floors. Use − or + to change them together, or choose **Detach · keep width** before changing just one wall. **Rename** updates the type throughout the project. Undo restores the entire change. Copies and split segments retain their type. Newly drawn walls have independent widths. Height, openings and top constraints remain specific to each wall.
+
+Projects with wall types include a **WallType** column in the wall CSV. Independent walls leave the field blank. Unused types remain available for reassignment.
+
 ## Place reference grids
 
 Open `examples/grids.json` or press **G** in a plan. Click to place numbered vertical axes. Press **R** or choose **Horizontal** to place lettered axes. Escape ends placement. In Grid mode the Project panel lists all axes. Choose **Move** and click a new position, or **Delete** to remove an axis. Undo and redo apply to grid changes.
@@ -77,7 +85,7 @@ The start piece keeps its ID. The end piece receives a new ID and becomes select
 
 Select the wall whose ID and direction you want to keep. Press **J** or choose **Join (J)**, then hover over the adjacent segment. Check the combined length and click the teal target. Escape cancels the edit.
 
-The two walls must form a straight line, share one endpoint, and match in width, height and top constraint. The join preserves opening positions to the nearest millimetre and keeps doors swinging in their original direction. Dimensions follow the outer endpoints. If a dimension refers to the shared endpoint, the join is blocked until that reference is removed.
+The two walls must form a straight line, share one endpoint, and match in type, width, height and top constraint. The join preserves opening positions to the nearest millimetre and keeps doors swinging in their original direction. Dimensions follow the outer endpoints. If a dimension refers to the shared endpoint, the join is blocked until that reference is removed.
 
 ## Export scaled A3 sheets
 
@@ -141,7 +149,7 @@ Select a wall and choose **Extend to next level**, or use **Extend all to next l
 
 Wall schedules report the base elevation in metres and the top level for linked walls. Opening schedules include both the host level elevation and the absolute bottom of each opening in metres. Sill height remains relative to the host level in millimetres.
 
-**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Version 8 files retain optional level names. Saving writes version 9 with room labels. Keep a separate copy if you need to open a project in an earlier build.
+**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Version 8 files retain optional level names. Version 9 files retain room labels. Saving writes version 10 with shared wall types. Earlier projects open with independent wall widths. Keep a separate copy if you need to open a project in an earlier build.
 
 Undo (Z), redo (Y) and save (S) work while the drawing has focus. Undo retains up to 100 edits per session. Gross wall quantities count each segment independently, including overlaps. The fixed-angle 3D preview sorts solids approximately and can show incorrect occlusion. CivilCAD uses its own JSON format and cannot open RVT files.
 

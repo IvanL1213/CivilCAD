@@ -28,6 +28,8 @@ pub struct Layers {
     focus: FocusHandle,
     view: Entity<Viewport>,
     expanded: Option<u64>,
+    type_menu: Option<u64>,
+    type_input: Option<(Option<usize>, Entity<InputState>)>,
     naming: Option<(usize, Entity<InputState>)>,
 }
 
@@ -100,6 +102,8 @@ impl Layers {
             view,
             expanded: None,
             naming: None,
+            type_menu: None,
+            type_input: None,
             tag_editor: None,
         }
     }
@@ -134,6 +138,14 @@ impl Render for Layers {
         let editor = &self.view.read(cx).editor;
         let p = &editor.plan;
         let walls = editor.walls();
+        if self.type_menu != p.selected.map(|i| walls[i].id)
+            || self.type_input.as_ref().is_some_and(|(kind, _)| {
+                kind.is_some() && *kind != p.selected.and_then(|i| walls[i].wall_type)
+            })
+        {
+            self.type_menu = None;
+            self.type_input = None;
+        }
         let heading = |title: &'static str| {
             div()
                 .mt_2()
@@ -905,6 +917,117 @@ impl Render for Layers {
                 .child(row("Wall", format!("#{}", w.id)))
                 .child(row("Length", format!("{:.2} m", w.length())))
                 .child(row("Angle", format!("{:.1}°", w.angle())));
+            let id = w.id;
+            let kind = w.wall_type;
+            let type_label = kind.map_or_else(
+                || "Independent width".to_owned(),
+                |k| p.project.wall_types[k].name.clone(),
+            );
+            panel = panel.child(heading("WALL TYPE")).child(
+                Button::new("wall-types")
+                    .small()
+                    .label(format!("{type_label}  ▾"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.type_input = None;
+                        this.type_menu = (this.type_menu != Some(id)).then_some(id);
+                        this.view.read(cx).focus_handle(cx).focus(window, cx);
+                        cx.notify();
+                    })),
+            );
+            if self.type_menu == Some(id) {
+                for choice in std::iter::once(None).chain((0..p.project.wall_types.len()).map(Some))
+                {
+                    if choice == kind {
+                        continue;
+                    }
+                    let label = choice.map_or_else(
+                        || "Detach · keep width".to_owned(),
+                        |k| {
+                            let t = &p.project.wall_types[k];
+                            format!("{} · {} mm", t.name, t.width)
+                        },
+                    );
+                    panel = panel.child(
+                        Button::new(("choose-type", choice.map_or(0, |k| k + 1)))
+                            .small()
+                            .label(label)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.view.update(cx, |v, cx| {
+                                    v.editor.edit(|p| p.project.assign_type(p.level, i, choice));
+                                    v.focus_handle(cx).focus(window, cx);
+                                    cx.notify();
+                                });
+                                this.type_menu = None;
+                                this.type_input = None;
+                            })),
+                    );
+                }
+                if let Some((rename, input)) = &self.type_input {
+                    let rename = *rename;
+                    let name = input.read(cx).value().trim().to_owned();
+                    let check = p.project.check_type_name(rename, &name);
+                    panel = panel.child(Input::new(input).small());
+                    if let Err(reason) = check
+                        && !name.is_empty()
+                    {
+                        panel = panel.child(reason);
+                    }
+                    panel = panel.child(
+                        Button::new("apply-type")
+                            .small()
+                            .primary()
+                            .disabled(check.is_err())
+                            .label(if rename.is_some() {
+                                "Save name"
+                            } else {
+                                "Create and assign"
+                            })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.view.update(cx, |v, cx| {
+                                    v.editor.edit(|p| {
+                                        if let Some(k) = rename {
+                                            p.project.wall_types[k].name = name.clone();
+                                        } else {
+                                            p.project.create_type(p.level, i, name.clone());
+                                        }
+                                    });
+                                    v.focus_handle(cx).focus(window, cx);
+                                    cx.notify();
+                                });
+                                this.type_menu = None;
+                                this.type_input = None;
+                            })),
+                    );
+                } else {
+                    let mut buttons = div().flex().gap_1();
+                    for (action, rename) in [("New type", None), ("Rename", kind)] {
+                        if action == "Rename" && kind.is_none() {
+                            continue;
+                        }
+                        let initial = rename
+                            .map_or_else(String::new, |k| p.project.wall_types[k].name.clone());
+                        buttons =
+                            buttons.child(Button::new(action).small().label(action).on_click(
+                                cx.listener(move |this, _, window, cx| {
+                                    let input = cx.new(|cx| {
+                                        InputState::new(window, cx)
+                                            .default_value(initial.clone())
+                                            .placeholder("Type name")
+                                    });
+                                    cx.subscribe(&input, |_, _, _: &InputEvent, cx| cx.notify())
+                                        .detach();
+                                    input.update(cx, |s, cx| {
+                                        s.focus(window, cx);
+                                        s.select_all(window, cx);
+                                    });
+                                    this.type_input = Some((rename, input));
+                                    cx.notify();
+                                }),
+                            ));
+                    }
+                    panel = panel.child(buttons);
+                }
+            }
             let mut modify = div().flex().gap_1().py_1();
             for (key, label) in [("m", "Move"), ("c", "Copy"), ("r", "Resize")] {
                 modify = modify.child(Button::new(key).small().label(label).on_click(cx.listener(
@@ -966,6 +1089,19 @@ impl Render for Layers {
                         })
                     })),
             );
+            if kind.is_some() {
+                let count = p
+                    .project
+                    .levels
+                    .iter()
+                    .flat_map(|l| &l.walls)
+                    .filter(|wall| wall.wall_type == kind)
+                    .count();
+                panel = panel.child(heading("SHARED WIDTH")).child(format!(
+                    "Affects {count} wall{}",
+                    if count == 1 { "" } else { "s" }
+                ));
+            }
             for (label, value, step) in [("Width", w.width, 50), ("Height", w.height, 100)] {
                 if label == "Height" && w.to_next {
                     panel = panel.child(row("To next level", format!("{} mm", w.height)));
@@ -991,8 +1127,9 @@ impl Render for Layers {
                                         if let Some(i) = p.selected {
                                             let w = &mut p.project.levels[p.level].walls[i];
                                             if label == "Width" {
-                                                w.width =
-                                                    (w.width as i32 + delta).clamp(50, 1000) as u16
+                                                let width =
+                                                    (w.width as i32 + delta).clamp(50, 1000) as u16;
+                                                p.project.set_width(p.level, i, width);
                                             } else {
                                                 w.height = (w.height as i32 + delta)
                                                     .clamp(w.minimum_height(), 20000)
