@@ -70,7 +70,7 @@ fn quantity(v: Option<f64>) -> String {
     v.map_or_else(|| "-".into(), |v| format!("{v:.3}"))
 }
 
-pub fn room_schedule(project: &Project, options: Options, current: usize) -> Vec<u8> {
+pub fn room_schedule(project: &Project, options: &Options, current: usize) -> Vec<u8> {
     let rows = options.rows(project, current);
     let pages = pages(&rows);
     let scope = if options.current_only {
@@ -91,6 +91,35 @@ pub fn room_schedule(project: &Project, options: Options, current: usize) -> Vec
             ACCENT,
             &format!("{scope}   /   {filter}"),
         );
+        if !options.query.trim().is_empty() {
+            let query: String = options
+                .query
+                .trim()
+                .chars()
+                .take(40)
+                .map(|c| {
+                    if c.is_ascii_graphic() || c == ' ' {
+                        c
+                    } else {
+                        '?'
+                    }
+                })
+                .collect();
+            let suffix = if options.query.trim().chars().count() > 40 {
+                "..."
+            } else {
+                ""
+            };
+            text(
+                &mut out,
+                214.,
+                268.,
+                3.,
+                false,
+                INK,
+                &format!("Search: {query}{suffix}"),
+            );
+        }
         band(&mut out, 259., INK);
         for (k, name) in [
             "LEVEL",
@@ -114,11 +143,7 @@ pub fn room_schedule(project: &Project, options: Options, current: usize) -> Vec
                         band(&mut out, y, "0.95 0.97 0.98");
                     }
                     let floor = &project.levels[row.level];
-                    let name = if row.name.is_empty() {
-                        format!("Room {}", row.room.unwrap() + 1)
-                    } else {
-                        row.name.clone()
-                    };
+                    let name = row.display_name();
                     for (k, v) in [
                         floor.title(row.level),
                         row.number.clone(),
@@ -246,7 +271,7 @@ mod tests {
         for _ in 1..9 {
             p.add_level(true);
         }
-        let pdf = String::from_utf8(room_schedule(&p.project, Options::default(), 0)).unwrap();
+        let pdf = String::from_utf8(room_schedule(&p.project, &Options::default(), 0)).unwrap();
         for (label, count) in [
             ("ROOM NAME", 3),
             ("Subtotal", 9),
@@ -270,16 +295,16 @@ mod tests {
             sort: Column::Name,
             ..Options::default()
         };
-        let pdf = String::from_utf8(room_schedule(&p.project, options, 1)).unwrap();
+        let pdf = String::from_utf8(room_schedule(&p.project, &options, 1)).unwrap();
         assert!(pdf.find("(Meeting)").unwrap() < pdf.find("(Studio)").unwrap());
         assert!(!pdf.contains("(Level 1)"));
         assert!(pdf.contains("(2 rooms)"));
         options.filter = Some(Status::Review);
-        let pdf = String::from_utf8(room_schedule(&p.project, options, 0)).unwrap();
+        let pdf = String::from_utf8(room_schedule(&p.project, &options, 0)).unwrap();
         assert!(pdf.contains("(No rooms match this view)"));
         assert!(pdf.contains("(0 rooms)"));
         p.project.levels[0].walls.retain(|w| w.id != 9);
-        let pdf = String::from_utf8(room_schedule(&p.project, options, 0)).unwrap();
+        let pdf = String::from_utf8(room_schedule(&p.project, &options, 0)).unwrap();
         assert!(pdf.contains("(1 room)"));
         assert!(pdf.contains("(2 unplaced)"));
         assert_eq!(pdf.matches("(80.000)").count(), 3);
@@ -302,5 +327,19 @@ mod tests {
             ));
             assert_eq!(sheets.iter().flatten().count(), 2 * rows.len() + 1);
         }
+    }
+
+    #[test]
+    fn search_is_printed_with_filtered_quantities() {
+        let options = Options {
+            query: "sTuD".into(),
+            ..Options::default()
+        };
+        let pdf = String::from_utf8(room_schedule(&sample().project, &options, 0)).unwrap();
+        assert!(pdf.contains("(Search: sTuD)"));
+        assert!(pdf.contains("(Studio)"));
+        assert!(!pdf.contains("(Meeting)"));
+        assert!(pdf.contains("(1 room)"));
+        assert_eq!(pdf.matches("(40.000)").count(), 3);
     }
 }
