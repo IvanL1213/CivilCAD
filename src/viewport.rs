@@ -52,6 +52,7 @@ enum Tool {
     Resize,
     Trim(bool),
     Split,
+    Join,
     Length,
     Place(Opening),
     Preview,
@@ -354,10 +355,10 @@ impl Viewport {
         }
         wall.split_point(pos)
     }
-    fn trim_candidate(&self, at: Point<Pixels>) -> Option<(usize, Result<Wall, &'static str>)> {
-        let Tool::Trim(flip) = self.tool else {
+    fn target_candidate(&self, at: Point<Pixels>) -> Option<(usize, Result<Wall, &'static str>)> {
+        if !matches!(self.tool, Tool::Join | Tool::Trim(_)) {
             return None;
-        };
+        }
         let selected = self.editor.plan.selected?;
         let walls = self.editor.walls();
         let pos = self.world(at);
@@ -368,6 +369,13 @@ impl Viewport {
                 *i != selected && w.distance(pos) <= w.width as f32 / 200. + 60. / self.camera.scale
             })
             .min_by(|(_, a), (_, b)| a.distance(pos).total_cmp(&b.distance(pos)))?;
+        let Tool::Trim(flip) = self.tool else {
+            let plan = &self.editor.plan;
+            return Some((
+                index,
+                plan.project.levels[plan.level].joined_wall(selected, index),
+            ));
+        };
         let result = walls[selected].trim_to(target, flip).and_then(|wall| {
             let p = &self.editor.plan;
             let mut edited = walls.to_vec();
@@ -383,6 +391,12 @@ impl Viewport {
         let end = self.snap(at);
         match self.tool {
             Tool::Preview => {}
+            Tool::Join => {
+                if let Some((index, Ok(_))) = self.target_candidate(at) {
+                    self.editor.edit(|p| p.join_selected(index));
+                    self.tool = Tool::Select;
+                }
+            }
             Tool::Split => {
                 if let Ok(point) = self.split_candidate(at) {
                     let previous = self.editor.plan.selected;
@@ -393,7 +407,7 @@ impl Viewport {
                 }
             }
             Tool::Trim(_) => {
-                if let Some((_, Ok(wall))) = self.trim_candidate(at) {
+                if let Some((_, Ok(wall))) = self.target_candidate(at) {
                     self.editor.edit(|p| {
                         if let Some(i) = p.selected {
                             p.project.levels[p.level].walls[i] = wall;
@@ -548,6 +562,7 @@ impl Viewport {
                     self.pending = Some(dim);
                 }
             }
+            "j" if self.editor.plan.selected.is_some() => self.tool = Tool::Join,
             "x" if self.editor.plan.selected.is_some() => self.tool = Tool::Split,
             "t" if self.editor.plan.selected.is_some() => self.tool = Tool::Trim(false),
             "f" => {
@@ -699,7 +714,7 @@ impl Render for Viewport {
         let bounds = self.bounds.clone();
         let entity_id = cx.entity_id();
         let track_coordinates = self.cursor.is_some();
-        let cursor = if matches!(self.tool, Tool::Trim(_) | Tool::Split) {
+        let cursor = if matches!(self.tool, Tool::Trim(_) | Tool::Split | Tool::Join) {
             Some(window.mouse_position())
         } else {
             self.cursor
@@ -750,13 +765,24 @@ impl Render for Viewport {
             .and_then(Result::ok)
             .unwrap_or_else(|| self.editor.walls().to_vec());
         let selected = self.editor.plan.selected;
-        let trim = cursor.and_then(|at| self.trim_candidate(at));
-        let trim_target = trim
+        let target = cursor.and_then(|at| self.target_candidate(at));
+        let target_state = target
             .as_ref()
             .map(|(index, result)| (*index, result.is_ok()));
-        let trim_hint =
-            if matches!(self.tool, Tool::Trim(_)) {
-                Some(match (trim, selected) {
+        let target_hint = if self.tool == Tool::Join {
+            Some(match target {
+                Some((_, Ok(w))) => format!(
+                    "Join   ·   {:.3} m   ·   Keep wall #{}   ·   Click to apply   ·   Esc to cancel",
+                    w.length(),
+                    w.id
+                ),
+                Some((_, Err(reason))) => format!("Join   ·   {reason}   ·   Esc to cancel"),
+                None => {
+                    "Join   ·   Pick an adjacent wall on the same line   ·   Esc to cancel".into()
+                }
+            })
+        } else if matches!(self.tool, Tool::Trim(_)) {
+            Some(match (target, selected) {
                 (Some((_, Ok(w))), Some(i)) => {
                     let action = if w.length() > walls[i].length() {
                         "Extend"
@@ -771,7 +797,11 @@ impl Render for Viewport {
                     } else {
                         ""
                     };
-                    let flip=if action=="Trim" {"   ·   F flips trim"}else{""};
+                    let flip = if action == "Trim" {
+                        "   ·   F flips trim"
+                    } else {
+                        ""
+                    };
                     format!("{action} {end} to {length:.3} m{warning}   ·   Click to apply{flip}")
                 }
                 (Some((_, Err(error))), _) => {
@@ -780,9 +810,9 @@ impl Render for Viewport {
                 _ => "Trim / Extend   ·   Pick target wall   ·   F flips trim   ·   Esc to cancel"
                     .into(),
             })
-            } else {
-                None
-            };
+        } else {
+            None
+        };
         let preview = cursor.and_then(|c| self.preview(self.snap(c)));
         let candidate = cursor.and_then(|at| self.candidate(at));
         let mut split_mark = None;
@@ -817,6 +847,7 @@ impl Render for Viewport {
                         | Tool::Length
                         | Tool::Trim(_)
                         | Tool::Split
+                        | Tool::Join
                 )
             })
             .map(|c| {
@@ -854,7 +885,7 @@ impl Render for Viewport {
         } else {
             None
         };
-        let hint = if let Some(text) = split_hint.or(trim_hint).or(length_hint) {
+        let hint = if let Some(text) = split_hint.or(target_hint).or(length_hint) {
             text
         } else if let Some(side) = guide {
             let label = marker.map_or_else(
@@ -1198,8 +1229,8 @@ impl Render for Viewport {
                         for (i, w) in walls.iter().enumerate() {
                             draw(
                                 w,
-                                if trim_target==Some((i,true)){0x53dec3}
-                                else if trim_target==Some((i,false)){0xfa6868}
+                                if target_state==Some((i,true)){0x53dec3}
+                                else if target_state==Some((i,false)){0xfa6868}
                                 else if selected == Some(i) {
                                     0xffbf69
                                 } else {

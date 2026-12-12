@@ -49,7 +49,7 @@ Check the junction warning before pressing Enter. A partition ending midway alon
 
 ## Trim or extend to another wall
 
-Select the wall to modify and press **T** or choose **Trim / Extend**. Hover over a target wall to preview the resulting length. Teal indicates a valid target. Red indicates a blocked edit. For crossing walls, press **F** to switch which end is trimmed. Click to apply or press Escape to cancel.
+Select the wall to modify and press **T** or choose **Trim (T)**. Hover over a target wall to preview the resulting length. Teal indicates a valid target. Red indicates a blocked edit. For crossing walls, press **F** to switch which end is trimmed. Click to apply or press Escape to cancel.
 
 Try `examples/junction.json`. Select the horizontal partition (wall 10), press T and click the sloping wall on the left. The partition extends to 15.50 m and closes the fourth room. Undo restores the gap.
 
@@ -60,6 +60,12 @@ The target stays fixed. The selected centreline must meet the finite target segm
 Select a wall and press **X** or choose **Split**. Move the pointer along its centreline to preview both lengths. Click a teal marker to split. A red marker means the cut touches a door or window. Press Escape to cancel. Angled walls can split only at interior grid points on their existing bearing.
 
 The start piece keeps its ID. The end piece receives a new ID and becomes selected. Each opening keeps its ID and moves to the appropriate host with its offset measured from the new start, rounded to the nearest millimetre. Both pieces retain the original level constraint. A dimension spanning the original wall continues to measure its outer ends. To drive the length of an individual piece, select that piece and press **L**.
+
+## Join straight wall segments
+
+Select the wall whose ID and direction you want to keep. Press **J** or choose **Join (J)**, then hover over the adjacent segment. Check the combined length and click the teal target. Escape cancels the edit.
+
+The two walls must form a straight line, share one endpoint, and match in width, height and top constraint. The join preserves opening positions to the nearest millimetre and keeps doors swinging in their original direction. Dimensions follow the outer endpoints. If a dimension refers to the shared endpoint, the join is blocked until that reference is removed.
 
 ## Export scaled A3 sheets
 

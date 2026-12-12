@@ -406,6 +406,72 @@ pub struct Level {
     pub walls: Vec<Wall>,
 }
 impl Level {
+    /// Preserve the selected wall's identity and direction. A dimension at
+    /// the seam cannot be rebound to an endpoint once the seam disappears.
+    pub fn joined_wall(&self, keep: usize, remove: usize) -> Result<Wall, &'static str> {
+        let a = &self.walls[keep];
+        let b = &self.walls[remove];
+        let (seam, outer) = if a.a == b.a || a.b == b.a {
+            (b.a, b.b)
+        } else if a.a == b.b || a.b == b.b {
+            (b.b, b.a)
+        } else {
+            return Err("Walls must share an endpoint");
+        };
+        let prepend = seam == a.a;
+        let far = if prepend { a.b } else { a.a };
+        let vec = |point: XY| [0, 1].map(|i| i64::from(point[i] - seam[i]));
+        let ([x, y], [u, v]) = (vec(far), vec(outer));
+        if x * v != y * u || x * u + y * v >= 0 {
+            return Err("Choose adjacent walls on one straight line");
+        }
+        if a.width != b.width || a.height != b.height || a.to_next != b.to_next {
+            return Err("Match wall width, height and top constraint first");
+        }
+        if self
+            .dimensions
+            .iter()
+            .flat_map(|d| d.anchors)
+            .any(|anchor| {
+                anchor.host().is_some_and(|id| id == a.id || id == b.id)
+                    && anchor.resolve(&self.walls) == Some(seam)
+            })
+        {
+            return Err("A dimension references the shared endpoint");
+        }
+        let mut joined = a.clone();
+        if prepend {
+            joined.a = outer;
+        } else {
+            joined.b = outer;
+        }
+        let reverse = if prepend { b.a == seam } else { b.b == seam };
+        let distance = |point: XY| {
+            (f64::from(point[0] - joined.a[0]).hypot(f64::from(point[1] - joined.a[1])) * 100.)
+                .round() as i32
+        };
+        for o in &mut joined.inserts {
+            o.offset += distance(a.a);
+        }
+        for mut o in b.inserts.iter().cloned() {
+            if reverse {
+                o.offset = distance(b.a) - o.offset;
+                if o.kind == Opening::Door {
+                    o.hinge_at_end = !o.hinge_at_end;
+                    o.swing_left = !o.swing_left;
+                }
+            } else {
+                o.offset += distance(b.a);
+            }
+            joined.inserts.push(o);
+        }
+        joined.inserts.sort_by_key(|o| o.offset);
+        if !joined.valid() {
+            return Err("Opening clearance would be lost");
+        }
+        Ok(joined)
+    }
+
     pub fn collapses_dimension(&self, walls: &[Wall]) -> bool {
         self.dimensions.iter().any(|d| {
             d.points(walls).is_some_and(|[a, b]| a == b)
@@ -911,6 +977,28 @@ pub struct Plan {
     pub selected: Option<usize>,
 }
 impl Plan {
+    pub fn join_selected(&mut self, remove: usize) {
+        let Some(keep) = self.selected else {
+            return;
+        };
+        let floor = &mut self.project.levels[self.level];
+        let Ok(joined) = floor.joined_wall(keep, remove) else {
+            return;
+        };
+        let other = &floor.walls[remove];
+        for anchor in floor.dimensions.iter_mut().flat_map(|d| &mut d.anchors) {
+            if let Anchor::Endpoint { wall, end } = anchor
+                && *wall == other.id
+            {
+                *end = if *end { other.b } else { other.a } == joined.b;
+                *wall = joined.id;
+            }
+        }
+        floor.walls[keep] = joined;
+        floor.walls.remove(remove);
+        self.selected = Some(if remove < keep { keep - 1 } else { keep });
+    }
+
     pub fn split_selected(&mut self, point: XY) {
         let Some(index) = self.selected else {
             return;
@@ -1701,5 +1789,92 @@ mod split_tests {
         assert_eq!(a.angle(), wall.angle());
         assert!(b.split_point([12., 9.]).is_err());
         assert!(wall.split_parts([25, 18]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::*;
+    fn pair(a: XY, b: XY) -> Plan {
+        let mut p = Plan::default();
+        p.project
+            .append_wall(0, Wall::between([0, 0], [50, 0]).unwrap());
+        p.project.append_wall(0, Wall::between(a, b).unwrap());
+        p.selected = Some(0);
+        p
+    }
+    #[test]
+    fn joining_preserves_door_hinge_and_swing_in_world_coordinates() {
+        for (a, b, expected, reverse) in [
+            ([50, 0], [100, 0], 6500, false),
+            ([100, 0], [50, 0], 8500, true),
+            ([-50, 0], [0, 0], 1500, false),
+            ([0, 0], [-50, 0], 3500, true),
+        ] {
+            let mut p = pair(a, b);
+            p.project.place(0, 1, Opening::Door, 1500);
+            p.project.place(0, 0, Opening::Window, 2000);
+            p.join_selected(1);
+            let level = &p.project.levels[0];
+            assert_eq!(level.walls.len(), 1);
+            let w = &level.walls[0];
+            assert_eq!(w.id, 1);
+            assert_eq!(w.length(), 10.);
+            let door = w.inserts.iter().find(|o| o.id == 3).unwrap();
+            assert_eq!(door.offset, expected);
+            assert_eq!((door.hinge_at_end, door.swing_left), (reverse, reverse));
+            let window = w.inserts.iter().find(|o| o.id == 4).unwrap();
+            assert_eq!(window.offset, if w.a[0] < 0 { 7000 } else { 2000 });
+            assert_eq!(
+                Project::decode(&serde_json::to_vec(&p.project).unwrap()).unwrap(),
+                p.project
+            );
+        }
+    }
+    #[test]
+    fn join_rebinds_outer_anchors_and_undo_restores_split() {
+        let mut editor = Editor::default();
+        editor.plan.project = Project::load(Path::new("examples/dimensions.json")).unwrap();
+        let original = editor.plan.project.levels[0].clone();
+        editor.plan.selected = Some(5);
+        editor.edit(|p| p.split_selected([0, -40]));
+        let split = editor.plan.project.clone();
+        editor.edit(|p| p.join_selected(5));
+        assert_eq!(editor.plan.selected, Some(5));
+        let merged = editor.plan.project.clone();
+        let floor = &merged.levels[0];
+        assert_eq!(floor.walls.len(), original.walls.len());
+        assert_eq!(floor.walls[5].id, 14);
+        assert_eq!(floor.dimensions[0].wall_index(&floor.walls), Some(5));
+        assert_eq!(
+            floor.dimensions[0].points(&floor.walls),
+            original.dimensions[0].points(&original.walls)
+        );
+        editor.history(false);
+        assert_eq!(editor.plan.project, split);
+        editor.history(true);
+        assert_eq!(editor.plan.project, merged);
+    }
+    #[test]
+    fn seam_references_and_incompatible_geometry_block_join() {
+        for (a, b) in [([50, 0], [30, 0]), ([50, 0], [50, 10]), ([55, 0], [70, 0])] {
+            let mut p = pair(a, b);
+            let original = p.project.clone();
+            p.join_selected(1);
+            assert_eq!(p.project, original);
+        }
+        let mut p = pair([50, 0], [100, 0]);
+        let floor = &mut p.project.levels[0];
+        floor.walls[1].width += 50;
+        assert!(floor.joined_wall(0, 1).is_err());
+        floor.walls[1].width -= 50;
+        floor.walls[1].to_next = true;
+        assert!(floor.joined_wall(0, 1).is_err());
+        floor.walls[1].to_next = false;
+        let dim = Dimension::wall(&floor.walls[1]);
+        p.project.add_dimension(0, dim);
+        let original = p.project.clone();
+        p.join_selected(1);
+        assert_eq!(p.project, original);
     }
 }

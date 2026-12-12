@@ -579,7 +579,7 @@ impl Render for Layers {
                     })),
             );
             let mut cuts = div().flex().gap_1();
-            for (key, label) in [("t", "Trim / Extend (T)"), ("x", "Split (X)")] {
+            for (key, label) in [("t", "Trim (T)"), ("x", "Split (X)"), ("j", "Join (J)")] {
                 cuts = cuts.child(Button::new(key).small().label(label).on_click(cx.listener(
                     move |this, _, window, cx| {
                         this.view.update(cx, |v, cx| {
