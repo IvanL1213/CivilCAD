@@ -321,20 +321,18 @@ impl Wall {
     }
     /// Counterclockwise footprint in metres of a span along this wall.
     pub fn footprint(&self, start: f32, end: f32) -> [[f32; 2]; 4] {
-        let [x, y] = self.unit();
         let half = self.width as f32 / 2000.;
+        self.layer_footprint(start, end, -half, half)
+    }
+    pub fn layer_footprint(&self, start: f32, end: f32, low: f32, high: f32) -> [[f32; 2]; 4] {
+        let [x, y] = self.unit();
         let at = |t: f32, d: f32| {
             [
                 self.a[0] as f32 / 10. + x * t - y * d,
                 self.a[1] as f32 / 10. + y * t + x * d,
             ]
         };
-        [
-            at(start, -half),
-            at(end, -half),
-            at(end, half),
-            at(start, half),
-        ]
+        [at(start, low), at(end, low), at(end, high), at(start, high)]
     }
     pub fn minimum_height(&self) -> i32 {
         self.inserts

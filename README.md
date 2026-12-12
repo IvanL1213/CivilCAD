@@ -56,7 +56,7 @@ Try `examples/compound-walls.json`. Select a partition and expand **3 layers · 
 - **+ Left** and **+ Right** add a 10 mm outer layer. Sides are relative to the drawing direction. The list runs from the core outward.
 - Click a side to switch it, use **−** and **+** for 5 mm changes, or **×** to remove the layer. The minimum layer is 5 mm, minimum core is 50 mm and maximum overall width is 1,000 mm.
 - Click the material under a layer to cycle through available materials. For a new finish, use **Core material → New material → Add to library only** first.
-- Zoom in to see internal boundaries on the floor plan. A3 plan exports include them too. The wall centreline stays fixed as the overall width changes. Compound walls must run in the same direction to join. Sections and 3D currently show the overall wall only.
+- Zoom in to see internal boundaries on the floor plan. A3 plan exports include them too. The wall centreline stays fixed as the overall width changes. Compound walls must run in the same direction to join. Section cuts show the layers. The 3D preview shows the overall wall only.
 
 ## Place reference grids
 
@@ -148,7 +148,9 @@ Open `examples/storeys.json` and choose **N**, **E**, **S** or **W** under **Ele
 
 ## Cut a building section
 
-In **Section**, choose the side you are looking from. Move the amber guide over the plan and click to place the vertical plane. **N** and **S** use the Y coordinate. **E** and **W** use X. Cut walls and slabs appear amber. The surfaces beyond the plane retain their elevation colours. Try **E** at X = −1.3 m in `examples/storeys.json` to cut through a window and see the sill and head.
+Open `examples/compound-sections.json` and select **S11** to see a window cut through an angled compound wall. Zoom in on the sill and head. The layers widen with the angle of the cut and stop at the opening. **S12** crosses a partition at right angles. **Export saved sections · PDF** prints the two views at the same scale, with teal bands for outer layers. The shades distinguish adjacent layers and do not identify materials.
+
+In **Section**, choose the side you are looking from. Move the amber guide over the plan and click to place the vertical plane. **N** and **S** use the Y coordinate. **E** and **W** use X. Cut wall cores and slabs appear amber. Outer layers alternate between orange and pale yellow. The surfaces beyond the plane retain their elevation colours. Try **E** at X = −1.3 m in `examples/storeys.json` to cut through a window and see the sill and head.
 
 Use **Export A3 section · PDF** while the section is open. The sheet records the side, coordinate and scale, with dark fill on cut material. Rename an existing `.section.pdf` before exporting again. Escape restores the plan. Cuts are axis-aligned. Choose **+ Save section view** to keep the position and direction, then save the project. Reopen a saved cut from the Project panel by its S number. **Remove** deletes the view and its plan marker. Undo and redo include saved views.
 
