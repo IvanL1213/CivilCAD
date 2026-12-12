@@ -60,9 +60,16 @@ impl Orientation {
     }
 }
 
-type Solid = (usize, [[f32; 3]; 7]);
+type Solid = (usize, u64, [[f32; 3]; 7]);
 
-fn push_solid(solids: &mut Vec<Solid>, level: usize, corners: [[f32; 2]; 4], z: f32, top: f32) {
+fn push_solid(
+    solids: &mut Vec<Solid>,
+    level: usize,
+    id: u64,
+    corners: [[f32; 2]; 4],
+    z: f32,
+    top: f32,
+) {
     // Both visible sides meet at the vertex nearest the viewer.
     let depth = |[x, y]: [f32; 2]| x - y;
     let near = (0..4)
@@ -74,6 +81,7 @@ fn push_solid(solids: &mut Vec<Solid>, level: usize, corners: [[f32; 2]; 4], z: 
     };
     solids.push((
         level,
+        id,
         [
             vertex(3, z),
             vertex(0, z),
@@ -110,16 +118,18 @@ fn solids(building: &Project, view: View) -> Vec<Solid> {
             push_solid(
                 &mut solids,
                 level,
+                f.id,
                 f.footprint().map(|p| view.rotate(p)),
                 floor.metres() + f.bottom(),
                 floor.metres(),
             );
         }
-        for (_, span) in floor.spans() {
+        for (beam, span) in floor.spans() {
             let [bottom, top] = span.heights();
             push_solid(
                 &mut solids,
                 level,
+                beam.id,
                 span.footprint().map(|p| view.rotate(p)),
                 floor.metres() + bottom,
                 floor.metres() + top,
@@ -129,6 +139,7 @@ fn solids(building: &Project, view: View) -> Vec<Solid> {
             push_solid(
                 &mut solids,
                 level,
+                c.id,
                 c.footprint().map(|p| view.rotate(p)),
                 floor.metres(),
                 floor.metres() + c.height as f32 / 1000.,
@@ -139,7 +150,7 @@ fn solids(building: &Project, view: View) -> Vec<Solid> {
                 let z = floor.metres() + base;
                 let top = floor.metres() + height;
                 let corners = wall.footprint(a, b).map(|p| view.rotate(p));
-                push_solid(&mut solids, level, corners, z, top);
+                push_solid(&mut solids, level, wall.id, corners, z, top);
             }
         }
     }
@@ -149,7 +160,7 @@ fn solids(building: &Project, view: View) -> Vec<Solid> {
 pub fn model_center(building: &Project, only: Option<usize>) -> [f32; 3] {
     let mut lo = glam::Vec3::splat(f32::INFINITY);
     let mut hi = -lo;
-    for (_, vertices) in solids(
+    for (_, _, vertices) in solids(
         building,
         View {
             only,
@@ -203,7 +214,7 @@ pub fn selection_center(plan: &crate::model::Plan) -> Option<[f32; 3]> {
 pub fn extents(building: &Project, view: View) -> Option<([f32; 2], [f32; 2])> {
     let mut points = solids(building, view)
         .into_iter()
-        .flat_map(|(_, corners)| corners)
+        .flat_map(|(_, _, corners)| corners)
         .map(|p| view.orientation.project(p))
         .chain(
             building
@@ -237,44 +248,90 @@ pub fn extents(building: &Project, view: View) -> Option<([f32; 2], [f32; 2])> {
     Some((min, max))
 }
 
-fn paint_slab(
-    window: &mut Drawing,
-    floor: &crate::model::Level,
-    origin: Point,
-    scale: f32,
-    active: bool,
-    view: View,
-) {
-    let Some(slab) = &floor.slab else { return };
-    let z = floor.metres();
-    let bottom = z - slab.thickness_mm as f32 / 1000.;
-    let at = |[x, y]: [f64; 2], h: f32| {
-        let [x, y] = view.rotate([x as f32 / 10., y as f32 / 10.]);
-        let [u, v] = view.orientation.project([x, y, h]);
-        origin + point(u * scale, v * scale)
-    };
-    let rooms = crate::rooms::detect(&floor.walls);
-    let mut surface = rune::shape::Path::new();
-    for room in rooms {
-        for ring in room.rings {
-            surface = surface.move_to((at(ring[0], z)).to_array());
-            for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-                surface = surface.line_to((at(b, z)).to_array());
-                if at(b, z).x <= at(a, z).x {
-                    continue;
-                }
-                let mut edge = rune::shape::Path::new();
-                edge = edge.move_to((at(a, z)).to_array());
-                edge = edge.line_to((at(a, bottom)).to_array());
-                edge = edge.line_to((at(b, bottom)).to_array());
-                edge = edge.line_to((at(b, z)).to_array());
-                edge = edge.close();
-                window.path(edge, None, rgb(0x777777));
-            }
-            surface = surface.close();
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    Member(&'a Solid),
+    Slab(u64),
+}
+impl Source<'_> {
+    fn id(self) -> u64 {
+        match self {
+            Self::Member(s) => s.1,
+            Self::Slab(id) => id,
         }
     }
-    window.path(surface, None, rgb(if active { 0xc1c1c1 } else { 0x989898 }));
+}
+
+/// Emit projected polygons in paint order. A slab blocks selection of
+/// members below it, except through openings in its surface.
+fn polygons(
+    building: &Project,
+    view: View,
+    mut emit: impl FnMut(usize, Source<'_>, usize, &[Vec<Point>]),
+) {
+    let solids = solids(building, view);
+    for group in solids.chunk_by(|a, b| a.0 == b.0) {
+        let level = group[0].0;
+        let floor = &building.levels[level];
+        if let Some(slab) = &floor.slab {
+            let z = floor.metres();
+            let bottom = z - slab.thickness_mm as f32 / 1000.;
+            let at =
+                |[x, y]: [f64; 2], h| view.orientation.screen([x as f32 / 10., y as f32 / 10., h]);
+            let mut surface = Vec::new();
+            for room in crate::rooms::detect(&floor.walls) {
+                for ring in room.rings {
+                    for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                        if at(b, z).x > at(a, z).x {
+                            emit(
+                                level,
+                                Source::Slab(slab.id),
+                                3,
+                                &[vec![at(a, z), at(a, bottom), at(b, bottom), at(b, z)]],
+                            );
+                        }
+                    }
+                    surface.push(ring.into_iter().map(|p| at(p, z)).collect());
+                }
+            }
+            emit(level, Source::Slab(slab.id), 4, &surface);
+        }
+        for face in visibility::ordered(group) {
+            let points = face
+                .vertices
+                .into_iter()
+                .map(|v| Point::from(view.orientation.project(v.as_vec3().to_array())))
+                .collect();
+            emit(
+                level,
+                Source::Member(&group[face.source]),
+                face.shade,
+                &[points],
+            );
+        }
+    }
+}
+
+pub fn pick(building: &Project, view: View, at: Point) -> Option<(usize, u64)> {
+    let mut hit = None;
+    polygons(building, view, |level, source, _, rings| {
+        let mut winding = 0;
+        for ring in rings {
+            for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                let side = (b - a).perp_dot(at - a);
+                if a.y <= at.y && b.y > at.y && side > 0. {
+                    winding += 1
+                }
+                if b.y <= at.y && a.y > at.y && side < 0. {
+                    winding -= 1
+                }
+            }
+        }
+        if winding != 0 {
+            hit = Some((level, source.id()))
+        }
+    });
+    hit
 }
 
 pub fn paint(
@@ -284,39 +341,61 @@ pub fn paint(
     building: &Project,
     active: usize,
     view: View,
+    selected: Option<u64>,
 ) {
-    let solids = solids(building, view);
-    for group in solids.chunk_by(|a, b| a.0 == b.0) {
-        let level = group[0].0;
-        paint_slab(
-            window,
-            &building.levels[level],
-            origin,
-            scale,
-            level == active,
-            view,
-        );
+    polygons(building, view, |level, source, shade, rings| {
         let palette = if level == active {
-            [0xbbbbbb, 0x888888, 0xffffff]
+            [0xbbbbbb, 0x888888, 0xffffff, 0x777777, 0xc1c1c1]
         } else {
-            [0x707070, 0x494949, 0xaaaaaa]
+            [0x707070, 0x494949, 0xaaaaaa, 0x777777, 0x989898]
         };
-        for face in visibility::ordered(group) {
-            let points: Vec<_> = face
-                .vertices
-                .into_iter()
-                .map(|v| {
-                    let [u, w] = view.orientation.project(v.as_vec3().to_array());
-                    (origin + point(u, w) * scale).to_array()
-                })
-                .collect();
-            window.path(
-                rune::shape::Path::new().polygon(points),
-                None,
-                rgb(palette[face.shade]),
-            );
+
+        let mut path = rune::shape::Path::new();
+        for ring in rings {
+            let mut points = ring.iter().map(|&p| (origin + p * scale).to_array());
+            if let Some(first) = points.next() {
+                path = path.move_to(first);
+                for p in points {
+                    path = path.line_to(p);
+                }
+                path = path.close();
+            }
         }
-    }
+        if Some(source.id()) != selected {
+            window.path(path, None, rgb(palette[shade]));
+        } else if let Source::Member(solid) = source {
+            window.path(path, None, rgb([0x454545, 0x252525, 0x646464][shade]));
+            // Only stroke edges on the original face, never a BSP split.
+            let corners =
+                visibility::FACES[shade].map(|i| Point::from(view.orientation.project(solid.2[i])));
+            let mut outline = rune::shape::Path::new();
+            let ring = &rings[0];
+            for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                if corners
+                    .iter()
+                    .zip(corners.iter().cycle().skip(1))
+                    .any(|(&c, &d)| {
+                        let axis = (d - c).normalize_or_zero();
+                        axis != Point::ZERO
+                            && axis.perp_dot(a - c).abs() < 1e-5
+                            && axis.perp_dot(b - c).abs() < 1e-5
+                    })
+                {
+                    outline = outline
+                        .move_to((origin + a * scale).to_array())
+                        .line_to((origin + b * scale).to_array());
+                }
+            }
+            window.path(outline, Some(1.5), rgb(0xffffff));
+        } else {
+            window.path(
+                path.clone(),
+                None,
+                rgb(if shade == 3 { 0x252525 } else { 0x454545 }),
+            );
+            window.path(path, Some(1.5), rgb(0xffffff));
+        }
+    });
 }
 #[test]
 fn axes() {
@@ -371,7 +450,7 @@ fn orbit_bounds_contain_all_frame_vertices_at_extreme_pitches() {
                 only: None,
             };
             let (lo, hi) = extents(&project, view).unwrap();
-            for (_, points) in solids(&project, View::default()) {
+            for (_, _, points) in solids(&project, View::default()) {
                 for p in points {
                     let projected = orientation.screen(p).to_array();
                     for k in 0..2 {
@@ -381,4 +460,26 @@ fn orbit_bounds_contain_all_frame_vertices_at_extreme_pitches() {
             }
         }
     }
+}
+
+#[test]
+fn select_in_3d_respects_wall_cutouts_and_floor_isolation() {
+    let mut plan = crate::model::Plan {
+        project: Project::load(std::path::Path::new("examples/openings.json")).unwrap(),
+        ..Default::default()
+    };
+    plan.project.levels[0].walls.truncate(1);
+    let mut view = View::default();
+    let window = view.orientation.screen([-1.3, 5.3, 1.65]);
+    assert_eq!(pick(&plan.project, view, window), None);
+    let sill = view.orientation.screen([-1.3, 5.3, 0.5]);
+    assert_eq!(pick(&plan.project, view, sill), Some((0, 1)));
+    plan.add_level(true);
+    let upper = view.orientation.screen([-1.3, 5.3, 3.5]);
+    assert_eq!(
+        pick(&plan.project, view, upper),
+        Some((1, plan.project.levels[1].walls[0].id))
+    );
+    view.only = Some(0);
+    assert_eq!(pick(&plan.project, view, upper), None);
 }

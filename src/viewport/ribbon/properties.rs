@@ -232,22 +232,51 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
             line()
                 .child(caption("Properties", 16., WHITE).grow(1.))
                 .child(
-                    action("×", |s| {
-                        if s.viewing_rooms() {
-                            s.room = None
-                        } else {
-                            s.cancel()
-                        }
-                    })
-                    .key("close-properties")
-                    .label("Close properties")
-                    .help("Close properties"),
+                    button("×", false, true)
+                        .on_press(|s: &mut Viewport, tx: &mut Tx| {
+                            tx.instant();
+                            if s.viewing_rooms() {
+                                s.room = None
+                            } else if s.tool == Tool::Preview {
+                                s.clear_3d_selection()
+                            } else {
+                                s.cancel()
+                            }
+                        })
+                        .key("close-properties")
+                        .label("Close properties")
+                        .help("Close properties"),
                 ),
         );
     let p = &v.editor.plan;
     if v.viewing_rooms() {
         return v.room.map(|i| room_details(v, panel, i));
     }
+    if v.slab_selected
+        && let Some(slab) = &p.project.levels[p.level].slab
+    {
+        let area = v.rooms().iter().map(|r| r.area).sum::<f64>();
+        return Some(
+            panel
+                .child(detail(
+                    format!("Slab {}", slab.id),
+                    caption(
+                        format!("{area:.2} m²  ·  {:.3} m³", slab.volume(area)),
+                        13.,
+                        INK,
+                    ),
+                ))
+                .child(detail(
+                    "Thickness",
+                    rooms::slab_controls(slab.thickness_mm as i32),
+                )),
+        );
+    }
+    let panel = if v.tool == Tool::Preview && v.selected_id().is_some() {
+        panel.child(action("Show in plan", Viewport::show_in_plan).key("show-in-plan"))
+    } else {
+        panel
+    };
     if let Some(i) = p.footing {
         return Some(footings::details(v, i, panel));
     }

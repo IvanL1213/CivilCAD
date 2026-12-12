@@ -473,6 +473,9 @@ pub fn keyboard(v: &mut Viewport, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Delete => "delete".into(),
         _ => return false,
     };
+    if v.tool == Tool::Preview {
+        tx.instant();
+    }
     v.key_down(&key);
     match v.tool {
         Tool::Wall => v.ui.tab = Draw,
@@ -508,7 +511,11 @@ fn interactive(canvas: El) -> El {
                         && !v.space_held
                         && (!middle || d.press_mods().shift)
                     {
-                        v.begin_orbit()
+                        if middle {
+                            v.begin_orbit()
+                        } else {
+                            v.drag = Some(Navigation::PendingPick(at))
+                        }
                     } else if v.space_held || middle {
                         v.drag = Some(Navigation::Pan(v.camera.offset))
                     } else {
@@ -520,6 +527,10 @@ fn interactive(canvas: El) -> El {
                 Phase::Move | Phase::Up => {
                     v.navigate(d.dx, d.dy);
                     if d.phase == Phase::Up {
+                        if let Some(Navigation::PendingPick(start)) = v.drag {
+                            tx.instant();
+                            v.pick_3d(start);
+                        }
                         v.drag = None
                     }
                 }
@@ -569,7 +580,10 @@ fn quick_actions(dirty: bool) -> El {
             .center()
             .hover(rgb(0x333333))
             .child(rune::icon(icons::symbol(key).unwrap(), 18.).color(rgb(INK)))
-            .on_press(move |s: &mut Viewport| s.command(key));
+            .on_press(move |s: &mut Viewport, tx: &mut Tx| {
+                tx.instant();
+                s.command(key)
+            });
         if dirty && key == "s" {
             b = b.child(
                 el().size(6., 6.)

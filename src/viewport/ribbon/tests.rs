@@ -597,3 +597,81 @@ fn orbit_keeps_selected_column_fixed_and_middle_drag_pans() {
     assert_eq!(rt.state.camera.scale, INITIAL_SCALE);
     assert!(rt.state.editor.plan.project == before);
 }
+
+fn click_model(rt: &mut Runtime<Viewport>, xyz: [f32; 3]) {
+    let (x, y) = rt.find("drawing").unwrap();
+    let v = &rt.state;
+    let at = point(x, y) + v.camera.offset + v.orientation.screen(xyz) * v.camera.scale;
+    tap(rt, at.x, at.y);
+}
+
+#[test]
+fn select_in_3d_inspect_rotate_undo_and_locate_in_plan() {
+    let mut rt = workspace("examples/footings.json");
+    let before = rt.state.editor.plan.project.clone();
+    press(&mut rt, "cmd-3");
+    click_model(&mut rt, [-5., -3., 1.8]);
+    assert_eq!(rt.state.selected_id(), Some(1));
+    assert!(rt.find("properties").is_some());
+    key(&mut rt, Key::Text("r".into()));
+    assert_eq!(rt.state.selected_column().unwrap().width, 600);
+    assert!(rt.state.tool == Tool::Preview);
+    press(&mut rt, "cmd-z");
+    assert!(rt.state.editor.plan.project == before);
+    assert!(rt.find("properties").is_none());
+    click_model(&mut rt, [-2.5, -3., 3.6]);
+    assert_eq!(rt.state.selected_id(), Some(8));
+    press(&mut rt, "close-properties");
+    assert!(rt.state.tool == Tool::Preview);
+    assert!(rt.find("properties").is_none());
+    click_model(&mut rt, [-4.4, -3.5, 0.]);
+    assert_eq!(rt.state.selected_id(), Some(15));
+    key(&mut rt, Key::Escape);
+    assert!(rt.state.tool == Tool::Preview);
+    assert!(rt.state.selected_id().is_none());
+    click_model(&mut rt, [-5., -3., 1.8]);
+    press(&mut rt, "show-in-plan");
+    assert!(rt.state.tool == Tool::Select);
+    assert_eq!(rt.state.selected_id(), Some(1));
+    assert_eq!(rt.state.world(rt.state.bounds.get().center()), [-50., -30.]);
+}
+
+#[test]
+fn select_in_3d_drag_and_blank_click_are_distinct() {
+    let mut rt = workspace("examples/frame.json");
+    press(&mut rt, "cmd-3");
+    click_model(&mut rt, [-5., -3., 1.8]);
+    let (x, y) = rt.find("drawing").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 50., y - 10.);
+    rt.frame(0.02);
+    rt.pointer_move(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert_eq!(rt.state.selected_id(), Some(1));
+    tap(&mut rt, 10., y);
+    assert!(rt.state.selected_id().is_none());
+    assert!(rt.state.tool == Tool::Preview);
+}
+
+#[test]
+fn select_in_3d_slab_and_wall_obey_visibility_and_history() {
+    let mut rt = workspace("examples/slab.json");
+    press(&mut rt, "cmd-3");
+    // A wall hides this part of the slab in the default projection.
+    click_model(&mut rt, [-2.5, 2., 0.]);
+    assert_eq!(rt.state.selected_id(), Some(9));
+    click_model(&mut rt, [1.5, 4.5, 0.]);
+    assert_eq!(rt.state.selected_id(), Some(11));
+    assert!(rt.find("properties").is_some());
+    key(&mut rt, Key::Delete);
+    assert!(rt.state.editor.plan.project.levels[0].slab.is_none());
+    assert!(rt.state.tool == Tool::Preview);
+    press(&mut rt, "cmd-z");
+    assert!(rt.state.editor.plan.project.levels[0].slab.is_some());
+    click_model(&mut rt, [-7.5, 1., 3.]);
+    assert_eq!(rt.state.selected_id(), Some(1));
+    key(&mut rt, Key::Text("m".into()));
+    assert!(rt.state.tool == Tool::Move);
+    assert!(rt.state.plan_camera.is_none());
+}
