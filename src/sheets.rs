@@ -27,7 +27,7 @@ struct Drawing {
     tags: Vec<(Pt, String, f64)>,
 }
 impl Drawing {
-    fn plan(floor: &Level) -> Self {
+    fn plan(floor: &Level, project: &Project) -> Self {
         let mut d = Self {
             paths: vec![],
             tags: vec![],
@@ -38,6 +38,13 @@ impl Drawing {
             let (u, n) = axes(a, b);
             let thickness = w.width as f64 / 1000.;
             d.paths.push((vec![a, b], thickness, INK));
+            if let Some(k) = w.wall_type {
+                for offset in project.wall_types[k].interfaces() {
+                    let d_m = f64::from(offset) / 1000.;
+                    d.paths
+                        .push((vec![plus(a, n, d_m), plus(b, n, d_m)], 0.003, WHITE));
+                }
+            }
             for o in &w.inserts {
                 let half = o.width as f64 / 2000.;
                 let center = plus(a, u, o.offset as f64 / 1000.);
@@ -158,7 +165,7 @@ fn standard_scale(need: f64) -> u32 {
 }
 fn page(project: &Project, index: usize, count: usize) -> String {
     let floor = &project.levels[index];
-    let drawing = Drawing::plan(floor);
+    let drawing = Drawing::plan(floor, project);
     let (center, scale) = drawing.frame(&project.grids);
     let unit = 1000. / scale as f64;
     let place = |[x, y]: Pt| [210. + (x - center[0]) * unit, 164. + (y - center[1]) * unit];
@@ -423,6 +430,13 @@ fn vertical_pages(views: &[Elevation], cuts: &[(Option<u64>, Section)], first: u
                 Material::Window => "0.55 0.83 0.88",
                 Material::Slab => "0.48 0.57 0.61",
                 Material::Cut => "0.11 0.17 0.21",
+                Material::Finish(depth) => {
+                    if depth % 2 == 1 {
+                        "0.24 0.48 0.51"
+                    } else {
+                        "0.13 0.31 0.34"
+                    }
+                }
             };
             let (l, b, w, h) = (
                 x(p.left),
@@ -521,7 +535,7 @@ fn vertical_pages(views: &[Elevation], cuts: &[(Option<u64>, Section)], first: u
             false,
             INK,
             if cut.is_some() {
-                "Dark fill marks cut walls and slabs. Heights in metres."
+                "Dark cuts show cores and slabs. Teal bands show wall layers. Heights in metres."
             } else {
                 "Level heights in metres. Doors and windows shown symbolically."
             },
@@ -673,7 +687,7 @@ mod tests {
     #[test]
     fn annotations_fit_the_scaled_drawing_frame() {
         let p = Project::load(std::path::Path::new("examples/dimensions.json")).unwrap();
-        let drawing = Drawing::plan(&p.levels[0]);
+        let drawing = Drawing::plan(&p.levels[0], &p);
         let (center, scale) = drawing.frame(&[]);
         assert_eq!(scale, 75);
         for (path, width, _) in drawing.paths {
@@ -692,5 +706,14 @@ mod tests {
         let doc = String::from_utf8(pdf(&Project::default())).unwrap();
         assert!(doc.contains("Empty level") && doc.contains("SHEET 1 OF 1"));
         assert!(!doc.contains("NaN"));
+    }
+
+    #[test]
+    fn saved_sections_include_layers_but_exteriors_do_not() {
+        let p = Project::load(std::path::Path::new("examples/compound-sections.json")).unwrap();
+        let saved = String::from_utf8(sections(&p)).unwrap();
+        let exterior = String::from_utf8(elevations(&p)).unwrap();
+        assert_eq!(saved.matches("0.24 0.48 0.51 rg").count(), 8);
+        assert!(!exterior.contains("0.24 0.48 0.51 rg"));
     }
 }

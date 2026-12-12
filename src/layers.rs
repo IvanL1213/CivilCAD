@@ -1,3 +1,4 @@
+mod assembly;
 mod material;
 use crate::model::{Opening, Property};
 use crate::viewport::Viewport;
@@ -32,6 +33,7 @@ pub struct Layers {
     material_menu: Option<(u64, usize, Option<usize>)>,
     material_form: Option<material::Form>,
     takeoff: bool,
+    assembly: Option<u64>,
     type_menu: Option<u64>,
     type_input: Option<(Option<usize>, Entity<InputState>)>,
     naming: Option<(usize, Entity<InputState>)>,
@@ -109,6 +111,7 @@ impl Layers {
             material_menu: None,
             material_form: None,
             takeoff: false,
+            assembly: None,
             type_menu: None,
             type_input: None,
             tag_editor: None,
@@ -1096,7 +1099,9 @@ impl Render for Layers {
                 }
             }
             if let Some(k) = kind {
-                panel = panel.child(self.material_picker(k, id, cx));
+                panel = panel
+                    .child(self.material_picker(k, id, cx))
+                    .child(self.assembly(k, id, cx));
             }
             let mut modify = div().flex().gap_1().py_1();
             for (key, label) in [("m", "Move"), ("c", "Copy"), ("r", "Resize")] {
@@ -1172,23 +1177,31 @@ impl Render for Layers {
                     if count == 1 { "" } else { "s" }
                 ));
             }
-            for (label, value, step) in [("Width", w.width, 50), ("Height", w.height, 100)] {
+            let core = kind.map_or(w.width, |k| p.project.wall_types[k].core());
+            let extra = w.width - core;
+            for (label, value, step) in [("Width", core, 50), ("Height", w.height, 100)] {
                 if label == "Height" && w.to_next {
                     panel = panel.child(row("To next level", format!("{} mm", w.height)));
                     continue;
                 }
-                let mut controls = div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .py_1()
-                    .child(label);
+                let mut controls = div().flex().items_center().justify_between().py_1().child(
+                    if label == "Width" && extra > 0 {
+                        "Core"
+                    } else {
+                        label
+                    },
+                );
                 for (sign, delta) in [("−", -step), ("+", step)] {
                     if delta > 0 {
                         controls = controls.child(format!("{value} mm"));
                     }
                     controls = controls.child(
                         Button::new(format!("{label}{sign}"))
+                            .disabled(
+                                label == "Width"
+                                    && ((delta < 0 && core <= 50)
+                                        || (delta > 0 && w.width >= 1000)),
+                            )
                             .small()
                             .label(sign)
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -1197,8 +1210,9 @@ impl Render for Layers {
                                         if let Some(i) = p.selected {
                                             let w = &mut p.project.levels[p.level].walls[i];
                                             if label == "Width" {
-                                                let width =
-                                                    (w.width as i32 + delta).clamp(50, 1000) as u16;
+                                                let width = (w.width as i32 + delta)
+                                                    .clamp(50 + i32::from(extra), 1000)
+                                                    as u16;
                                                 p.project.set_width(p.level, i, width);
                                             } else {
                                                 w.height = (w.height as i32 + delta)

@@ -321,20 +321,18 @@ impl Wall {
     }
     /// Counterclockwise footprint in metres of a span along this wall.
     pub fn footprint(&self, start: f32, end: f32) -> [[f32; 2]; 4] {
-        let [x, y] = self.unit();
         let half = self.width as f32 / 2000.;
+        self.layer_footprint(start, end, -half, half)
+    }
+    pub fn layer_footprint(&self, start: f32, end: f32, low: f32, high: f32) -> [[f32; 2]; 4] {
+        let [x, y] = self.unit();
         let at = |t: f32, d: f32| {
             [
                 self.a[0] as f32 / 10. + x * t - y * d,
                 self.a[1] as f32 / 10. + y * t + x * d,
             ]
         };
-        [
-            at(start, -half),
-            at(end, -half),
-            at(end, half),
-            at(start, half),
-        ]
+        [at(start, low), at(end, low), at(end, high), at(start, high)]
     }
     pub fn minimum_height(&self) -> i32 {
         self.inserts
@@ -641,6 +639,8 @@ pub struct SavedSection {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WallType {
     #[serde(default)]
+    pub layers: Vec<crate::compound::Layer>,
+    #[serde(default)]
     pub material: Option<usize>,
     pub name: String,
     pub width: u16,
@@ -664,7 +664,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 11,
+            version: 12,
             materials: vec![],
             wall_types: vec![],
             grids: vec![],
@@ -701,6 +701,7 @@ impl Project {
         let w = &mut self.levels[level].walls[wall];
         w.wall_type = Some(self.wall_types.len());
         self.wall_types.push(WallType {
+            layers: vec![],
             material: None,
             name,
             width: w.width,
@@ -728,15 +729,12 @@ impl Project {
         }
         let w = &mut self.levels[level].walls[wall];
         if let Some(kind) = w.wall_type {
-            self.wall_types[kind].width = width;
-            for instance in self
-                .levels
-                .iter_mut()
-                .flat_map(|l| &mut l.walls)
-                .filter(|w| w.wall_type == Some(kind))
-            {
-                instance.width = width;
+            let t = &self.wall_types[kind];
+            if width < t.width - t.core() + 50 {
+                return;
             }
+            self.wall_types[kind].width = width;
+            self.sync_width(kind);
         } else {
             w.width = width;
         }
@@ -1036,9 +1034,9 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3..=11 => {
+            3..=12 => {
                 let mut p: Self = serde_json::from_slice(bytes)?;
-                p.version = 11;
+                p.version = 12;
                 p
             }
             _ => return Err(invalid()),
@@ -1048,7 +1046,9 @@ impl Project {
         let mut positions = std::collections::HashSet::new();
         if !project.valid_materials()
             || !project.wall_types.iter().enumerate().all(|(i, t)| {
-                (50..=1000).contains(&t.width) && project.check_type_name(Some(i), &t.name).is_ok()
+                t.valid_layers(project.materials.len())
+                    && (50..=1000).contains(&t.width)
+                    && project.check_type_name(Some(i), &t.name).is_ok()
             })
             || !crate::grids::valid(&project.grids)
             || !project.sections.iter().all(|s| {
@@ -1208,10 +1208,10 @@ impl Plan {
         let Some(keep) = self.selected else {
             return;
         };
-        let floor = &mut self.project.levels[self.level];
-        let Ok(joined) = floor.joined_wall(keep, remove) else {
+        let Ok(joined) = self.project.join_preview(self.level, keep, remove) else {
             return;
         };
+        let floor = &mut self.project.levels[self.level];
         let other = &floor.walls[remove];
         for anchor in floor.dimensions.iter_mut().flat_map(|d| &mut d.anchors) {
             if let Anchor::Endpoint { wall, end } = anchor
@@ -1342,7 +1342,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 11);
+        assert_eq!(p.version, 12);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -1469,7 +1469,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 11);
+        assert_eq!(p.version, 12);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -1793,7 +1793,7 @@ fn diagonal_walls_preserve_station_and_dimensions() {
 #[test]
 fn slab_follows_boundaries_and_level_copy() {
     let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
-    assert_eq!(project.version, 11);
+    assert_eq!(project.version, 12);
     assert!(
         project
             .slab_schedule()
