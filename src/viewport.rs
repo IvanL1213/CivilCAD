@@ -67,18 +67,28 @@ enum Tool {
     Measure,
     Grid(bool, Option<Grid>),
 }
+#[derive(Clone, Copy)]
+enum Navigation {
+    Pan(Point),
+    Orbit {
+        start: crate::axon::Orientation,
+        pivot: [f32; 3],
+        anchor: Point,
+    },
+}
 pub struct Viewport {
     ui: ribbon::Ribbon,
     camera: Camera,
     plan_camera: Option<Camera>,
-    turns: u8,
+    orientation: crate::axon::Orientation,
+    orbit_target: Option<(usize, [f32; 3])>,
     isolate_floor: bool,
     pub direction: Option<Direction>,
     pub cut: Option<Section>,
     elevation_cache: std::cell::RefCell<Option<(Project, Rc<Elevation>)>>,
     bounds: Cell<Bounds>,
     cursor: Option<Point>,
-    drag: Option<Point>,
+    drag: Option<Navigation>,
     space_held: bool,
     ortho: bool,
     snaps: bool,
@@ -153,7 +163,8 @@ impl Viewport {
             ui: Default::default(),
             camera: Camera::default(),
             plan_camera: None,
-            turns: 0,
+            orientation: Default::default(),
+            orbit_target: None,
             isolate_floor: false,
             direction: None,
             cut: None,
@@ -340,9 +351,36 @@ impl Viewport {
             offset: point(-(lo[0] + hi[0]) as f32, (lo[1] + hi[1]) as f32) * (scale / 2.),
         };
     }
+    fn begin_orbit(&mut self) {
+        let view = self.axon_view();
+        let pivot = self
+            .orbit_target
+            .filter(|(level, _)| view.only.is_none_or(|i| i == *level))
+            .map(|(_, p)| p)
+            .unwrap_or_else(|| crate::axon::model_center(&self.editor.plan.project, view.only));
+        self.drag = Some(Navigation::Orbit {
+            start: self.orientation,
+            pivot,
+            anchor: self.camera.offset + self.orientation.screen(pivot) * self.camera.scale,
+        });
+    }
+    fn navigate(&mut self, dx: f32, dy: f32) {
+        match self.drag {
+            Some(Navigation::Pan(start)) => self.camera.offset = start + point(dx, dy),
+            Some(Navigation::Orbit {
+                start,
+                pivot,
+                anchor,
+            }) => {
+                self.orientation = start.orbit(dx, dy);
+                self.camera.offset = anchor - self.orientation.screen(pivot) * self.camera.scale;
+            }
+            None => {}
+        }
+    }
     fn axon_view(&self) -> crate::axon::View {
         crate::axon::View {
-            turns: self.turns,
+            orientation: self.orientation,
             only: self.isolate_floor.then_some(self.editor.plan.level),
         }
     }
@@ -387,6 +425,8 @@ impl Viewport {
         };
     }
     pub fn cancel(&mut self) {
+        self.drag = None;
+        self.orbit_target = None;
         self.direction = None;
         self.cut = None;
         *self.elevation_cache.borrow_mut() = None;
@@ -927,8 +967,11 @@ impl Viewport {
             "3" => {
                 let next =
                     self.tool != Tool::Preview || self.direction.is_some() || self.cut.is_some();
+                let p = &self.editor.plan;
+                let target = crate::axon::selection_center(p).map(|center| (p.level, center));
                 self.cancel();
                 if next {
+                    self.orbit_target = target;
                     self.plan_camera = Some(self.camera);
                     self.tool = Tool::Preview;
                     self.fit_preview();
@@ -1323,15 +1366,7 @@ impl Viewport {
         } else if let Some(direction) = self.direction {
             format!("{} elevation   ·   Esc for plan", direction.name())
         } else if self.tool == Tool::Preview {
-            format!(
-                "3D from {}   ·   {}   ·   Esc for plan",
-                ["SE", "SW", "NW", "NE"][self.turns as usize],
-                if self.isolate_floor {
-                    "Active level only"
-                } else {
-                    "Active level highlighted"
-                }
-            )
+            "Drag to orbit   ·   Middle drag to pan   ·   Esc for plan".into()
         } else if matches!(self.tool, Tool::Move | Tool::Copy) {
             format!(
                 "{}   ·   Place start point   ·   Esc to cancel",

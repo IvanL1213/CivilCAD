@@ -300,9 +300,9 @@ fn orbit_and_isolation_follow_active_floor_without_changing_model() {
     press(&mut rt, "tab-View");
     press(&mut rt, "cmd-3");
     pick(&mut rt, "orbit", 1);
-    assert_eq!(rt.state.turns, 1);
+    assert_eq!(rt.state.orientation.preset(), Some(1));
     pick(&mut rt, "orbit", 0);
-    assert_eq!(rt.state.turns, 0);
+    assert_eq!(rt.state.orientation.preset(), Some(0));
     press(&mut rt, "isolate-level");
     assert!(rt.state.isolate_floor);
     assert!(crate::axon::extents(&before, rt.state.axon_view()).is_some());
@@ -555,4 +555,45 @@ fn compact_window_keeps_status_and_presets_accessible() {
     assert_eq!(rt.state.column_defaults.depth, 600);
     assert_eq!(rt.state.column_defaults.width, 300);
     assert_eq!(rt.state.editor.plan.project.levels[0].columns.len(), 6);
+}
+
+#[test]
+fn orbit_keeps_selected_column_fixed_and_middle_drag_pans() {
+    let mut rt = workspace("examples/frame.json");
+    rt.state.editor.plan.column = Some(0);
+    let before = rt.state.editor.plan.project.clone();
+    press(&mut rt, "cmd-3");
+    let pivot = [-5., -3., 1.8];
+    let screen = |v: &Viewport| v.camera.offset + v.orientation.screen(pivot) * v.camera.scale;
+    let anchor = screen(&rt.state);
+    let scale = rt.state.camera.scale;
+    let (x, y) = rt.find("drawing").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 60., y + 20.);
+    rt.frame(0.02);
+    assert!(rt.state.orientation.preset().is_none());
+    assert!((screen(&rt.state) - anchor).length() < 0.001);
+    rt.pointer_up(x + 60., y + 20.);
+    rt.frame(0.02);
+    let rotated = rt.state.orientation;
+    for shift in [false, true] {
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods {
+            shift,
+            ..Default::default()
+        }));
+        rt.button_down(x, y, PointerButton::Middle);
+        rt.physical_input(rune::PhysicalInput::Modifiers(Default::default()));
+        rt.pointer_move(x + 30., y - 10.);
+        rt.button_up(x + 30., y - 10., PointerButton::Middle);
+        rt.frame(0.02);
+        assert_eq!(rotated != rt.state.orientation, shift);
+        assert!((screen(&rt.state) - anchor - point(30., -10.)).length() < 0.001);
+        assert_eq!(rt.state.camera.scale, scale);
+    }
+    pick(&mut rt, "orbit", 2);
+    assert_eq!(rt.state.orientation.preset(), Some(2));
+    key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.camera.scale, INITIAL_SCALE);
+    assert!(rt.state.editor.plan.project == before);
 }

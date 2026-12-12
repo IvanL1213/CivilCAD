@@ -90,10 +90,10 @@ pub(super) fn status_controls(v: &Viewport) -> El {
                 picker(
                     "orbit",
                     ["SE", "SW", "NW", "NE"].map(String::from).to_vec(),
-                    Some(v.turns as usize),
-                    "Corner",
+                    v.orientation.preset(),
+                    "Custom",
                     |s, i| {
-                        s.turns = i as u8;
+                        s.orientation = crate::axon::Orientation::corner(i);
                         s.fit_preview()
                     },
                 )

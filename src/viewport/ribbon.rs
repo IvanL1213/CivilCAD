@@ -501,8 +501,16 @@ fn interactive(canvas: El) -> El {
             match d.phase {
                 Phase::Down => {
                     tx.focus("drawing", false);
-                    if v.space_held || tx.button() == PointerButton::Middle {
-                        v.drag = Some(v.camera.offset)
+                    let middle = tx.button() == PointerButton::Middle;
+                    if v.tool == Tool::Preview
+                        && v.direction.is_none()
+                        && v.cut.is_none()
+                        && !v.space_held
+                        && (!middle || d.press_mods().shift)
+                    {
+                        v.begin_orbit()
+                    } else if v.space_held || middle {
+                        v.drag = Some(Navigation::Pan(v.camera.offset))
                     } else {
                         // Keep hit testing and the visible canvas in sync when Properties opens.
                         tx.instant();
@@ -510,9 +518,7 @@ fn interactive(canvas: El) -> El {
                     }
                 }
                 Phase::Move | Phase::Up => {
-                    if let Some(start) = v.drag {
-                        v.camera.offset = start + point(d.dx, d.dy)
-                    }
+                    v.navigate(d.dx, d.dy);
                     if d.phase == Phase::Up {
                         v.drag = None
                     }

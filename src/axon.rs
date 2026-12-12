@@ -1,10 +1,63 @@
-//! Orthographic preview with four viewing directions.
+//! Orthographic preview with continuous orbit and four isometric presets.
 mod visibility;
 use crate::drawing::*;
 use crate::model::Project;
 
-fn project([x, y, z]: [f32; 3]) -> [f32; 2] {
-    [(x + y) * 0.8660254, (x - y) * 0.5 - z]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Orientation {
+    yaw: f32,
+    pitch: f32,
+}
+impl Default for Orientation {
+    fn default() -> Self {
+        Self::corner(0)
+    }
+}
+impl Orientation {
+    const ISO: f32 = 35.26439;
+    pub fn corner(i: usize) -> Self {
+        Self {
+            yaw: (i % 4) as f32 * 90.,
+            pitch: Self::ISO,
+        }
+    }
+    pub fn preset(self) -> Option<usize> {
+        (0..4).find(|&i| self == Self::corner(i))
+    }
+    pub fn orbit(self, dx: f32, dy: f32) -> Self {
+        // One full turn per 900 points. Keep the camera above the slab.
+        Self {
+            yaw: (self.yaw + dx * 0.4).rem_euclid(360.),
+            pitch: (self.pitch + dy * 0.4).clamp(1., 89.),
+        }
+    }
+    fn rotate(self, [x, y]: [f32; 2]) -> [f32; 2] {
+        match self.yaw {
+            0. => [x, y],
+            90. => [-y, x],
+            180. => [-x, -y],
+            270. => [y, -x],
+            _ => {
+                let (s, c) = self.yaw.to_radians().sin_cos();
+                [x * c - y * s, x * s + y * c]
+            }
+        }
+    }
+    fn project(self, [x, y, z]: [f32; 3]) -> [f32; 2] {
+        // Preserve the original isometric scale at the preset pitch.
+        let (depth, vertical) = if self.pitch == Self::ISO {
+            (0.5, 1.)
+        } else {
+            let (s, c) = self.pitch.to_radians().sin_cos();
+            (0.8660254 * s, 1.5_f32.sqrt() * c)
+        };
+        [(x + y) * 0.8660254, (x - y) * depth - z * vertical]
+    }
+    pub fn screen(self, [x, y, z]: [f32; 3]) -> Point {
+        let [x, y] = self.rotate([x, y]);
+        let [u, v] = self.project([x, y, z]);
+        point(u, v)
+    }
 }
 
 type Solid = (usize, [[f32; 3]; 7]);
@@ -35,17 +88,12 @@ fn push_solid(solids: &mut Vec<Solid>, level: usize, corners: [[f32; 2]; 4], z: 
 
 #[derive(Default, Clone, Copy)]
 pub struct View {
-    pub turns: u8,
+    pub orientation: Orientation,
     pub only: Option<usize>,
 }
 impl View {
-    fn rotate(self, [x, y]: [f32; 2]) -> [f32; 2] {
-        match self.turns % 4 {
-            0 => [x, y],
-            1 => [-y, x],
-            2 => [-x, -y],
-            _ => [y, -x],
-        }
+    fn rotate(self, p: [f32; 2]) -> [f32; 2] {
+        self.orientation.rotate(p)
     }
     fn visible(self, level: usize) -> bool {
         self.only.is_none_or(|i| i == level)
@@ -98,12 +146,65 @@ fn solids(building: &Project, view: View) -> Vec<Solid> {
     solids
 }
 
+pub fn model_center(building: &Project, only: Option<usize>) -> [f32; 3] {
+    let mut lo = glam::Vec3::splat(f32::INFINITY);
+    let mut hi = -lo;
+    for (_, vertices) in solids(
+        building,
+        View {
+            only,
+            ..View::default()
+        },
+    ) {
+        for v in vertices {
+            lo = lo.min(v.into());
+            hi = hi.max(v.into());
+        }
+    }
+    if !lo.is_finite() {
+        return [0.; 3];
+    }
+    for (i, l) in building.levels.iter().enumerate() {
+        if only.is_none_or(|level| level == i)
+            && let Some(s) = &l.slab
+        {
+            lo.z = lo.z.min(l.metres() - s.thickness_mm as f32 / 1000.);
+        }
+    }
+    ((lo + hi) * 0.5).to_array()
+}
+
+pub fn selection_center(plan: &crate::model::Plan) -> Option<[f32; 3]> {
+    let l = plan.project.levels.get(plan.level)?;
+    let center = |a: crate::model::XY, b: crate::model::XY, h: f32| {
+        [
+            (a[0] as f32 + b[0] as f32) / 20.,
+            (a[1] as f32 + b[1] as f32) / 20.,
+            l.metres() + h,
+        ]
+    };
+    if let Some(i) = plan.column {
+        let c = l.columns.get(i)?;
+        Some(center(c.center, c.center, c.height as f32 / 2000.))
+    } else if let Some(i) = plan.beam {
+        let span = l.beams.get(i)?.span(l)?;
+        let [bottom, top] = span.heights();
+        Some(center(span.axis.a, span.axis.b, (bottom + top) / 2.))
+    } else if let Some(i) = plan.footing {
+        let pad = l.footings.get(i)?;
+        Some(center(pad.center, pad.center, pad.bottom() / 2.))
+    } else {
+        let wall = l.walls.get(plan.selected?)?;
+        Some(center(wall.a, wall.b, wall.height as f32 / 2000.))
+    }
+}
+
 /// Extents in projected metres, including wall thickness and actual level elevations.
 pub fn extents(building: &Project, view: View) -> Option<([f32; 2], [f32; 2])> {
     let mut points = solids(building, view)
         .into_iter()
         .flat_map(|(_, corners)| corners)
-        .map(project)
+        .map(|p| view.orientation.project(p))
         .chain(
             building
                 .levels
@@ -120,7 +221,7 @@ pub fn extents(building: &Project, view: View) -> Option<([f32; 2], [f32; 2])> {
                     floor.walls.iter().flat_map(move |w| {
                         [w.a, w.b].map(|[x, y]| {
                             let [x, y] = view.rotate([x as f32 / 10., y as f32 / 10.]);
-                            project([x, y, z])
+                            view.orientation.project([x, y, z])
                         })
                     })
                 }),
@@ -149,7 +250,7 @@ fn paint_slab(
     let bottom = z - slab.thickness_mm as f32 / 1000.;
     let at = |[x, y]: [f64; 2], h: f32| {
         let [x, y] = view.rotate([x as f32 / 10., y as f32 / 10.]);
-        let [u, v] = project([x, y, h]);
+        let [u, v] = view.orientation.project([x, y, h]);
         origin + point(u * scale, v * scale)
     };
     let rooms = crate::rooms::detect(&floor.walls);
@@ -205,7 +306,7 @@ pub fn paint(
                 .vertices
                 .into_iter()
                 .map(|v| {
-                    let [u, w] = project(v.as_vec3().to_array());
+                    let [u, w] = view.orientation.project(v.as_vec3().to_array());
                     (origin + point(u, w) * scale).to_array()
                 })
                 .collect();
@@ -219,8 +320,8 @@ pub fn paint(
 }
 #[test]
 fn axes() {
-    assert_eq!(project([0., 0., 3.]), [0., -3.]);
-    assert_eq!(project([1., -1., 0.]), [0., 1.]);
+    assert_eq!(Orientation::default().project([0., 0., 3.]), [0., -3.]);
+    assert_eq!(Orientation::default().project([1., -1., 0.]), [0., 1.]);
 }
 
 #[test]
@@ -255,4 +356,29 @@ fn angled_model_extents_and_openings() {
         .map(|w| w.net_volume())
         .sum::<f32>();
     assert!((total - 27.030).abs() < 0.001);
+}
+
+#[test]
+fn orbit_bounds_contain_all_frame_vertices_at_extreme_pitches() {
+    let project = Project::load(std::path::Path::new("examples/frame.json")).unwrap();
+    let center = model_center(&project, None);
+    assert_eq!(center, [0., 0., 1.8]);
+    for dx in [-970., -112.5, 0., 67., 112.5, 870.] {
+        for dy in [-500., 0., 500.] {
+            let orientation = Orientation::default().orbit(dx, dy);
+            let view = View {
+                orientation,
+                only: None,
+            };
+            let (lo, hi) = extents(&project, view).unwrap();
+            for (_, points) in solids(&project, View::default()) {
+                for p in points {
+                    let projected = orientation.screen(p).to_array();
+                    for k in 0..2 {
+                        assert!(projected[k] >= lo[k] - 0.001 && projected[k] <= hi[k] + 0.001);
+                    }
+                }
+            }
+        }
+    }
 }
