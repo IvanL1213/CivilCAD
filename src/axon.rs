@@ -1,4 +1,5 @@
 //! Orthographic preview with four viewing directions.
+mod visibility;
 use crate::drawing::*;
 use crate::model::Project;
 
@@ -6,7 +7,7 @@ fn project([x, y, z]: [f32; 3]) -> [f32; 2] {
     [(x + y) * 0.8660254, (x - y) * 0.5 - z]
 }
 
-type Solid = (f32, usize, [[f32; 3]; 7]);
+type Solid = (usize, [[f32; 3]; 7]);
 
 fn push_solid(solids: &mut Vec<Solid>, level: usize, corners: [[f32; 2]; 4], z: f32, top: f32) {
     // Both visible sides meet at the vertex nearest the viewer.
@@ -19,7 +20,6 @@ fn push_solid(solids: &mut Vec<Solid>, level: usize, corners: [[f32; 2]; 4], z: 
         [x, y, h]
     };
     solids.push((
-        depth(corners[0]) + depth(corners[2]) + z + top,
         level,
         [
             vertex(3, z),
@@ -102,7 +102,7 @@ fn solids(building: &Project, view: View) -> Vec<Solid> {
 pub fn extents(building: &Project, view: View) -> Option<([f32; 2], [f32; 2])> {
     let mut points = solids(building, view)
         .into_iter()
-        .flat_map(|(_, _, corners)| corners)
+        .flat_map(|(_, corners)| corners)
         .map(project)
         .chain(
             building
@@ -184,41 +184,36 @@ pub fn paint(
     active: usize,
     view: View,
 ) {
-    let mut solids = solids(building, view);
-    solids.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.total_cmp(&b.0)));
-    let mut last = None;
-    for (_, level, corners) in solids {
-        if last != Some(level) {
-            paint_slab(
-                window,
-                &building.levels[level],
-                origin,
-                scale,
-                level == active,
-                view,
-            );
-            last = Some(level);
-        }
-        let pts = corners.map(|p| {
-            let [u, v] = project(p);
-            origin + point(u * scale, v * scale)
-        });
+    let solids = solids(building, view);
+    for group in solids.chunk_by(|a, b| a.0 == b.0) {
+        let level = group[0].0;
+        paint_slab(
+            window,
+            &building.levels[level],
+            origin,
+            scale,
+            level == active,
+            view,
+        );
         let palette = if level == active {
             [0xbbbbbb, 0x888888, 0xffffff]
         } else {
             [0x707070, 0x494949, 0xaaaaaa]
         };
-        for ([a, b, c, d], color) in [[0, 1, 4, 3], [1, 2, 5, 4], [3, 4, 5, 6]]
-            .into_iter()
-            .zip(palette)
-        {
-            let mut path = rune::shape::Path::new();
-            path = path.move_to((pts[a]).to_array());
-            for i in [b, c, d] {
-                path = path.line_to((pts[i]).to_array());
-            }
-            path = path.close();
-            window.path(path, None, rgb(color));
+        for face in visibility::ordered(group) {
+            let points: Vec<_> = face
+                .vertices
+                .into_iter()
+                .map(|v| {
+                    let [u, w] = project(v.as_vec3().to_array());
+                    (origin + point(u, w) * scale).to_array()
+                })
+                .collect();
+            window.path(
+                rune::shape::Path::new().polygon(points),
+                None,
+                rgb(palette[face.shade]),
+            );
         }
     }
 }
