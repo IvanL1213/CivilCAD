@@ -1,0 +1,940 @@
+use serde::{Deserialize, Serialize};
+use std::{fs, io, path::Path};
+
+/// Plan coordinates in 100 mm increments.
+pub type XY = [i32; 2];
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Opening {
+    Door,
+    Window,
+}
+impl Opening {
+    pub fn width(self) -> i32 {
+        match self {
+            Self::Door => 900,
+            Self::Window => 1200,
+        }
+    }
+    pub fn sill(self) -> i32 {
+        match self {
+            Self::Door => 0,
+            Self::Window => 900,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Insert {
+    pub id: u64,
+    pub kind: Opening,
+    /// Centre measured in millimetres from the wall's first endpoint.
+    pub offset: i32,
+    pub width: i32,
+    pub height: i32,
+    pub sill: i32,
+    #[serde(default)]
+    pub hinge_at_end: bool,
+    #[serde(default)]
+    pub swing_left: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Property {
+    Offset,
+    Width,
+    Height,
+    Sill,
+}
+impl Insert {
+    pub fn new(id: u64, kind: Opening, offset: i32) -> Self {
+        Self {
+            id,
+            kind,
+            offset,
+            width: kind.width(),
+            height: 2100 - kind.sill(),
+            sill: kind.sill(),
+            hinge_at_end: false,
+            swing_left: false,
+        }
+    }
+    pub fn changed(&self, field: Property, delta: i32) -> Self {
+        let mut result = self.clone();
+        let target = match field {
+            Property::Offset => &mut result.offset,
+            Property::Width => &mut result.width,
+            Property::Height => &mut result.height,
+            Property::Sill => &mut result.sill,
+        };
+        *target += delta;
+        result
+    }
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Wall {
+    pub id: u64,
+    pub a: XY,
+    pub b: XY,
+    pub width: u16,
+    pub height: u16,
+    pub inserts: Vec<Insert>,
+    #[serde(default)]
+    pub to_next: bool,
+}
+impl Wall {
+    pub fn between(a: XY, mut b: XY) -> Option<Self> {
+        if a[0].abs_diff(b[0]) >= a[1].abs_diff(b[1]) {
+            b[1] = a[1]
+        } else {
+            b[0] = a[0]
+        }
+        (a != b).then_some(Self {
+            a,
+            b,
+            width: 200,
+            height: 3000,
+            id: 0,
+            inserts: vec![],
+            to_next: false,
+        })
+    }
+    pub fn relocated(&self, a: XY) -> Option<Self> {
+        let b = [self.b[0] + a[0] - self.a[0], self.b[1] + a[1] - self.a[1]];
+        let moved = Self {
+            a,
+            b,
+            ..self.clone()
+        };
+        moved.valid().then_some(moved)
+    }
+    pub fn resized(&self, point: XY) -> Option<Self> {
+        let axis = usize::from(self.a[0] == self.b[0]);
+        let mut b = self.b;
+        b[axis] = point[axis];
+        let resized = Self { b, ..self.clone() };
+        resized.valid().then_some(resized)
+    }
+    pub fn length(&self) -> f32 {
+        (self.a[0].abs_diff(self.b[0]) + self.a[1].abs_diff(self.b[1])) as f32 / 10.
+    }
+    pub fn volume(&self) -> f32 {
+        self.length() * self.width as f32 * self.height as f32 / 1e6
+    }
+    fn length_mm(&self) -> i32 {
+        (self.a[0].abs_diff(self.b[0]) + self.a[1].abs_diff(self.b[1])) as i32 * 100
+    }
+    pub fn offset_at(&self, point: XY) -> i32 {
+        let axis = usize::from(self.a[0] == self.b[0]);
+        (point[axis] - self.a[axis]) * (self.b[axis] - self.a[axis]).signum() * 100
+    }
+    pub fn minimum_height(&self) -> i32 {
+        self.inserts
+            .iter()
+            .map(|o| o.sill + o.height + 100)
+            .max()
+            .unwrap_or(100)
+    }
+    pub fn fits(&self, o: &Insert) -> bool {
+        (100..=20000).contains(&o.width)
+            && o.width % 2 == 0
+            && (100..=20000).contains(&o.height)
+            && (0..=20000).contains(&o.sill)
+            && (o.kind != Opening::Door || o.sill == 0)
+            && (o.kind == Opening::Door || !(o.swing_left || o.hinge_at_end))
+            && o.height + o.sill + 100 <= self.height as i32
+            && o.offset > o.width / 2
+            && o.offset < self.length_mm() - o.width / 2
+            && self.inserts.iter().all(|other| {
+                other.id == o.id
+                    || i64::from(other.offset.abs_diff(o.offset)) * 2
+                        > i64::from(other.width) + i64::from(o.width)
+            })
+    }
+    pub fn adjust(&mut self, id: u64, field: Property, delta: i32) {
+        if let Some(i) = self.inserts.iter().position(|o| o.id == id) {
+            let updated = self.inserts[i].changed(field, delta);
+            if self.fits(&updated) {
+                self.inserts[i] = updated;
+            }
+        }
+    }
+    pub fn net_volume(&self) -> f32 {
+        self.volume()
+            - self
+                .inserts
+                .iter()
+                .map(|o| o.width as f32 * o.height as f32 * self.width as f32 / 1e9)
+                .sum::<f32>()
+    }
+    /// Rectangles measured from the minimum plan coordinate for axon rendering.
+    pub fn sections(&self) -> Vec<[f32; 4]> {
+        let mut parts = vec![];
+        let h = self.height as f32 / 1000.;
+        let mut last = 0.;
+        let mut cuts = self
+            .inserts
+            .iter()
+            .map(|o| {
+                let center = if self.a > self.b {
+                    self.length_mm() - o.offset
+                } else {
+                    o.offset
+                };
+                let half = o.width / 2;
+                (center - half, center + half, o.sill, o.sill + o.height)
+            })
+            .collect::<Vec<_>>();
+        cuts.sort_unstable();
+        for (left, right, sill, head) in cuts {
+            let a = left as f32 / 1000.;
+            let b = right as f32 / 1000.;
+            parts.push([last, a, 0., h]);
+            parts.push([a, b, head as f32 / 1000., h]);
+            if sill > 0 {
+                parts.push([a, b, 0., sill as f32 / 1000.]);
+            }
+            last = b;
+        }
+        parts.push([last, self.length(), 0., h]);
+        parts
+    }
+    pub fn distance(&self, p: [f32; 2]) -> f32 {
+        let delta = |i: usize| {
+            let a = self.a[i] as f32;
+            let b = self.b[i] as f32;
+            p[i] - p[i].clamp(a.min(b), a.max(b))
+        };
+        delta(0).hypot(delta(1))
+    }
+    fn valid(&self) -> bool {
+        self.a
+            .into_iter()
+            .chain(self.b)
+            .all(|x| x.unsigned_abs() <= 100000)
+            && ((self.a[0] == self.b[0]) ^ (self.a[1] == self.b[1]))
+            && (50..=1000).contains(&self.width)
+            && (100..=20000).contains(&self.height)
+            && self.inserts.iter().all(|o| self.fits(o))
+    }
+}
+const FLOOR_STEP: i32 = 3000;
+const MAX_Z: i32 = 10_000_000;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Level {
+    pub elevation_mm: i32,
+    pub walls: Vec<Wall>,
+}
+impl Level {
+    fn empty(elevation_mm: i32) -> Self {
+        Self {
+            elevation_mm,
+            walls: vec![],
+        }
+    }
+    pub fn metres(&self) -> f32 {
+        self.elevation_mm as f32 / 1000.
+    }
+    pub fn label(&self) -> String {
+        format!("{:+.2} m", self.metres())
+    }
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Project {
+    version: u8,
+    next_id: u64,
+    pub levels: Vec<Level>,
+}
+impl Default for Project {
+    fn default() -> Self {
+        Self {
+            version: 3,
+            next_id: 1,
+            levels: vec![Level::empty(0)],
+        }
+    }
+}
+impl Project {
+    fn gap(&self, i: usize) -> Option<i32> {
+        self.levels
+            .get(i + 1)?
+            .elevation_mm
+            .checked_sub(self.levels[i].elevation_mm)
+    }
+    pub fn can_link(&self, i: usize, index: Option<usize>) -> bool {
+        self.gap(i).is_some_and(|gap| {
+            self.levels[i]
+                .walls
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| index.is_none_or(|k| k == *j))
+                .all(|(_, w)| (w.minimum_height()..=20000).contains(&gap))
+        })
+    }
+    pub fn link(&mut self, i: usize, index: Option<usize>, enabled: bool) {
+        if enabled && !self.can_link(i, index) {
+            return;
+        }
+        let gap = self.gap(i);
+        for (j, w) in self.levels[i].walls.iter_mut().enumerate() {
+            if index.is_none_or(|k| k == j) {
+                w.to_next = enabled;
+                if enabled {
+                    w.height = gap.unwrap() as u16;
+                }
+            }
+        }
+    }
+    pub fn accepts_elevation(&self, i: usize, z: i32) -> bool {
+        if !(-MAX_Z..=MAX_Z).contains(&z) || z % 100 != 0 {
+            return false;
+        }
+        let fits = |level: &Level, base: i32, top: i32| {
+            top.checked_sub(base).is_some_and(|gap| {
+                gap > 0
+                    && level
+                        .walls
+                        .iter()
+                        .filter(|w| w.to_next)
+                        .all(|w| (w.minimum_height()..=20000).contains(&gap))
+            })
+        };
+        (i == 0 || fits(&self.levels[i - 1], self.levels[i - 1].elevation_mm, z))
+            && self
+                .levels
+                .get(i + 1)
+                .is_none_or(|above| fits(&self.levels[i], z, above.elevation_mm))
+    }
+    pub fn shift(&mut self, i: usize, delta: i32) {
+        if let Some(z) = self.levels[i].elevation_mm.checked_add(delta)
+            && self.accepts_elevation(i, z)
+        {
+            self.levels[i].elevation_mm = z;
+            for j in i.saturating_sub(1)..=i {
+                if let Some(gap) = self.gap(j) {
+                    for w in self.levels[j].walls.iter_mut().filter(|w| w.to_next) {
+                        w.height = gap as u16;
+                    }
+                }
+            }
+        }
+    }
+    pub fn can_remove(&self, i: usize) -> bool {
+        self.levels.len() > 1
+            && self.levels[i].walls.is_empty()
+            && (i == 0 || self.levels[i - 1].walls.iter().all(|w| !w.to_next))
+    }
+    pub fn can_add_level(&self) -> bool {
+        self.levels
+            .last()
+            .is_some_and(|l| l.elevation_mm <= MAX_Z - FLOOR_STEP)
+    }
+    fn legacy_levels(count: usize) -> io::Result<Vec<Level>> {
+        if count > 1 + (MAX_Z / FLOOR_STEP) as usize {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Too many levels",
+            ));
+        }
+        Ok((0..count)
+            .map(|i| Level::empty(i as i32 * FLOOR_STEP))
+            .collect())
+    }
+
+    pub fn append_wall(&mut self, level: usize, mut wall: Wall) {
+        wall.id = self.next_id;
+        self.next_id += 1;
+        for o in &mut wall.inserts {
+            o.id = self.next_id;
+            self.next_id += 1;
+        }
+        self.levels[level].walls.push(wall);
+    }
+    pub fn place(&mut self, level: usize, index: usize, kind: Opening, offset: i32) {
+        let w = &mut self.levels[level].walls[index];
+        let opening = Insert::new(self.next_id, kind, offset);
+        if w.fits(&opening) {
+            w.inserts.push(opening);
+            self.next_id += 1;
+        }
+    }
+    fn decode(bytes: &[u8]) -> io::Result<Self> {
+        let invalid = || {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid project or unsupported version",
+            )
+        };
+        #[derive(Deserialize)]
+        struct Header {
+            version: u8,
+        }
+        let project: Self = match serde_json::from_slice::<Header>(bytes)?.version {
+            1 => {
+                #[derive(Deserialize)]
+                struct Legacy {
+                    levels: Vec<Vec<LegacyWall>>,
+                }
+                #[derive(Deserialize)]
+                struct LegacyWall {
+                    a: XY,
+                    b: XY,
+                    width: u16,
+                    height: u16,
+                    #[serde(default)]
+                    opening: Option<String>,
+                }
+                let old: Legacy = serde_json::from_slice(bytes)?;
+                let mut p = Project {
+                    levels: Self::legacy_levels(old.levels.len())?,
+                    ..Project::default()
+                };
+                for (level, walls) in old.levels.into_iter().enumerate() {
+                    for old in walls {
+                        let mut w = Wall {
+                            id: 0,
+                            a: old.a,
+                            b: old.b,
+                            width: old.width,
+                            height: old.height,
+                            inserts: vec![],
+                            to_next: false,
+                        };
+                        if !w.valid() {
+                            return Err(invalid());
+                        }
+                        let kind = match old.opening.as_deref() {
+                            None | Some("None") => None,
+                            Some("Door") => Some(Opening::Door),
+                            Some("Window") => Some(Opening::Window),
+                            _ => return Err(invalid()),
+                        };
+                        if let Some(kind) = kind {
+                            w.inserts.push(Insert::new(0, kind, w.length_mm() / 2));
+                        }
+                        p.append_wall(level, w);
+                    }
+                }
+                p
+            }
+            2 => {
+                #[derive(Deserialize)]
+                struct V2 {
+                    next_id: u64,
+                    levels: Vec<Vec<Wall>>,
+                }
+                let old: V2 = serde_json::from_slice(bytes)?;
+                let mut levels = Self::legacy_levels(old.levels.len())?;
+                for (level, walls) in levels.iter_mut().zip(old.levels) {
+                    level.walls = walls;
+                }
+                Self {
+                    levels,
+                    next_id: old.next_id,
+                    ..Self::default()
+                }
+            }
+            3 => serde_json::from_slice(bytes)?,
+            _ => return Err(invalid()),
+        };
+        let mut ids = std::collections::HashSet::new();
+        let mut unique = |id| id > 0 && id < project.next_id && ids.insert(id);
+        if project.levels.is_empty()
+            || project.next_id == 0
+            || project.next_id > i64::MAX as u64
+            || !project
+                .levels
+                .iter()
+                .flat_map(|l| &l.walls)
+                .all(|w| unique(w.id) && w.inserts.iter().all(|o| unique(o.id)) && w.valid())
+            || !project.levels.iter().enumerate().all(|(i, l)| {
+                project.accepts_elevation(i, l.elevation_mm)
+                    && l.walls
+                        .iter()
+                        .all(|w| !w.to_next || project.gap(i) == Some(w.height as i32))
+            })
+        {
+            return Err(invalid());
+        }
+        Ok(project)
+    }
+    pub fn load(path: &Path) -> io::Result<Self> {
+        Self::decode(&fs::read(path)?)
+    }
+    pub fn opening_schedule(&self) -> String {
+        use std::fmt::Write;
+        let mut out = String::from(
+            "Level,WallID,OpeningID,Type,Offset_mm,Width_mm,Height_mm,Sill_mm,Hinge,Swing,LevelElevation_m,BottomElevation_m\n",
+        );
+        for (level, floor) in self.levels.iter().enumerate() {
+            for w in &floor.walls {
+                for o in &w.inserts {
+                    writeln!(
+                        out,
+                        "{},{},{},{:?},{},{},{},{},{},{},{},{:.3}",
+                        level + 1,
+                        w.id,
+                        o.id,
+                        o.kind,
+                        o.offset,
+                        o.width,
+                        o.height,
+                        o.sill,
+                        if o.kind == Opening::Window {
+                            ""
+                        } else if o.hinge_at_end {
+                            "End"
+                        } else {
+                            "Start"
+                        },
+                        if o.kind == Opening::Window {
+                            ""
+                        } else if o.swing_left {
+                            "Left"
+                        } else {
+                            "Right"
+                        },
+                        floor.metres(),
+                        (floor.elevation_mm + o.sill) as f64 / 1000.
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        out
+    }
+    pub fn schedule(&self) -> String {
+        use std::fmt::Write;
+        let mut out = String::from(
+            "Level,Elevation_m,WallID,Length_m,Width_mm,Height_mm,Gross_volume_m3,Openings,Net_volume_m3,TopLevel\n",
+        );
+        for (level, floor) in self.levels.iter().enumerate() {
+            for w in &floor.walls {
+                writeln!(
+                    out,
+                    "{},{},{},{:.2},{},{},{:.4},{},{:.4},{}",
+                    level + 1,
+                    floor.metres(),
+                    w.id,
+                    w.length(),
+                    w.width,
+                    w.height,
+                    w.volume(),
+                    w.inserts.len(),
+                    w.net_volume(),
+                    if w.to_next {
+                        (level + 2).to_string()
+                    } else {
+                        String::new()
+                    }
+                )
+                .unwrap();
+            }
+        }
+        out
+    }
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+        let mut file = fs::File::create_new(&temp)?;
+        let result = (|| {
+            serde_json::to_writer_pretty(&mut file, self)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temp, path)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(temp);
+        }
+        result
+    }
+}
+#[derive(Clone, Default)]
+pub struct Plan {
+    pub project: Project,
+    pub level: usize,
+    pub selected: Option<usize>,
+}
+impl Plan {
+    pub fn add_level(&mut self, copy: bool) {
+        if !self.project.can_add_level() {
+            return;
+        }
+        let top = self.project.levels.last().unwrap().elevation_mm;
+        let source = self.level;
+        self.level = self.project.levels.len();
+        self.project.levels.push(Level::empty(top + FLOOR_STEP));
+        self.selected = None;
+        if copy {
+            for mut wall in self.project.levels[source].walls.clone() {
+                wall.to_next = false;
+                self.project.append_wall(self.level, wall);
+            }
+        }
+    }
+    pub fn remove_empty_level(&mut self) {
+        if self.project.can_remove(self.level) {
+            let levels = &mut self.project.levels;
+            levels.remove(self.level);
+            self.level = self.level.min(levels.len() - 1);
+            self.selected = None;
+        }
+    }
+}
+#[derive(Default)]
+pub struct Editor {
+    pub plan: Plan,
+    undo: Vec<Plan>,
+    redo: Vec<Plan>,
+}
+impl Editor {
+    pub fn walls(&self) -> &[Wall] {
+        &self.plan.project.levels[self.plan.level].walls
+    }
+    pub fn edit(&mut self, change: impl FnOnce(&mut Plan)) {
+        let mut next = self.plan.clone();
+        // A new branch of edits must not reuse IDs from the discarded redo history.
+        if let Some(latest) = self.redo.first() {
+            next.project.next_id = next.project.next_id.max(latest.project.next_id);
+        }
+        change(&mut next);
+        if next.project.levels == self.plan.project.levels {
+            return;
+        }
+        self.redo.clear();
+        if self.undo.len() == 100 {
+            self.undo.remove(0);
+        }
+        self.undo.push(std::mem::replace(&mut self.plan, next));
+    }
+    pub fn history(&mut self, redo: bool) {
+        let (src, dst) = if redo {
+            (&mut self.redo, &mut self.undo)
+        } else {
+            (&mut self.undo, &mut self.redo)
+        };
+        if let Some(plan) = src.pop() {
+            dst.push(std::mem::replace(&mut self.plan, plan));
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn migrate_two_levels_and_preserve_ids() {
+        let mut v2: serde_json::Value =
+            serde_json::from_str(include_str!("../examples/openings.json")).unwrap();
+        assert_eq!(v2["version"], 2);
+        v2["levels"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!([]));
+        let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
+        assert_eq!(p.version, 3);
+        assert_eq!(p.levels[1].elevation_mm, 3000);
+        assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
+        assert!(p.can_remove(1));
+        assert_eq!(
+            p,
+            Project::decode(&serde_json::to_vec(&p).unwrap()).unwrap()
+        );
+    }
+    #[test]
+    fn saved_storeys_example_matches_schedules() {
+        let p = Project::decode(include_bytes!("../examples/storeys.json")).unwrap();
+        let walls = p.schedule();
+        let openings = p.opening_schedule();
+        assert_eq!(walls.lines().count(), 9);
+        assert_eq!(openings.lines().count(), 9);
+        assert!(
+            walls
+                .lines()
+                .skip(1)
+                .take(4)
+                .all(|row| row.ends_with(",2") && row.contains(",3600,"))
+        );
+        assert!(openings.lines().any(|row| row.ends_with(",3.3,4.300")));
+        let net = p.levels[0].walls.iter().map(Wall::net_volume).sum::<f32>();
+        assert!((net - 25.6).abs() < 0.0001);
+    }
+    #[test]
+    fn level_edits_and_history() {
+        let mut e = Editor::default();
+        e.plan.project = sample();
+        e.edit(|p| p.project.shift(0, -300));
+        e.edit(|p| p.add_level(true));
+        e.edit(|p| p.project.shift(1, 500));
+        let p = &e.plan.project;
+        assert_eq!(p.levels[0].label(), "-0.30 m");
+        assert_eq!(p.levels[1].label(), "+3.20 m");
+        assert_eq!(p.levels[1].walls[0].id, 4);
+        assert_eq!(p.levels[1].walls[0].inserts[1].id, 6);
+        assert!(
+            p.opening_schedule()
+                .lines()
+                .last()
+                .unwrap()
+                .ends_with(",3.2,4.100")
+        );
+        assert!(p.schedule().contains("1,-0.3,1,"));
+        assert_eq!(
+            *p,
+            Project::decode(&serde_json::to_vec(p).unwrap()).unwrap()
+        );
+        e.history(false);
+        assert_eq!(e.plan.project.levels[1].elevation_mm, 2700);
+        e.history(false);
+        assert_eq!(e.plan.level, 0);
+        e.history(true);
+        assert_eq!(e.plan.level, 1);
+        e.plan.remove_empty_level();
+        assert_eq!(e.plan.project.levels.len(), 2);
+    }
+    #[test]
+    fn linked_wall_heights_follow_both_neighbours() {
+        let mut p = Plan {
+            project: sample(),
+            ..Plan::default()
+        };
+        p.add_level(true);
+        p.add_level(false);
+        p.project.link(0, None, true);
+        p.project.link(1, Some(0), true);
+        assert!(!p.project.can_remove(2));
+        p.project.shift(1, 800);
+        assert_eq!(p.project.levels[0].walls[0].height, 3800);
+        assert_eq!(p.project.levels[1].walls[0].height, 2200);
+        assert!(p.project.schedule().lines().nth(1).unwrap().ends_with(",2"));
+        let original = p.project.clone();
+        p.project.shift(1, 100);
+        p.project.shift(0, 3800);
+        p.project.shift(2, 30000);
+        assert_eq!(p.project, original);
+        p.project.link(1, None, false);
+        p.remove_empty_level();
+        assert_eq!(p.project.levels.len(), 2);
+        assert_eq!(p.project.levels[1].walls[0].height, 2200);
+        p.level = 0;
+        p.add_level(true);
+        assert!(!p.project.levels[2].walls[0].to_next);
+        assert_eq!(
+            p.project,
+            Project::decode(&serde_json::to_vec(&p.project).unwrap()).unwrap()
+        );
+    }
+    #[test]
+    fn reject_bad_elevations_and_dangling_constraints() {
+        let mut p = Plan {
+            project: sample(),
+            ..Plan::default()
+        };
+        p.add_level(false);
+        let invalid =
+            |p: &Plan| assert!(Project::decode(&serde_json::to_vec(&p.project).unwrap()).is_err());
+        for z in [0, -100, 1, 3101, i32::MAX, i32::MIN] {
+            p.project.levels[1].elevation_mm = z;
+            invalid(&p);
+        }
+        p.project.levels[1].elevation_mm = 3100;
+        p.project.levels[0].walls[0].to_next = true;
+        invalid(&p);
+        p.project.levels.pop();
+        invalid(&p);
+    }
+    #[test]
+    fn migrate_legacy_then_roundtrip() {
+        let legacy = br#"{"version":1,"levels":[[
+            {"a":[0,0],"b":[41,0],"width":200,"height":3000,"opening":"Door"},
+            {"a":[41,0],"b":[41,30],"width":200,"height":3000}
+        ]]}"#;
+        let p = Project::decode(legacy).unwrap();
+        assert_eq!(p.version, 3);
+        assert_eq!(
+            p.levels[0].walls[0].inserts,
+            vec![Insert::new(2, Opening::Door, 2050)]
+        );
+        assert_eq!(p.levels[0].walls[1].id, 3);
+        assert_eq!(
+            Project::decode(&serde_json::to_vec(&p).unwrap()).unwrap(),
+            p
+        );
+        assert!(Project::decode(br#"{"version":3,"levels":[[]]}"#).is_err());
+    }
+
+    fn sample() -> Project {
+        let mut p = Project::default();
+        p.append_wall(0, Wall::between([0, 80], [0, 0]).unwrap());
+        p.place(0, 0, Opening::Door, 1200);
+        p.place(0, 0, Opening::Window, 5000);
+        p
+    }
+
+    #[test]
+    fn constraints_and_reversed_geometry() {
+        let mut p = sample();
+        let before = p.clone();
+        for offset in [-100, 450, 1200, 2100, 5000, 7900] {
+            p.place(0, 0, Opening::Door, offset);
+        }
+        assert_eq!(p, before);
+        let w = &mut p.levels[0].walls[0];
+        assert_eq!(w.offset_at([0, 68]), 1200);
+        assert_eq!(w.sections()[0], [0., 2.4, 0., 3.]);
+        assert!(w.resized([0, 25]).is_none());
+        w.adjust(2, Property::Sill, 100);
+        w.adjust(3, Property::Height, 900);
+        w.adjust(3, Property::Offset, -3000);
+        assert_eq!(w, &before.levels[0].walls[0]);
+        w.adjust(3, Property::Offset, 100);
+        w.adjust(3, Property::Width, 100);
+        w.adjust(3, Property::Height, 100);
+        w.adjust(3, Property::Sill, 100);
+        assert_eq!(w.minimum_height(), 2400);
+        assert_eq!(w.sections()[1], [2.25, 3.55, 2.3, 3.]);
+        let volume = w
+            .sections()
+            .iter()
+            .map(|[a, b, z, t]| (b - a) * (t - z) * 0.2)
+            .sum::<f32>();
+        assert!((volume - w.net_volume()).abs() < 0.00001);
+        assert!(
+            p.opening_schedule()
+                .contains("1,1,3,Window,5100,1300,1300,1000")
+        );
+        assert!(p.schedule().contains("1,0,1,8.00,200,3000,4.8000,2,4.0840"));
+    }
+
+    #[test]
+    fn handedness_is_persistent_and_does_not_change_quantities() {
+        let mut p = sample();
+        let schedule = p.schedule();
+        let door = &mut p.levels[0].walls[0].inserts[0];
+        door.hinge_at_end = true;
+        door.swing_left = true;
+        let loaded = Project::decode(&serde_json::to_vec(&p).unwrap()).unwrap();
+        assert_eq!(loaded, p);
+        assert_eq!(loaded.schedule(), schedule);
+        assert!(
+            loaded
+                .opening_schedule()
+                .contains("1,1,2,Door,1200,900,2100,0,End,Left")
+        );
+    }
+
+    #[test]
+    fn invalid_files_are_rejected() {
+        for (id, offset, width) in [
+            (1, 5000, 1200),
+            (7, 5000, 1200),
+            (3, 1200, 1200),
+            (3, i32::MIN, 1200),
+            (3, 5000, i32::MAX),
+        ] {
+            let mut p = sample();
+            let o = &mut p.levels[0].walls[0].inserts[1];
+            o.id = id;
+            o.offset = offset;
+            o.width = width;
+            assert!(Project::decode(&serde_json::to_vec(&p).unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn copy_delete_and_undo_preserve_references() {
+        let mut e = Editor::default();
+        e.plan.project = sample();
+        let original = e.plan.project.clone();
+        e.edit(|p| {
+            let copy = p.project.levels[0].walls[0].relocated([20, 80]).unwrap();
+            p.project.append_wall(0, copy);
+        });
+        let copied = e.plan.project.clone();
+        assert_eq!(e.walls()[1].id, 4);
+        assert_eq!(e.walls()[1].inserts[1].id, 6);
+        e.edit(|p| {
+            p.project.levels[0].walls[0].inserts.remove(0);
+        });
+        assert_eq!(e.walls()[0].inserts[0].id, 3);
+        e.history(false);
+        assert_eq!(e.plan.project, copied);
+        e.history(false);
+        assert_eq!(e.plan.project, original);
+        e.history(true);
+        assert_eq!(e.plan.project, copied);
+        e.history(false);
+        e.edit(|p| p.project.place(0, 0, Opening::Door, 3000));
+        assert_eq!(e.walls()[0].inserts.last().unwrap().id, 7);
+    }
+    #[test]
+    fn schedule() {
+        let mut p = Project::default();
+        p.levels.push(Level::empty(3000));
+        p.append_wall(1, Wall::between([30, 0], [0, 0]).unwrap());
+        assert_eq!(
+            p.schedule().lines().nth(1),
+            Some("2,3,1,3.00,200,3000,1.8000,0,1.8000,")
+        );
+    }
+    #[test]
+    fn openings() {
+        let mut w = Wall::between([0, 0], [40, 0]).unwrap();
+        for opening in [Opening::Door, Opening::Window] {
+            w.inserts = vec![Insert::new(2, opening, 2000)];
+            assert!(w.resized([8, 0]).is_none());
+            let volume = w
+                .sections()
+                .iter()
+                .map(|[a, b, z, t]| (b - a) * (t - z) * 0.2)
+                .sum::<f32>();
+            assert!((volume - w.net_volume()).abs() < 0.00001);
+            assert!(volume < w.volume());
+        }
+    }
+    #[test]
+    fn transforms() {
+        let w = Wall::between([0, 0], [0, 20]).unwrap();
+        assert!(w.relocated([0, 99999]).is_none());
+        assert_eq!(w.relocated([2, 1]).unwrap().b, [2, 21]);
+        assert!(w.resized([5, 0]).is_none());
+        assert_eq!(w.resized([5, -10]).unwrap().b, [0, -10]);
+    }
+    #[test]
+    fn geometry() {
+        assert!(Wall::between([0, 0], [0, 0]).is_none());
+        let w = Wall::between([10, 0], [8, -50]).unwrap();
+        assert_eq!(w.b, [10, -50]);
+        assert_eq!(w.volume(), 3.);
+        assert_eq!(w.distance([13., -54.]), 5.);
+    }
+    #[test]
+    fn history() {
+        let mut e = Editor::default();
+        e.edit(|p| {
+            p.project.levels.push(Level::empty(3000));
+            p.level = 1;
+        });
+        e.history(false);
+        assert_eq!(e.plan.level, 0);
+        e.history(true);
+        assert_eq!(e.plan.level, 1);
+        e.history(false);
+        e.edit(|p| {
+            p.project
+                .append_wall(0, Wall::between([0, 0], [1, 0]).unwrap())
+        });
+        e.history(true);
+        assert_eq!(e.walls().len(), 1);
+    }
+    #[test]
+    fn persistence() {
+        let path = std::env::temp_dir().join(format!("civilcad-test-{}.json", std::process::id()));
+        let mut p = Project::default();
+        p.save(&path).unwrap();
+        p.append_wall(0, Wall::between([0, 0], [40, 0]).unwrap());
+        p.save(&path).unwrap();
+        assert_eq!(p, Project::load(&path).unwrap());
+        p.levels[0].walls[0].b = [1, 1];
+        fs::write(&path, serde_json::to_vec(&p).unwrap()).unwrap();
+        assert!(Project::load(&path).is_err());
+        fs::remove_file(path).unwrap();
+    }
+}

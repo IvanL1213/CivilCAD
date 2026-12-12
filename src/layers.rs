@@ -1,17 +1,32 @@
+use crate::model::{Opening, Property};
+use crate::viewport::Viewport;
 use gpui_kit::base::dock::{Panel, PanelEvent};
+use gpui_kit::component::Disableable;
 use gpui_kit::component::{ActiveTheme, dock};
+use gpui_kit::component::{
+    Sizable,
+    button::{Button, ButtonVariants},
+};
 use gpui_kit::{
     App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, ParentElement, Render, Styled,
     Window, div,
 };
+use gpui_kit::{Entity, InteractiveElement, StatefulInteractiveElement};
 
 pub struct Layers {
     focus: FocusHandle,
+    view: Entity<Viewport>,
+    expanded: Option<u64>,
 }
 
 impl Layers {
-    pub fn new(focus: FocusHandle) -> Self {
-        Self { focus }
+    pub fn new(view: Entity<Viewport>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&view, |_, _, cx| cx.notify()).detach();
+        Self {
+            focus: cx.focus_handle(),
+            view,
+            expanded: None,
+        }
     }
 }
 
@@ -35,27 +50,402 @@ impl Panel for Layers {
 
 impl dock::Panel for Layers {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        "Layers"
+        "Project"
     }
 }
 
 impl Render for Layers {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().p_2().child(
+        let editor = &self.view.read(cx).editor;
+        let p = &editor.plan;
+        let walls = editor.walls();
+        let heading = |title: &'static str| {
+            div()
+                .mt_2()
+                .text_color(cx.theme().muted_foreground)
+                .child(title)
+        };
+        let mut panel = div()
+            .id("project-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .p_3()
+            .text_xs()
+            .child(heading("FLOOR PLANS"));
+        let mut levels = div().flex().flex_col().gap_1().mt_2();
+        for (i, level) in p.project.levels.iter().enumerate().rev() {
+            let button = Button::new(("level", i)).small().label(format!(
+                "Level {}     ·     {}",
+                i + 1,
+                level.label()
+            ));
+            levels = levels.child(
+                if i == p.level {
+                    button.primary()
+                } else {
+                    button
+                }
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.view.update(cx, |v, cx| {
+                        v.switch_floor();
+                        v.editor.plan.level = i;
+                        v.focus_handle(cx).focus(window, cx);
+                        cx.notify();
+                    })
+                })),
+            );
+        }
+        let mut actions = div().flex().gap_1();
+        for (id, label) in [("add", "+ Level"), ("duplicate", "Copy to top")] {
+            actions = actions.child(
+                Button::new(id)
+                    .small()
+                    .label(label)
+                    .disabled(!p.project.can_add_level() || (id == "duplicate" && walls.is_empty()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.view.update(cx, |v, cx| {
+                            v.switch_floor();
+                            v.editor.edit(|p| p.add_level(id == "duplicate"));
+                            v.fit_preview();
+                            v.focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        })
+                    })),
+            );
+        }
+        levels = levels.child(actions);
+        let current = &p.project.levels[p.level];
+        let mut elevation = div()
+            .flex()
+            .justify_between()
+            .items_center()
+            .py_1()
+            .child("Elevation");
+        for delta in [-100, 100] {
+            if delta > 0 {
+                elevation = elevation.child(current.label());
+            }
+            elevation = elevation.child(
+                Button::new(format!("level-{delta}"))
+                    .small()
+                    .label(if delta > 0 { "+" } else { "−" })
+                    .disabled(
+                        !p.project
+                            .accepts_elevation(p.level, current.elevation_mm + delta),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.view.update(cx, |v, cx| {
+                            v.editor.edit(|p| p.project.shift(p.level, delta));
+                            v.focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        })
+                    })),
+            );
+        }
+        levels = levels.child(elevation);
+        if p.project.can_remove(p.level) {
+            levels = levels.child(
+                Button::new("remove-empty")
+                    .small()
+                    .label("Remove empty level")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.view.update(cx, |v, cx| {
+                            v.switch_floor();
+                            v.editor.edit(|p| p.remove_empty_level());
+                            v.focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        })
+                    })),
+            );
+        }
+        let link_button = |index: Option<usize>, linked: bool| {
+            let label = match (index, linked) {
+                (None, false) => "Extend all to next level",
+                (None, true) => "Unlink all wall tops",
+                (Some(_), false) => "Extend to next level",
+                (Some(_), true) => "Unlink wall top",
+            };
+            Button::new(label)
+                .small()
+                .label(label)
+                .disabled(!linked && !p.project.can_link(p.level, index))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.view.update(cx, |v, cx| {
+                        v.editor.edit(|p| p.project.link(p.level, index, !linked));
+                        v.focus_handle(cx).focus(window, cx);
+                        cx.notify();
+                    })
+                }))
+        };
+        if p.level + 1 < p.project.levels.len() && !walls.is_empty() {
+            levels = levels.child(link_button(None, walls.iter().all(|w| w.to_next)));
+        }
+        let row = |label: &'static str, value: String| {
             div()
                 .flex()
                 .justify_between()
-                .rounded_md()
-                .bg(cx.theme().secondary)
-                .px_2()
                 .py_1()
-                .text_sm()
-                .child("0")
-                .child(
-                    div()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("Current"),
-                ),
-        )
+                .child(label)
+                .child(value)
+        };
+        panel = panel
+            .child(levels)
+            .child(heading("LEVEL QUANTITIES"))
+            .child(
+                div()
+                    .mt_2()
+                    .rounded_md()
+                    .p_2()
+                    .bg(cx.theme().secondary)
+                    .child(row("Walls", walls.len().to_string()))
+                    .child(row(
+                        "Length",
+                        format!("{:.2} m", walls.iter().map(|w| w.length()).sum::<f32>()),
+                    ))
+                    .child(row(
+                        "Gross volume",
+                        format!("{:.3} m³", walls.iter().map(|w| w.volume()).sum::<f32>()),
+                    ))
+                    .child(row(
+                        "Net volume",
+                        format!(
+                            "{:.3} m³",
+                            walls.iter().map(|w| w.net_volume()).sum::<f32>()
+                        ),
+                    )),
+            )
+            .child(heading("EXPORT CSV"))
+            .child(div().flex().gap_1().py_1().children(
+                [("csv", "Walls"), ("openings", "Openings")].map(|(key, label)| {
+                    Button::new(key).small().label(label).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.view.update(cx, |v, cx| {
+                                v.command(key);
+                                v.focus_handle(cx).focus(window, cx);
+                                cx.notify();
+                            })
+                        },
+                    ))
+                }),
+            ))
+            .child(heading("PROPERTIES"));
+        if let Some(i) = p.selected {
+            let w = &walls[i];
+            panel = panel
+                .child(row("Wall", format!("#{}", w.id)))
+                .child(row("Length", format!("{:.2} m", w.length())));
+            let mut modify = div().flex().gap_1().py_1();
+            for (key, label) in [("m", "Move"), ("c", "Copy"), ("r", "Resize")] {
+                modify = modify.child(Button::new(key).small().label(label).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.view.update(cx, |v, cx| {
+                            v.command(key);
+                            v.focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        })
+                    },
+                )));
+            }
+            panel = panel.child(modify);
+            for (label, value, step) in [("Width", w.width, 50), ("Height", w.height, 100)] {
+                if label == "Height" && w.to_next {
+                    panel = panel.child(row("To next level", format!("{} mm", w.height)));
+                    continue;
+                }
+                let mut controls = div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .py_1()
+                    .child(label);
+                for (sign, delta) in [("−", -step), ("+", step)] {
+                    if delta > 0 {
+                        controls = controls.child(format!("{value} mm"));
+                    }
+                    controls = controls.child(
+                        Button::new(format!("{label}{sign}"))
+                            .small()
+                            .label(sign)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.view.update(cx, |v, cx| {
+                                    v.editor.edit(|p| {
+                                        if let Some(i) = p.selected {
+                                            let w = &mut p.project.levels[p.level].walls[i];
+                                            if label == "Width" {
+                                                w.width =
+                                                    (w.width as i32 + delta).clamp(50, 1000) as u16
+                                            } else {
+                                                w.height = (w.height as i32 + delta)
+                                                    .clamp(w.minimum_height(), 20000)
+                                                    as u16
+                                            }
+                                        }
+                                    });
+                                    v.focus_handle(cx).focus(window, cx);
+                                    cx.notify();
+                                })
+                            })),
+                    );
+                }
+                panel = panel.child(controls);
+            }
+            if p.level + 1 < p.project.levels.len() {
+                panel = panel.child(link_button(Some(i), w.to_next));
+            }
+            let mut openings = div().flex().py_1().gap_1();
+            for (kind, key, label) in [
+                (Opening::Door, "door", "+ Door"),
+                (Opening::Window, "window", "+ Window"),
+            ] {
+                let button = Button::new(key).small().label(label);
+                openings = openings.child(
+                    if self.view.read(cx).placing(kind) {
+                        button.primary()
+                    } else {
+                        button
+                    }
+                    .disabled(w.height < 2200 || w.length() * 1000. <= kind.width() as f32)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.view.update(cx, |v, cx| {
+                            v.command(key);
+                            v.focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        })
+                    })),
+                );
+            }
+            panel = panel.child(heading("OPENINGS")).child(openings);
+            for ins in &w.inserts {
+                let id = ins.id;
+                let expanded = self.expanded == Some(id);
+                let toggle = Button::new(format!("edit-{id}"))
+                    .small()
+                    .label(format!(
+                        "{}  {:?} #{id}   ·   {} mm",
+                        if expanded { "▾" } else { "▸" },
+                        ins.kind,
+                        ins.offset
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.expanded = (!expanded).then_some(id);
+                        cx.notify();
+                    }));
+                panel = panel.child(div().mt_1().flex().flex_col().child(toggle));
+                if !expanded {
+                    continue;
+                }
+                let mut details = div().bg(cx.theme().secondary).p_1().rounded_md();
+                for (field, value) in [
+                    (Property::Offset, ins.offset),
+                    (Property::Width, ins.width),
+                    (Property::Height, ins.height),
+                    (Property::Sill, ins.sill),
+                ] {
+                    if field == Property::Sill && ins.kind == Opening::Door {
+                        continue;
+                    }
+                    let mut controls = div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .py_1()
+                        .child(format!("{field:?}"));
+                    for delta in [-100, 100] {
+                        if delta > 0 {
+                            controls = controls.child(format!("{value} mm"));
+                        }
+                        controls = controls.child(
+                            Button::new(format!("edit-{id}-{field:?}-{delta}"))
+                                .small()
+                                .label(if delta < 0 { "−" } else { "+" })
+                                .disabled(!w.fits(&ins.changed(field, delta)))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.view.update(cx, |v, cx| {
+                                        v.editor.edit(|p| {
+                                            if let Some(i) = p.selected {
+                                                p.project.levels[p.level].walls[i]
+                                                    .adjust(id, field, delta);
+                                            }
+                                        });
+                                        v.focus_handle(cx).focus(window, cx);
+                                        cx.notify();
+                                    })
+                                })),
+                        );
+                    }
+                    details = details.child(controls);
+                }
+                if ins.kind == Opening::Door {
+                    let mut direction = div().flex().gap_1().py_1();
+                    for (hinge, label) in [(true, "Flip hinge"), (false, "Flip swing")] {
+                        direction = direction.child(
+                            Button::new(format!("flip-{id}-{hinge}"))
+                                .small()
+                                .label(label)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.view.update(cx, |v, cx| {
+                                        v.editor.edit(|p| {
+                                            if let Some(i) = p.selected {
+                                                if let Some(o) = p.project.levels[p.level].walls[i]
+                                                    .inserts
+                                                    .iter_mut()
+                                                    .find(|o| o.id == id)
+                                                {
+                                                    if hinge {
+                                                        o.hinge_at_end = !o.hinge_at_end;
+                                                    } else {
+                                                        o.swing_left = !o.swing_left;
+                                                    }
+                                                }
+                                            }
+                                        });
+                                        v.focus_handle(cx).focus(window, cx);
+                                        cx.notify();
+                                    })
+                                })),
+                        );
+                    }
+                    details = details.child(direction);
+                }
+                panel = panel.child(
+                    details.child(
+                        Button::new(format!("remove-{id}"))
+                            .small()
+                            .label("Remove opening")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.expanded = None;
+                                this.view.update(cx, |v, cx| {
+                                    v.editor.edit(|p| {
+                                        if let Some(i) = p.selected {
+                                            p.project.levels[p.level].walls[i]
+                                                .inserts
+                                                .retain(|o| o.id != id);
+                                        }
+                                    });
+                                    v.focus_handle(cx).focus(window, cx);
+                                    cx.notify();
+                                })
+                            })),
+                    ),
+                );
+            }
+            panel = panel.child(Button::new("remove").small().label("Delete wall").on_click(
+                cx.listener(|this, _, window, cx| {
+                    this.view.update(cx, |v, cx| {
+                        v.command("delete");
+                        v.focus_handle(cx).focus(window, cx);
+                        cx.notify();
+                    })
+                }),
+            ));
+        } else {
+            panel = panel.child(
+                div()
+                    .mt_2()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Select a wall to edit its width and height."),
+            );
+        }
+        panel
     }
 }

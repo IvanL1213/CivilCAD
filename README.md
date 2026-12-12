@@ -14,7 +14,34 @@ On Linux, the app needs a Vulkan driver. On Windows, install the Visual Studio B
 cargo run --locked --release
 ```
 
-To pan, drag with the middle mouse button or hold Space and drag in the focused drawing. Scroll or pinch to zoom around the pointer. Use **Reset view** to return to the origin. Drag the divider next to **Layers** to resize the panel.
+To pan, drag with the middle mouse button or hold Space and drag in the focused drawing. Scroll or pinch to zoom around the pointer. Use **Reset view** to return to the origin. Drag the divider next to **Project** to resize the panel.
+
+## Draw a floor plan
+
+Try the example with `cargo run --locked -- examples/openings.json`. It contains four walls, three doors and a window. Save a copy first if you want to keep the example unchanged.
+
+Launch with an optional project path, for example `cargo run --locked -- ~/house.json`. Without a path CivilCAD opens `CivilCAD.json` in your home directory. A missing file starts a new model. Use **Save** to write the model. The dot in the toolbar indicates changes since the last save. If the file has changed on disk, saving is blocked to avoid overwriting it.
+
+1. Choose **Wall** (W). Click the first point and then successive endpoints. Each segment follows the dominant axis on a 100 mm snap grid. The background grid adapts to zoom independently. Press Escape to stop.
+2. Choose **Select** (V) and click a wall. Change its width and height in **Properties**. **Move** (M) and **Copy** (C) place the wall by its original start point. **Resize** (R) moves its end along the wall axis. Click to commit or press Escape to cancel. Delete removes the selection.
+3. Select **+ Door** or **+ Window** and click along the selected wall. A teal preview marks valid positions. Red indicates an overlap or insufficient clearance. Keep clicking to place more openings. Click the active button again to finish or press Escape to deselect.
+4. Expand an opening in **Properties**. Offset measures the distance from the wall's highlighted start point to the opening center. Adjust offset, width, height and window sill in 100 mm increments. **Flip hinge** and **Flip swing** change the plan symbol. **Remove opening** leaves its wall in place.
+5. Use **+ Level** to add an empty floor or **Copy to top** to duplicate the active floor with new wall and opening IDs. Both commands place the new floor 3 m above the highest one. Choose **3D** to preview the building. The active floor appears in teal. **Fit building** frames the whole model. Press Escape to restore the plan view.
+6. Check the live quantities in **Project**. Under **Export CSV**, choose **Walls** or **Openings** to create `house.walls.csv` or `house.openings.csv` beside the project. Match rows by WallID. Rename an existing export before exporting again.
+
+Doors start at 900 × 2100 mm. Windows start at 1200 × 1200 mm with a 900 mm sill. Leave at least 100 mm of wall above each opening and a positive gap between openings and at both wall ends. Resizing keeps offsets measured from the start. Copying a wall assigns new IDs to the wall and its openings. Swing direction is relative to travel from the wall start toward its end. The 3D preview displays cutouts only.
+
+## Coordinate floor elevations and wall heights
+
+Open the two-storey example with `cargo run --locked -- examples/storeys.json`. Select a floor in **Project** and use the elevation buttons to move it in 100 mm increments. Negative elevations are supported. Floors must stay in ascending order. Removing an empty, unreferenced level renumbers higher levels and keeps their elevations unchanged.
+
+Select a wall and choose **Extend to next level**, or use **Extend all to next level** for every wall on that floor. Moving either floor now adjusts the linked wall heights. CivilCAD disables changes that would leave less than 100 mm above an opening or exceed the 20 m wall-height limit. Unlinking keeps the current height. Copies made with **Copy to top** have fixed heights because there is no level above them.
+
+Wall schedules report the base elevation in metres and the top level for linked walls. Opening schedules include both the host level elevation and the absolute bottom of each opening in metres. Sill height remains relative to the host level in millimetres.
+
+**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Saving writes version 3. Keep a separate copy if you need to open a project in an earlier build.
+
+Undo (Z), redo (Y) and save (S) work while the drawing has focus. Undo retains up to 100 edits per session. Gross wall quantities count each segment independently, including overlaps. The fixed-angle 3D preview sorts solids approximately and can show incorrect occlusion. CivilCAD uses its own JSON format and cannot open RVT files.
 
 ## Build a GitHub release
 
