@@ -40,6 +40,7 @@ pub enum Material {
     Window,
     Door,
     Slab,
+    Cut,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Panel {
@@ -144,6 +145,112 @@ fn faces(project: &Project, direction: Direction) -> Vec<Face> {
     faces
 }
 
+/// Position in plan grid units, viewed from the named side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Section {
+    pub side: Direction,
+    pub coordinate: i32,
+}
+
+impl Direction {
+    pub fn horizontal(self) -> bool {
+        matches!(self, Self::North | Self::South)
+    }
+}
+
+impl Section {
+    pub fn at(side: Direction, point: crate::model::XY) -> Self {
+        Self {
+            side,
+            coordinate: point[side.horizontal() as usize],
+        }
+    }
+    pub fn label(self) -> String {
+        format!(
+            "From {} at {} = {:+.1} m",
+            self.side.name(),
+            if self.side.horizontal() { "Y" } else { "X" },
+            self.coordinate as f32 / 10.
+        )
+    }
+    fn faces(self, project: &Project) -> Vec<Face> {
+        let side = self.side;
+        let depth = side.project([self.coordinate as f32 / 10.; 2])[1];
+        let mut result = Vec::new();
+        // Intersect the plane with each solid separately. Pair crossings across
+        // all rings of a single slab region so holes remain empty.
+        let mut crossings = Vec::new();
+        let intersect = |points: &[[f32; 2]], xs: &mut Vec<f32>| {
+            for (&a, &b) in points.iter().zip(points.iter().cycle().skip(1)) {
+                let [x, u] = side.project(a);
+                let [y, v] = side.project(b);
+                if (u < depth) != (v < depth) {
+                    xs.push(x + (depth - u) / (v - u) * (y - x));
+                }
+            }
+        };
+        for (level, floor) in project.levels.iter().enumerate() {
+            let mut cap = |xs: &mut Vec<f32>, bottom: f32, top: f32| {
+                xs.sort_by(f32::total_cmp);
+                for pair in xs.chunks_exact(2) {
+                    if pair[1] > pair[0] {
+                        result.push(Face {
+                            rect: Panel {
+                                left: pair[0],
+                                right: pair[1],
+                                bottom: floor.metres() + bottom,
+                                top: floor.metres() + top,
+                                material: Material::Cut,
+                                level,
+                            },
+                            near_left: depth,
+                            near_right: depth,
+                        });
+                    }
+                }
+                xs.clear();
+            };
+            for w in &floor.walls {
+                for [a, b, base, top] in w.sections() {
+                    intersect(&w.footprint(a, b), &mut crossings);
+                    cap(&mut crossings, base, top);
+                }
+            }
+            if let Some(slab) = &floor.slab {
+                for room in crate::rooms::detect(&floor.walls) {
+                    for ring in room.rings {
+                        let points: Vec<_> =
+                            ring.iter().map(|p| p.map(|v| v as f32 / 10.)).collect();
+                        intersect(&points, &mut crossings);
+                    }
+                    cap(&mut crossings, -(slab.thickness_mm as f32) / 1000., 0.);
+                }
+            }
+        }
+        // Retain the part of each facade beyond the cut, including angled faces.
+        for mut f in faces(project, side) {
+            let (a, b) = (f.near_left, f.near_right);
+            if a >= depth && b >= depth {
+                continue;
+            }
+            if a > depth || b > depth {
+                let x = f.rect.left + (depth - a) / (b - a) * (f.rect.right - f.rect.left);
+                if a > depth {
+                    f.rect.left = x;
+                    f.near_left = depth;
+                } else {
+                    f.rect.right = x;
+                    f.near_right = depth;
+                }
+            }
+            if f.rect.right > f.rect.left {
+                result.push(f);
+            }
+        }
+        result
+    }
+}
+
 fn sorted(values: &mut Vec<f32>) {
     values.sort_by(f32::total_cmp);
     values.dedup_by(|a, b| (*a - *b).abs() < 1e-5);
@@ -237,7 +344,13 @@ pub struct Elevation {
 }
 impl Elevation {
     pub fn new(project: &Project, direction: Direction) -> Self {
-        let panels = visible(&faces(project, direction));
+        Self::from_faces(project, faces(project, direction))
+    }
+    pub fn section(project: &Project, cut: Section) -> Self {
+        Self::from_faces(project, cut.faces(project))
+    }
+    fn from_faces(project: &Project, geometry: Vec<Face>) -> Self {
+        let panels = visible(&geometry);
         let levels: Vec<_> = project.levels.iter().map(|l| l.metres()).collect();
         let mut min = [f32::INFINITY, levels[0]];
         let mut max = [f32::NEG_INFINITY, *levels.last().unwrap()];
@@ -306,6 +419,7 @@ impl Elevation {
                 Material::Window => 0x96d5e8,
                 Material::Door => 0x293a48,
                 Material::Slab => 0xbac4cc,
+                Material::Cut => 0xffbf69,
             };
             rect(upper, w, h, color);
             if matches!(p.material, Material::Window | Material::Door) && w > 4. && h > 4. {
@@ -444,5 +558,80 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(0., 2., 1), (2., 4., 0)]
         );
+    }
+
+    #[test]
+    fn section_removes_foreground_and_cuts_the_slab() {
+        let mut project = Project::load(Path::new("examples/storeys.json")).unwrap();
+        project.add_slab(0, 250);
+        for (side, windows) in [(Direction::North, 0), (Direction::South, 2)] {
+            let view = Elevation::section(&project, Section::at(side, [0, 14]));
+            assert_eq!(
+                view.panels
+                    .iter()
+                    .filter(|p| p.material == Material::Window)
+                    .count(),
+                windows
+            );
+            let cuts: Vec<_> = view
+                .panels
+                .iter()
+                .filter(|p| p.material == Material::Cut)
+                .collect();
+            assert_eq!(cuts.len(), 5);
+            assert!(
+                cuts.iter().any(|p| (p.top - p.bottom - 0.25).abs() < 1e-5
+                    && (p.right - p.left - 11.).abs() < 1e-5)
+            );
+            assert_eq!(
+                cuts.iter()
+                    .filter(|p| (p.right - p.left - 0.2).abs() < 1e-5)
+                    .count(),
+                4
+            );
+        }
+    }
+
+    #[test]
+    fn cutting_through_a_window_leaves_a_sill_and_head() {
+        let mut project = Project::load(Path::new("examples/storeys.json")).unwrap();
+        project.levels.truncate(1);
+        project.levels[0].walls.truncate(1);
+        for side in [Direction::East, Direction::West] {
+            let view = Elevation::section(&project, Section::at(side, [-13, 0]));
+            let cuts: Vec<_> = view
+                .panels
+                .iter()
+                .filter(|p| p.material == Material::Cut)
+                .collect();
+            assert_eq!(cuts.len(), 2);
+            assert!((cuts[0].top - 0.7).abs() < 1e-5);
+            assert!((cuts[1].bottom - 2.).abs() < 1e-5);
+            assert!(
+                view.panels
+                    .iter()
+                    .all(|p| p.bottom >= 1.999 || p.top <= 0.701 || p.material != Material::Cut)
+            );
+        }
+    }
+
+    #[test]
+    fn angled_wall_is_clipped_and_cut_at_true_section_width() {
+        let mut project = Project::load(Path::new("examples/angled.json")).unwrap();
+        project.levels[0].walls.truncate(1);
+        let wall = &mut project.levels[0].walls[0];
+        wall.a = [-40, -40];
+        wall.b = [40, 40];
+        let view = Elevation::section(&project, Section::at(Direction::South, [0, 0]));
+        let cut = view
+            .panels
+            .iter()
+            .find(|p| p.material == Material::Cut)
+            .unwrap();
+        assert!((cut.right - cut.left - 0.2 * 2f32.sqrt()).abs() < 1e-5);
+        assert!((view.min[0] - cut.left).abs() < 1e-5 && view.max[0] > 4.);
+        let empty = Elevation::section(&project, Section::at(Direction::South, [0, 100]));
+        assert!(empty.panels.is_empty());
+        assert!(empty.min[0].is_finite() && empty.max[0] > empty.min[0]);
     }
 }

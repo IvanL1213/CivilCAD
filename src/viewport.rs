@@ -1,5 +1,5 @@
 use crate::dimensions::Dimension;
-use crate::elevation::{Direction, Elevation};
+use crate::elevation::{Direction, Elevation, Section};
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::base::dock::{Panel, PanelEvent};
@@ -52,6 +52,7 @@ enum Tool {
     Resize,
     Place(Opening),
     Preview,
+    Section(Direction),
     Rooms,
     Measure,
 }
@@ -60,6 +61,7 @@ pub struct Viewport {
     camera: Camera,
     plan_camera: Option<Camera>,
     pub direction: Option<Direction>,
+    pub cut: Option<Section>,
     elevation_cache: Option<(Project, Rc<Elevation>)>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     cursor: Option<Point<Pixels>>,
@@ -120,6 +122,7 @@ impl Viewport {
             camera: Camera::default(),
             plan_camera: None,
             direction: None,
+            cut: None,
             elevation_cache: None,
             bounds: Rc::default(),
             cursor: None,
@@ -174,6 +177,11 @@ impl Viewport {
     }
     fn export(&self, file: &str) -> std::io::Result<()> {
         use std::io::Write;
+        if file == "section.pdf" {
+            let cut = self.cut.ok_or(std::io::ErrorKind::InvalidInput)?;
+            return std::fs::File::create_new(self.path.with_extension(file))?
+                .write_all(&crate::sheets::section(&self.editor.plan.project, cut));
+        }
         let path = self.path.with_extension(file);
         let mut f = std::fs::File::create_new(&path)?;
         let project = &self.editor.plan.project;
@@ -198,16 +206,32 @@ impl Viewport {
         }
     }
     fn elevation(&mut self) -> Option<Rc<Elevation>> {
-        let direction = self.direction?;
+        let direction = self.direction.or(self.cut.map(|c| c.side))?;
         let project = &self.editor.plan.project;
         if let Some((built, scene)) = &self.elevation_cache
             && built == project
         {
             return Some(scene.clone());
         }
-        let scene = Rc::new(Elevation::new(project, direction));
+        let scene = Rc::new(match self.cut {
+            Some(cut) => Elevation::section(project, cut),
+            None => Elevation::new(project, direction),
+        });
         self.elevation_cache = Some((project.clone(), scene.clone()));
         Some(scene)
+    }
+    pub fn section_side(&self) -> Option<Direction> {
+        match self.tool {
+            Tool::Section(d) => Some(d),
+            _ => self.cut.map(|c| c.side),
+        }
+    }
+    pub fn start_section(&mut self, side: Direction) {
+        let exit = self.tool == Tool::Section(side);
+        self.cancel();
+        if !exit {
+            self.tool = Tool::Section(side);
+        }
     }
     pub fn show_elevation(&mut self, direction: Direction) {
         let exit = self.direction == Some(direction);
@@ -254,6 +278,7 @@ impl Viewport {
     }
     pub fn cancel(&mut self) {
         self.direction = None;
+        self.cut = None;
         self.elevation_cache = None;
         if let Some(camera) = self.plan_camera.take() {
             self.camera = camera;
@@ -310,6 +335,13 @@ impl Viewport {
         let end = self.snap(at);
         match self.tool {
             Tool::Preview => {}
+            Tool::Section(side) => {
+                self.cancel();
+                self.plan_camera = Some(self.camera);
+                self.tool = Tool::Preview;
+                self.cut = Some(Section::at(side, end));
+                self.fit_preview();
+            }
             Tool::Measure => {
                 if let Some(dim) = self.pending.take() {
                     let dim = dim.placed(self.editor.walls(), end);
@@ -421,9 +453,11 @@ impl Viewport {
                     self.tool = Tool::Rooms;
                 }
             }
-            "csv" | "openings" | "room-csv" | "slabs" | "dim-csv" | "plans" | "elevations" => {
+            "csv" | "openings" | "room-csv" | "slabs" | "dim-csv" | "plans" | "elevations"
+            | "section" => {
                 let file = match key {
                     "openings" => "openings.csv",
+                    "section" => "section.pdf",
                     "elevations" => "elevations.pdf",
                     "plans" => "plans.pdf",
                     "dim-csv" => "dimensions.csv",
@@ -440,7 +474,8 @@ impl Viewport {
                 };
             }
             "3" => {
-                let next = self.tool != Tool::Preview || self.direction.is_some();
+                let next =
+                    self.tool != Tool::Preview || self.direction.is_some() || self.cut.is_some();
                 self.cancel();
                 if next {
                     self.plan_camera = Some(self.camera);
@@ -591,7 +626,23 @@ impl Render for Viewport {
             d.id = 0;
             dimensions.push(d);
         }
-        let hint = if self.measuring() {
+        let guide = if let Tool::Section(side) = self.tool {
+            Some(side)
+        } else {
+            None
+        };
+        let hint = if let Some(side) = guide {
+            let label = marker.map_or_else(
+                || format!("From {}", side.name()),
+                |p| Section::at(side, p).label(),
+            );
+            format!("{label}   ·   Click to cut section   ·   Esc to cancel")
+        } else if let Some(cut) = self.cut {
+            format!(
+                "Section A   ·   {}   ·   Cut in amber   ·   Esc for plan",
+                cut.label()
+            )
+        } else if self.measuring() {
             if let Some(d) = live {
                 let distance = d.length(&walls).unwrap_or_default();
                 let step = if d.id != 0 {
@@ -663,6 +714,7 @@ impl Render for Viewport {
         ] {
             let button = Button::new(key).small().label(label);
             let active = self.direction.is_none()
+                && self.cut.is_none()
                 && (key == "o" && self.ortho
                     || matches!(
                         (key, self.tool),
@@ -932,6 +984,15 @@ impl Render for Viewport {
                             }
                         }
                         if let Some(p) = marker {
+                            if let Some(side)=guide {
+                                let at=screen(p);
+                                let line=if side.horizontal(){
+                                    Bounds{origin:point(area.origin.x,at.y),size:size(area.size.width,px(2.))}
+                                }else{
+                                    Bounds{origin:point(at.x,area.origin.y),size:size(px(2.),area.size.height)}
+                                };
+                                window.paint_quad(fill(line,rgb(0xffbf69)));
+                            }
                             window.paint_quad(fill(
                                 Bounds {
                                     origin: screen(p) - point(px(4.), px(4.)),

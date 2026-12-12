@@ -95,25 +95,42 @@ impl Render for Layers {
                 })),
             );
         }
-        let mut sides = div().flex().gap_1().items_center().child("Elevation");
-        for side in crate::elevation::DIRECTIONS {
-            let button = Button::new(side.name()).small().label(&side.name()[..1]);
-            sides = sides.child(
-                if self.view.read(cx).direction == Some(side) {
-                    button.primary()
-                } else {
-                    button
-                }
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.view.update(cx, |v, cx| {
-                        v.show_elevation(side);
-                        v.focus_handle(cx).focus(window, cx);
-                        cx.notify();
-                    })
-                })),
+        for section in [false, true] {
+            let mut sides = div().flex().gap_1().items_center().child(
+                div()
+                    .w(gpui_kit::px(55.))
+                    .child(if section { "Section" } else { "Elevation" }),
             );
+            for (i, side) in crate::elevation::DIRECTIONS.into_iter().enumerate() {
+                let button = Button::new((if section { "section" } else { "elevation" }, i))
+                    .small()
+                    .label(&side.name()[..1]);
+                let active = if section {
+                    self.view.read(cx).section_side()
+                } else {
+                    self.view.read(cx).direction
+                };
+                sides = sides.child(
+                    if active == Some(side) {
+                        button.primary()
+                    } else {
+                        button
+                    }
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.view.update(cx, |v, cx| {
+                            if section {
+                                v.start_section(side);
+                            } else {
+                                v.show_elevation(side);
+                            }
+                            v.focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        })
+                    })),
+                );
+            }
+            levels = levels.child(sides);
         }
-        levels = levels.child(sides);
         let mut actions = div().flex().gap_1();
         for (id, label) in [("add", "+ Level"), ("duplicate", "Copy to top")] {
             actions = actions.child(
@@ -370,8 +387,22 @@ impl Render for Layers {
                             cx.notify();
                         })
                     })),
-            )
-            .child(heading("PROPERTIES"));
+            );
+        if view.cut.is_some() {
+            panel = panel.child(
+                Button::new("section-pdf")
+                    .small()
+                    .label("Export A3 section · PDF")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.view.update(cx, |v, cx| {
+                            v.command("section");
+                            v.focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        })
+                    })),
+            );
+        }
+        panel = panel.child(heading("PROPERTIES"));
         if view.measuring() {
             panel = panel.child(heading("ALIGNED DIMENSIONS")).child(
                 Button::new("dim-csv")

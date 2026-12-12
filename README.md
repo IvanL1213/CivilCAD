@@ -61,6 +61,12 @@ Open `examples/storeys.json` and choose **N**, **E**, **S** or **W** under **Ele
 
 **Export A3 elevations · PDF** writes a separate `.elevations.pdf` beside the project. Sheets A-201 through A-204 share a scale. Print at 100%. Doors and windows are flat symbols on the host face. The elevations hide geometry behind nearer walls and slabs. Closely spaced level labels may be omitted to avoid overlap.
 
+## Cut a building section
+
+In **Section**, choose the side you are looking from. Move the amber guide over the plan and click to place the vertical plane. **N** and **S** use the Y coordinate. **E** and **W** use X. Cut walls and slabs appear amber. The surfaces beyond the plane retain their elevation colours. Try **E** at X = −1.3 m in `examples/storeys.json` to cut through a window and see the sill and head.
+
+Use **Export A3 section · PDF** while the section is open. Sheet A-301 records the side, coordinate and scale, with dark fill on cut material. Rename an existing `.section.pdf` before exporting again. Escape restores the plan. Section positions are temporary and axis-aligned.
+
 ## Coordinate floor elevations and wall heights
 
 Open the two-storey example with `cargo run --locked -- examples/storeys.json`. Select a floor in **Project** and use the elevation buttons to move it in 100 mm increments. Negative elevations are supported. Floors must stay in ascending order. Removing an empty, unreferenced level renumbers higher levels and keeps their elevations unchanged.

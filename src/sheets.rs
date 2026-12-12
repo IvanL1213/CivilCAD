@@ -267,9 +267,17 @@ pub fn pdf(project: &Project) -> Vec<u8> {
     document(count, |i| page(&project.levels[i], i, count))
 }
 
+use crate::elevation::{DIRECTIONS, Elevation, Material, Section};
+
+pub fn section(project: &Project, cut: Section) -> Vec<u8> {
+    vertical_pages(&[Elevation::section(project, cut)], Some(cut))
+}
+
 pub fn elevations(project: &Project) -> Vec<u8> {
-    use crate::elevation::{DIRECTIONS, Elevation, Material};
     let views = DIRECTIONS.map(|direction| Elevation::new(project, direction));
+    vertical_pages(&views, None)
+}
+fn vertical_pages(views: &[Elevation], cut: Option<Section>) -> Vec<u8> {
     // Match all views to the largest projected envelope for comparison.
     let scale = standard_scale(
         views
@@ -281,7 +289,7 @@ pub fn elevations(project: &Project) -> Vec<u8> {
             .fold(0., f64::max),
     );
     let unit = 1000. / scale as f64;
-    document(4, |i| {
+    document(views.len(), |i| {
         let view = &views[i];
         let mut out = sheet_frame();
         let x = |v: f32| 194. + (v as f64 - (view.min[0] + view.max[0]) as f64 / 2.) * unit;
@@ -293,6 +301,7 @@ pub fn elevations(project: &Project) -> Vec<u8> {
                 Material::Door => "0.30 0.41 0.47",
                 Material::Window => "0.55 0.83 0.88",
                 Material::Slab => "0.48 0.57 0.61",
+                Material::Cut => "0.11 0.17 0.21",
             };
             let (l, b, w, h) = (
                 x(p.left),
@@ -354,10 +363,34 @@ pub fn elevations(project: &Project) -> Vec<u8> {
             3.,
             true,
             ACCENT,
-            "CIVILCAD    /    ELEVATION",
+            if cut.is_some() {
+                "CIVILCAD    /    SECTION"
+            } else {
+                "CIVILCAD    /    ELEVATION"
+            },
         );
-        text(&mut out, 16., 18., 8., true, INK, DIRECTIONS[i].name());
-        text(&mut out, 124., 32., 3., true, ACCENT, "BUILDING EXTERIOR");
+        text(
+            &mut out,
+            16.,
+            18.,
+            8.,
+            true,
+            INK,
+            if cut.is_some() {
+                "Section A"
+            } else {
+                DIRECTIONS[i].name()
+            },
+        );
+        text(
+            &mut out,
+            124.,
+            32.,
+            3.,
+            true,
+            ACCENT,
+            &cut.map_or_else(|| "BUILDING EXTERIOR".into(), Section::label),
+        );
         text(
             &mut out,
             124.,
@@ -378,9 +411,19 @@ pub fn elevations(project: &Project) -> Vec<u8> {
             3.,
             false,
             INK,
-            "Level heights in metres. Doors and windows shown symbolically.",
+            if cut.is_some() {
+                "Dark fill marks cut walls and slabs. Heights in metres."
+            } else {
+                "Level heights in metres. Doors and windows shown symbolically."
+            },
         );
-        finish(out, scale, i, 4, 201)
+        finish(
+            out,
+            scale,
+            i,
+            views.len(),
+            if cut.is_some() { 301 } else { 201 },
+        )
     })
 }
 
@@ -428,6 +471,24 @@ fn document(count: usize, render: impl Fn(usize) -> String) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::model::Plan;
+
+    #[test]
+    fn section_sheet_identifies_plane_and_uses_cut_fill() {
+        let project = Project::load(std::path::Path::new("examples/storeys.json")).unwrap();
+        let doc = String::from_utf8(section(
+            &project,
+            Section::at(crate::elevation::Direction::West, [-13, 0]),
+        ))
+        .unwrap();
+        for token in [
+            "/Count 1 /Kids [5 0 R]",
+            "(A-301)",
+            "(From West at X = -1.3 m)",
+            "0.11 0.17 0.21 rg",
+        ] {
+            assert!(doc.contains(token), "{token}");
+        }
+    }
 
     #[test]
     fn elevations_share_one_scale_and_have_distinct_drawing_numbers() {
