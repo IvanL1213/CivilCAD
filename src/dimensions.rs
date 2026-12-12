@@ -52,6 +52,14 @@ pub struct Dimension {
     pub offset: i32,
 }
 impl Dimension {
+    pub fn wall_index(&self, walls: &[Wall]) -> Option<usize> {
+        let id = self.anchors[0].host()?;
+        if self.anchors[1].host() != Some(id) {
+            return None;
+        }
+        walls.iter().position(|w| w.id == id)
+    }
+
     pub fn wall(w: &Wall) -> Self {
         Self {
             id: 0,
@@ -117,12 +125,12 @@ pub fn schedule(project: &Project) -> String {
     let mut text = String::from(
         "Level,DimensionID,From,To,StartX_m,StartY_m,EndX_m,EndY_m,Length_m,Offset_m\n",
     );
-    for (i, l) in project.levels.iter().enumerate() {
+    for (i, l, suffix) in project.schedule_levels(&mut text) {
         for dim in &l.dimensions {
             if let Some([a, b]) = dim.points(&l.walls) {
                 writeln!(
                     text,
-                    "{},{},{},{},{:.1},{:.1},{:.1},{:.1},{:.3},{:.1}",
+                    "{},{},{},{},{:.1},{:.1},{:.1},{:.1},{:.3},{:.1}{suffix}",
                     i + 1,
                     dim.id,
                     dim.anchors[0].label(),

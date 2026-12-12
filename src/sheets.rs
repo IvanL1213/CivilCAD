@@ -1,8 +1,10 @@
 //! A3 landscape plans. Geometry is in metres, sheet coordinates in millimetres.
+mod room_schedule;
 use crate::{
     model::{Level, Opening, Project, XY},
     rooms,
 };
+pub use room_schedule::room_schedule;
 use std::fmt::Write;
 
 type Pt = [f64; 2];
@@ -25,7 +27,7 @@ struct Drawing {
     tags: Vec<(Pt, String, f64)>,
 }
 impl Drawing {
-    fn plan(floor: &Level) -> Self {
+    fn plan(floor: &Level, project: &Project) -> Self {
         let mut d = Self {
             paths: vec![],
             tags: vec![],
@@ -36,6 +38,13 @@ impl Drawing {
             let (u, n) = axes(a, b);
             let thickness = w.width as f64 / 1000.;
             d.paths.push((vec![a, b], thickness, INK));
+            if let Some(k) = w.wall_type {
+                for offset in project.wall_types[k].interfaces() {
+                    let d_m = f64::from(offset) / 1000.;
+                    d.paths
+                        .push((vec![plus(a, n, d_m), plus(b, n, d_m)], 0.003, WHITE));
+                }
+            }
             for o in &w.inserts {
                 let half = o.width as f64 / 2000.;
                 let center = plus(a, u, o.offset as f64 / 1000.);
@@ -87,20 +96,22 @@ impl Drawing {
                 0.,
             ));
         }
-        for (i, room) in rooms::detect(&floor.walls).iter().enumerate() {
+        let spaces = rooms::detect(&floor.walls);
+        let labels = rooms::Assignments::new(&spaces, &floor.tags);
+        for (i, room) in spaces.iter().enumerate() {
             let (center, radius) = room.label;
             d.tags.push((
                 center.map(|v| v / 10.),
-                format!("Room {}   /   {:.2} m2", i + 1, room.area),
+                format!("{}   /   {:.2} m2", labels.title(&floor.tags, i), room.area),
                 radius / 10.,
             ));
         }
         d
     }
-    fn frame(&self) -> (Pt, u32) {
+    fn frame(&self, axes: &[crate::grids::Grid]) -> (Pt, u32) {
         let mut lo = [f64::INFINITY; 2];
         let mut hi = [f64::NEG_INFINITY; 2];
-        if self.paths.is_empty() {
+        if self.paths.is_empty() && axes.is_empty() {
             return ([0., 0.], 100);
         }
         for (path, width, _) in &self.paths {
@@ -111,15 +122,21 @@ impl Drawing {
                 }
             }
         }
+        for axis in axes {
+            let k = axis.axis();
+            let v = f64::from(axis.coordinate) / 10.;
+            lo[k] = lo[k].min(v);
+            hi[k] = hi[k].max(v);
+        }
+        for k in 0..2 {
+            if !lo[k].is_finite() {
+                lo[k] = -5.;
+                hi[k] = 5.;
+            }
+        }
         let center = [(lo[0] + hi[0]) / 2., (lo[1] + hi[1]) / 2.];
         let need = ((hi[0] - lo[0]) / 350.).max((hi[1] - lo[1]) / 210.) * 1000.;
-        let scale = [
-            20, 25, 50, 75, 100, 150, 200, 250, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000,
-            200000, 500000,
-        ]
-        .into_iter()
-        .find(|&s| s as f64 >= need)
-        .unwrap_or(500000);
+        let scale = standard_scale(need);
         (center, scale)
     }
 }
@@ -137,14 +154,54 @@ fn text(out: &mut String, x: f64, y: f64, size: f64, bold: bool, color: &str, s:
     )
     .unwrap();
 }
-fn page(floor: &Level, index: usize, count: usize) -> String {
-    let drawing = Drawing::plan(floor);
-    let (center, scale) = drawing.frame();
+fn standard_scale(need: f64) -> u32 {
+    [
+        20, 25, 50, 75, 100, 150, 200, 250, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000,
+        200000, 500000,
+    ]
+    .into_iter()
+    .find(|&s| s as f64 >= need)
+    .unwrap_or(500000)
+}
+fn page(project: &Project, index: usize, count: usize) -> String {
+    let floor = &project.levels[index];
+    let drawing = Drawing::plan(floor, project);
+    let (center, scale) = drawing.frame(&project.grids);
     let unit = 1000. / scale as f64;
     let place = |[x, y]: Pt| [210. + (x - center[0]) * unit, 164. + (y - center[1]) * unit];
-    let mut out = format!(
-        "q 2.83464567 0 0 2.83464567 0 0 cm\n{INK} RG 0.3 w 10 10 400 277 re S 10 41 m 410 41 l S\n"
-    );
+    let mut out = sheet_frame();
+    for g in &project.grids {
+        let [x, y] = place([f64::from(g.coordinate) / 10.; 2]);
+        let (x1, y1, x2, y2) = if g.horizontal {
+            (23., y, 397., y)
+        } else {
+            (x, 52., x, 276.)
+        };
+        writeln!(
+            out,
+            "q 0.29 0.41 0.56 RG 0.15 w [4 1 0.7 1] 0 d {x1:.3} {y1:.3} m {x2:.3} {y2:.3} l S Q"
+        )
+        .unwrap();
+        let label = g.label();
+        let w = (label.len() as f64 * 2.2 + 2.).max(7.);
+        let (tx, ty) = if g.horizontal { (399., y) } else { (x, 52.) };
+        writeln!(
+            out,
+            "q 1 1 1 rg {ACCENT} RG 0.25 w {:.3} {:.3} {w:.2} 6 re B Q",
+            tx - w / 2.,
+            ty - 3.
+        )
+        .unwrap();
+        text(
+            &mut out,
+            tx - label.len() as f64 * 0.93,
+            ty - 1.1,
+            3.2,
+            true,
+            ACCENT,
+            &label,
+        );
+    }
     for (path, width, color) in &drawing.paths {
         writeln!(
             out,
@@ -157,6 +214,51 @@ fn page(floor: &Level, index: usize, count: usize) -> String {
             writeln!(out, "{x:.4} {y:.4} {}", if i == 0 { "m" } else { "l" }).unwrap();
         }
         out.push_str("S\n");
+    }
+    // Keep references in the sheet margin without changing the plan scale.
+    for (i, section) in project.sections.iter().enumerate() {
+        let cut = section.cut;
+        let [x, y] = place([cut.coordinate as f64 / 10.; 2]);
+        let label = format!("S{} {} / A-{}", section.id, &cut.side.name()[..1], 301 + i);
+        let (x1, y1, x2, y2, tx, ty) = if cut.side.horizontal() {
+            if !(55. ..=277.).contains(&y) {
+                continue;
+            }
+            (
+                16.,
+                y,
+                404.,
+                y,
+                if cut.side == crate::elevation::Direction::North {
+                    16.
+                } else {
+                    375.
+                },
+                y + 1.,
+            )
+        } else {
+            if !(31. ..=389.).contains(&x) {
+                continue;
+            }
+            (
+                x,
+                49.,
+                x,
+                282.,
+                x - 10.,
+                if cut.side == crate::elevation::Direction::East {
+                    283.
+                } else {
+                    45.
+                },
+            )
+        };
+        writeln!(
+            out,
+            "q {ACCENT} RG 0.16 w [3 2] 0 d {x1:.3} {y1:.3} m {x2:.3} {y2:.3} l S Q"
+        )
+        .unwrap();
+        text(&mut out, tx, ty, 2.5, true, ACCENT, &label);
     }
     for (p, label, radius) in &drawing.tags {
         let [x, y] = place(*p);
@@ -174,7 +276,7 @@ fn page(floor: &Level, index: usize, count: usize) -> String {
         .unwrap();
         text(&mut out, x - width / 2., y - 1., 3., true, ACCENT, label);
     }
-    if drawing.paths.is_empty() {
+    if drawing.paths.is_empty() && project.grids.is_empty() {
         text(&mut out, 195., 164., 4., false, INK, "Empty level");
     }
     out.push_str(
@@ -193,10 +295,10 @@ fn page(floor: &Level, index: usize, count: usize) -> String {
         &mut out,
         16.,
         18.,
-        8.,
+        (95. / floor.title(index).len() as f64).min(8.),
         true,
         INK,
-        &format!("Level {}", index + 1),
+        &floor.title(index),
     );
     text(&mut out, 124., 32., 3., true, ACCENT, "PLAN DATUM");
     text(
@@ -217,6 +319,15 @@ fn page(floor: &Level, index: usize, count: usize) -> String {
         INK,
         "Dimensions in metres. Room areas to wall centrelines.",
     );
+    finish(out, scale, index, count, 101)
+}
+
+fn sheet_frame() -> String {
+    format!(
+        "q 2.83464567 0 0 2.83464567 0 0 cm\n{INK} RG 0.3 w 10 10 400 277 re S 10 41 m 410 41 l S\n"
+    )
+}
+fn finish(mut out: String, scale: u32, index: usize, count: usize, first: usize) -> String {
     text(
         &mut out,
         250.,
@@ -246,15 +357,195 @@ fn page(floor: &Level, index: usize, count: usize) -> String {
         8.,
         true,
         INK,
-        &format!("A-{:03}", index + 101),
+        &format!("A-{:03}", index + first),
     );
     out.push_str("Q\n");
     out
 }
 
-/// Emit vector pages and a byte-accurate PDF cross-reference table.
 pub fn pdf(project: &Project) -> Vec<u8> {
     let count = project.levels.len();
+    document(count, |i| page(project, i, count))
+}
+
+use crate::elevation::{DIRECTIONS, Elevation, Material, Section};
+
+pub fn section(project: &Project, cut: Section) -> Vec<u8> {
+    vertical_pages(
+        &[Elevation::section(project, cut)],
+        &[(project.section_id(cut), cut)],
+        301 + project
+            .sections
+            .iter()
+            .position(|s| s.cut == cut)
+            .unwrap_or(0),
+    )
+}
+
+pub fn sections(project: &Project) -> Vec<u8> {
+    let cuts: Vec<_> = project
+        .sections
+        .iter()
+        .map(|s| (Some(s.id), s.cut))
+        .collect();
+    let views: Vec<_> = cuts
+        .iter()
+        .map(|(_, cut)| Elevation::section(project, *cut))
+        .collect();
+    vertical_pages(&views, &cuts, 301)
+}
+
+pub fn elevations(project: &Project) -> Vec<u8> {
+    let views = DIRECTIONS.map(|direction| Elevation::new(project, direction));
+    vertical_pages(&views, &[], 201)
+}
+fn vertical_pages(views: &[Elevation], cuts: &[(Option<u64>, Section)], first: usize) -> Vec<u8> {
+    // Match all views to the largest projected envelope for comparison.
+    let scale = standard_scale(
+        views
+            .iter()
+            .map(|v| {
+                ((v.max[0] - v.min[0]) as f64 / 312.).max((v.max[1] - v.min[1]) as f64 / 205.)
+                    * 1000.
+            })
+            .fold(0., f64::max),
+    );
+    let unit = 1000. / scale as f64;
+    document(views.len(), |i| {
+        let view = &views[i];
+        let cut = cuts.get(i).map(|(_, cut)| *cut);
+        let title = match cuts.get(i) {
+            Some((Some(id), _)) => format!("Section S{id}"),
+            Some((None, _)) => "Section A".into(),
+            None => DIRECTIONS[i].name().into(),
+        };
+        let mut out = sheet_frame();
+        let x = |v: f32| 194. + (v as f64 - (view.min[0] + view.max[0]) as f64 / 2.) * unit;
+        let y = |v: f32| 164. + (v as f64 - (view.min[1] + view.max[1]) as f64 / 2.) * unit;
+        for p in &view.panels {
+            let color = match p.material {
+                Material::Wall => "0.87 0.9 0.92",
+                Material::Return => "0.65 0.71 0.76",
+                Material::Door => "0.30 0.41 0.47",
+                Material::Window => "0.55 0.83 0.88",
+                Material::Slab => "0.48 0.57 0.61",
+                Material::Cut => "0.11 0.17 0.21",
+                Material::Finish(depth) => {
+                    if depth % 2 == 1 {
+                        "0.24 0.48 0.51"
+                    } else {
+                        "0.13 0.31 0.34"
+                    }
+                }
+            };
+            let (l, b, w, h) = (
+                x(p.left),
+                y(p.bottom),
+                x(p.right) - x(p.left),
+                y(p.top) - y(p.bottom),
+            );
+            let outline = matches!(p.material, Material::Door | Material::Window);
+            writeln!(
+                out,
+                "{color} rg {INK} RG 0.18 w {l:.4} {b:.4} {w:.4} {h:.4} re {}",
+                if outline { "B" } else { "f" }
+            )
+            .unwrap();
+            if p.material == Material::Window && w > 3. {
+                writeln!(
+                    out,
+                    "{:.4} {b:.4} m {:.4} {:.4} l S",
+                    l + w / 2.,
+                    l + w / 2.,
+                    b + h
+                )
+                .unwrap();
+            }
+        }
+        let mut prior = f64::NEG_INFINITY;
+        for (n, &z) in view.levels.iter().enumerate() {
+            let height = y(z);
+            writeln!(
+                out,
+                "{ACCENT} RG 0.18 w {:.3} {height:.3} m {:.3} {height:.3} l S",
+                x(view.min[0]) - 4.,
+                x(view.max[0]) + 4.
+            )
+            .unwrap();
+            if height - prior >= 4. {
+                text(
+                    &mut out,
+                    x(view.max[0]) + 6.,
+                    height - 1.,
+                    (52. / (view.names[n].len() + 10) as f64).min(3.),
+                    true,
+                    ACCENT,
+                    &format!("{}   {z:+.2} m", view.names[n]),
+                );
+                prior = height;
+            }
+        }
+        if view.panels.is_empty() {
+            text(&mut out, 170., 184., 4., false, INK, "No building geometry");
+        }
+        out.push_str(
+            "0.25 w 0.1 0.18 0.24 RG 117 10 m 117 41 l 243 10 m 243 41 l 333 10 m 333 41 l S\n",
+        );
+        text(
+            &mut out,
+            16.,
+            32.,
+            3.,
+            true,
+            ACCENT,
+            if cut.is_some() {
+                "CIVILCAD    /    SECTION"
+            } else {
+                "CIVILCAD    /    ELEVATION"
+            },
+        );
+        text(&mut out, 16., 18., 8., true, INK, &title);
+        text(
+            &mut out,
+            124.,
+            32.,
+            3.,
+            true,
+            ACCENT,
+            &cut.map_or_else(|| "BUILDING EXTERIOR".into(), Section::label),
+        );
+        text(
+            &mut out,
+            124.,
+            23.,
+            4.,
+            true,
+            INK,
+            &format!(
+                "{} level{}",
+                view.levels.len(),
+                if view.levels.len() == 1 { "" } else { "s" }
+            ),
+        );
+        text(
+            &mut out,
+            124.,
+            15.,
+            3.,
+            false,
+            INK,
+            if cut.is_some() {
+                "Dark cuts show cores and slabs. Teal bands show wall layers. Heights in metres."
+            } else {
+                "Level heights in metres. Doors and windows shown symbolically."
+            },
+        );
+        finish(out, scale, i, views.len(), first)
+    })
+}
+
+/// Emit vector pages and a byte-accurate PDF cross-reference table.
+fn document(count: usize, render: impl Fn(usize) -> String) -> Vec<u8> {
     let kids = (0..count)
         .map(|i| format!("{} 0 R", 5 + 2 * i))
         .collect::<Vec<_>>()
@@ -265,8 +556,8 @@ pub fn pdf(project: &Project) -> Vec<u8> {
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".into(),
     ];
-    for (i, floor) in project.levels.iter().enumerate() {
-        let stream = page(floor, i, count);
+    for i in 0..count {
+        let stream = render(i);
         objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1190.55118 841.88976] /Resources << /Font << /R 3 0 R /B 4 0 R >> >> /Contents {} 0 R >>",6+2*i));
         objects.push(format!(
             "<< /Length {} >>\nstream\n{stream}endstream",
@@ -297,6 +588,73 @@ pub fn pdf(project: &Project) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::model::Plan;
+
+    #[test]
+    fn plan_references_follow_saved_section_order() {
+        let mut p = Project::load(std::path::Path::new("examples/sections.json")).unwrap();
+        let doc = String::from_utf8(pdf(&p)).unwrap();
+        for marker in ["S19 N / A-301", "S20 E / A-302"] {
+            assert_eq!(doc.matches(marker).count(), 2);
+        }
+        let single = String::from_utf8(section(&p, p.sections[1].cut)).unwrap();
+        assert!(single.contains("(A-302)") && single.contains("(SHEET 1 OF 1)"));
+        p.sections.remove(0);
+        let doc = String::from_utf8(pdf(&p)).unwrap();
+        assert!(!doc.contains("S19 N"));
+        assert_eq!(doc.matches("S20 E / A-301").count(), 2);
+    }
+
+    #[test]
+    fn section_set_preserves_view_references_and_common_scale() {
+        use crate::elevation::Direction;
+        let mut p = Project::load(std::path::Path::new("examples/storeys.json")).unwrap();
+        p.save_section(Section::at(Direction::North, [0, 14]));
+        p.save_section(Section::at(Direction::East, [-13, 0]));
+        let doc = String::from_utf8(sections(&p)).unwrap();
+        assert!(doc.contains("/Count 2 /Kids [5 0 R 7 0 R]"));
+        assert_eq!(doc.matches("SCALE   1:50").count(), 2);
+        let mut remaining = doc.as_str();
+        for marker in ["Section S17", "A-301", "Section S18", "A-302"] {
+            remaining = remaining.split_once(marker).unwrap().1;
+        }
+    }
+
+    #[test]
+    fn section_sheet_identifies_plane_and_uses_cut_fill() {
+        let project = Project::load(std::path::Path::new("examples/storeys.json")).unwrap();
+        let doc = String::from_utf8(section(
+            &project,
+            Section::at(crate::elevation::Direction::West, [-13, 0]),
+        ))
+        .unwrap();
+        for token in [
+            "/Count 1 /Kids [5 0 R]",
+            "(A-301)",
+            "(From West at X = -1.3 m)",
+            "0.11 0.17 0.21 rg",
+        ] {
+            assert!(doc.contains(token), "{token}");
+        }
+    }
+
+    #[test]
+    fn elevations_share_one_scale_and_have_distinct_drawing_numbers() {
+        let project = Project::load(std::path::Path::new("examples/storeys.json")).unwrap();
+        let doc = String::from_utf8(elevations(&project)).unwrap();
+        assert!(doc.contains("/Count 4 /Kids [5 0 R 7 0 R 9 0 R 11 0 R]"));
+        for (i, direction) in crate::elevation::DIRECTIONS.iter().enumerate() {
+            assert!(doc.contains(&format!("({})", direction.name())));
+            assert!(doc.contains(&format!("(A-{})", 201 + i)));
+        }
+        for text in [
+            "(SCALE   1:50   /   A3)",
+            "(L1   -0.30 m)",
+            "(L2   +3.30 m)",
+        ] {
+            assert_eq!(doc.matches(text).count(), 4);
+        }
+    }
+
     #[test]
     fn multiple_levels_have_distinct_sheets_and_valid_object_offsets() {
         let mut plan = Plan {
@@ -329,8 +687,8 @@ mod tests {
     #[test]
     fn annotations_fit_the_scaled_drawing_frame() {
         let p = Project::load(std::path::Path::new("examples/dimensions.json")).unwrap();
-        let drawing = Drawing::plan(&p.levels[0]);
-        let (center, scale) = drawing.frame();
+        let drawing = Drawing::plan(&p.levels[0], &p);
+        let (center, scale) = drawing.frame(&[]);
         assert_eq!(scale, 75);
         for (path, width, _) in drawing.paths {
             for point in path {
@@ -348,5 +706,14 @@ mod tests {
         let doc = String::from_utf8(pdf(&Project::default())).unwrap();
         assert!(doc.contains("Empty level") && doc.contains("SHEET 1 OF 1"));
         assert!(!doc.contains("NaN"));
+    }
+
+    #[test]
+    fn saved_sections_include_layers_but_exteriors_do_not() {
+        let p = Project::load(std::path::Path::new("examples/compound-sections.json")).unwrap();
+        let saved = String::from_utf8(sections(&p)).unwrap();
+        let exterior = String::from_utf8(elevations(&p)).unwrap();
+        assert_eq!(saved.matches("0.24 0.48 0.51 rg").count(), 8);
+        assert!(!exterior.contains("0.24 0.48 0.51 rg"));
     }
 }
