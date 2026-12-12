@@ -244,6 +244,7 @@ impl Viewport {
                 &self.schedule.rows(project, self.editor.plan.level),
             ),
             "rooms.csv" => crate::rooms::schedule(project),
+            "materials.csv" => project.material_schedule(),
             "openings.csv" => project.opening_schedule(),
             _ => project.schedule(),
         };
@@ -736,8 +737,8 @@ impl Viewport {
                     self.tool = Tool::Rooms;
                 }
             }
-            "csv" | "openings" | "room-csv" | "slabs" | "dim-csv" | "plans" | "elevations"
-            | "section" | "sections" | "table-csv" | "table-pdf" => {
+            "csv" | "openings" | "materials" | "room-csv" | "slabs" | "dim-csv" | "plans"
+            | "elevations" | "section" | "sections" | "table-csv" | "table-pdf" => {
                 let file = match key {
                     "openings" => "openings.csv",
                     "section" => "section.pdf",
@@ -747,6 +748,7 @@ impl Viewport {
                     "dim-csv" => "dimensions.csv",
                     "slabs" => "slabs.csv",
                     "room-csv" => "rooms.csv",
+                    "materials" => "materials.csv",
                     "table-pdf" => "room-view.pdf",
                     "table-csv" => "room-view.csv",
                     _ => "walls.csv",

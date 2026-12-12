@@ -640,12 +640,16 @@ pub struct SavedSection {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WallType {
+    #[serde(default)]
+    pub material: Option<usize>,
     pub name: String,
     pub width: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default)]
+    pub materials: Vec<crate::materials::Material>,
     // Append-only. Indices remain stable across renames and model copies.
     #[serde(default)]
     pub wall_types: Vec<WallType>,
@@ -660,7 +664,8 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 10,
+            version: 11,
+            materials: vec![],
             wall_types: vec![],
             grids: vec![],
             sections: vec![],
@@ -696,6 +701,7 @@ impl Project {
         let w = &mut self.levels[level].walls[wall];
         w.wall_type = Some(self.wall_types.len());
         self.wall_types.push(WallType {
+            material: None,
             name,
             width: w.width,
         });
@@ -1030,9 +1036,9 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3..=10 => {
+            3..=11 => {
                 let mut p: Self = serde_json::from_slice(bytes)?;
-                p.version = 10;
+                p.version = 11;
                 p
             }
             _ => return Err(invalid()),
@@ -1040,9 +1046,11 @@ impl Project {
         let mut ids = std::collections::HashSet::new();
         let mut unique = |id| id > 0 && id < project.next_id && ids.insert(id);
         let mut positions = std::collections::HashSet::new();
-        if !project.wall_types.iter().enumerate().all(|(i, t)| {
-            (50..=1000).contains(&t.width) && project.check_type_name(Some(i), &t.name).is_ok()
-        }) || !crate::grids::valid(&project.grids)
+        if !project.valid_materials()
+            || !project.wall_types.iter().enumerate().all(|(i, t)| {
+                (50..=1000).contains(&t.width) && project.check_type_name(Some(i), &t.name).is_ok()
+            })
+            || !crate::grids::valid(&project.grids)
             || !project.sections.iter().all(|s| {
                 unique(s.id) && s.cut.coordinate.unsigned_abs() <= 100000 && positions.insert(s.cut)
             })
@@ -1299,6 +1307,7 @@ impl Editor {
         if next.project.levels == self.plan.project.levels
             && next.project.grids == self.plan.project.grids
             && next.project.wall_types == self.plan.project.wall_types
+            && next.project.materials == self.plan.project.materials
             && next.project.sections == self.plan.project.sections
         {
             return;
@@ -1333,7 +1342,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 10);
+        assert_eq!(p.version, 11);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -1460,7 +1469,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 10);
+        assert_eq!(p.version, 11);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -1784,7 +1793,7 @@ fn diagonal_walls_preserve_station_and_dimensions() {
 #[test]
 fn slab_follows_boundaries_and_level_copy() {
     let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
-    assert_eq!(project.version, 10);
+    assert_eq!(project.version, 11);
     assert!(
         project
             .slab_schedule()

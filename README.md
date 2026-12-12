@@ -41,6 +41,14 @@ To draw more walls of the same type, select one and press **W**. While drawing, 
 
 Projects with wall types include a **WallType** column in the wall CSV. Independent walls leave the field blank. Unused types remain available for reassignment.
 
+## Assign wall materials and calculate quantities
+
+Select a wall with a named type, open **Type material** and choose **New material**. Enter a unique name and optionally a whole-number density in kg/m³. Choose **Create and assign** to update all walls of this type across the project. Other types can reuse the same material. **Edit** updates the material everywhere it is used. Choose **Unassigned** to clear the assignment for just the current type.
+
+Open **Wall material takeoff** in Level quantities to see the current level grouped by material. **All levels · materials CSV** writes `.materials.csv` beside the project with one row per level and material. Walls without a material appear under Unassigned. Missing densities leave mass blank.
+
+The calculation treats each wall as one homogeneous material. It subtracts door and window openings from the centreline volume and multiplies the result by density before rounding. It excludes slabs, finishes and corrections for wall intersections. The density in `examples/materials.json` is illustrative.
+
 ## Place reference grids
 
 Open `examples/grids.json` or press **G** in a plan. Click to place numbered vertical axes. Press **R** or choose **Horizontal** to place lettered axes. Escape ends placement. In Grid mode the Project panel lists all axes. Choose **Move** and click a new position, or **Delete** to remove an axis. Undo and redo apply to grid changes.
@@ -151,7 +159,7 @@ Select a wall and choose **Extend to next level**, or use **Extend all to next l
 
 Wall schedules report the base elevation in metres and the top level for linked walls. Opening schedules include both the host level elevation and the absolute bottom of each opening in metres. Sill height remains relative to the host level in millimetres.
 
-**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Version 8 files retain optional level names. Version 9 files retain room labels. Saving writes version 10 with shared wall types. Earlier projects open with independent wall widths. Keep a separate copy if you need to open a project in an earlier build.
+**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Version 8 files retain optional level names. Version 9 files retain room labels. Version 10 files retain shared wall types. Earlier projects open with independent wall widths. Saving writes version 11 with materials. Older files start with unassigned materials. Keep a separate copy if you need to open a project in an earlier build.
 
 Undo (Z), redo (Y) and save (S) work while the drawing has focus. Undo retains up to 100 edits per session. Gross wall quantities count each segment independently, including overlaps. The fixed-angle 3D preview sorts solids approximately and can show incorrect occlusion. CivilCAD uses its own JSON format and cannot open RVT files.
 

@@ -1,3 +1,4 @@
+mod material;
 use crate::model::{Opening, Property};
 use crate::viewport::Viewport;
 use gpui_kit::AppContext;
@@ -28,6 +29,9 @@ pub struct Layers {
     focus: FocusHandle,
     view: Entity<Viewport>,
     expanded: Option<u64>,
+    material_menu: Option<(u64, usize, Option<usize>)>,
+    material_form: Option<material::Form>,
+    takeoff: bool,
     type_menu: Option<u64>,
     type_input: Option<(Option<usize>, Entity<InputState>)>,
     naming: Option<(usize, Entity<InputState>)>,
@@ -102,6 +106,9 @@ impl Layers {
             view,
             expanded: None,
             naming: None,
+            material_menu: None,
+            material_form: None,
+            takeoff: false,
             type_menu: None,
             type_input: None,
             tag_editor: None,
@@ -138,6 +145,16 @@ impl Render for Layers {
         let editor = &self.view.read(cx).editor;
         let p = &editor.plan;
         let walls = editor.walls();
+        if self.material_menu
+            != p.selected.and_then(|i| {
+                walls[i]
+                    .wall_type
+                    .map(|k| (walls[i].id, k, p.project.wall_types[k].material))
+            })
+        {
+            self.material_menu = None;
+            self.material_form = None;
+        }
         if self.type_menu != p.selected.map(|i| walls[i].id)
             || self.type_input.as_ref().is_some_and(|(kind, _)| {
                 kind.is_some() && *kind != p.selected.and_then(|i| walls[i].wall_type)
@@ -773,6 +790,54 @@ impl Render for Layers {
                         ),
                     )),
             )
+            .child(
+                Button::new("takeoff")
+                    .small()
+                    .label(if self.takeoff {
+                        "Hide wall materials"
+                    } else {
+                        "Wall material takeoff"
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.takeoff = !this.takeoff;
+                        cx.notify();
+                    })),
+            );
+        if self.takeoff {
+            let mut summary = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_2()
+                .child("Net volume · current level");
+            for (key, q) in p.project.takeoff(p.level) {
+                let material = key.map(|k| &p.project.materials[k]);
+                let label = material.map_or("Unassigned", |m| m.name.as_str());
+                summary = summary
+                    .child(
+                        div()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(label.to_string()),
+                    )
+                    .child(row("Walls", format!("{}  ·  {:.3} m³", q.count, q.net)));
+                if let Some(d) = material.and_then(|m| m.density) {
+                    summary = summary.child(row("Mass", format!("{:.2} kg", q.net * f64::from(d))));
+                }
+            }
+            panel = panel.child(summary).child(
+                Button::new("materials")
+                    .small()
+                    .label("All levels · materials CSV")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.view.update(cx, |v, cx| {
+                            v.command("materials");
+                            v.focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        });
+                    })),
+            );
+        }
+        panel = panel
             .child(heading("EXPORT"))
             .child(
                 div().flex().gap_1().py_1().children(
@@ -929,6 +994,8 @@ impl Render for Layers {
                     .label(format!("{type_label}  ▾"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.type_input = None;
+                        this.material_menu = None;
+                        this.material_form = None;
                         this.type_menu = (this.type_menu != Some(id)).then_some(id);
                         this.view.read(cx).focus_handle(cx).focus(window, cx);
                         cx.notify();
@@ -1027,6 +1094,9 @@ impl Render for Layers {
                     }
                     panel = panel.child(buttons);
                 }
+            }
+            if let Some(k) = kind {
+                panel = panel.child(self.material_picker(k, id, cx));
             }
             let mut modify = div().flex().gap_1().py_1();
             for (key, label) in [("m", "Move"), ("c", "Copy"), ("r", "Resize")] {
