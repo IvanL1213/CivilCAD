@@ -37,7 +37,15 @@ Open `examples/dimensions.json` or choose **Measure** (D) in a plan. Click two p
 
 For a specific wall, select it and choose **Dimension wall**, then click to place the label. A snapped wall endpoint follows its wall when it moves or changes length. If both ends match the same wall, both anchors follow that wall. Other shared corners use the first matching wall on the level. Free grid points stay fixed. Deleting a referenced wall deletes its dimensions. Copying a whole level rebinds dimensions to the copied walls.
 
-Choose **Measure** to move or flip annotation lines, remove individual dimensions, or export the project’s `.dimensions.csv`. The signed offset is positive to the left of the direction from the first point to the second. Dimensions report measurements and do not constrain geometry.
+Choose **Measure** to move or flip annotation lines, remove individual dimensions, or export the project’s `.dimensions.csv`. The signed offset is positive to the left of the direction from the first point to the second. Measurements update with the model. Editing a length changes geometry once and leaves the wall free to move in later edits.
+
+## Set a wall length
+
+Select a wall and press **L**, or choose **Set wall length · mm** under a wall dimension in **Measure**. Type whole millimetres. The drawing previews the new endpoints and measurements. Press Enter to apply, Escape to cancel, Backspace to correct a digit or Delete to clear the value. Undo restores the entire edit.
+
+The wall start and bearing stay fixed. Other wall ends at the same corner move with the edited end. Adjacent walls can rotate. An opening that no longer fits or a wall that would collapse prevents the edit. If the requested length cannot fit the 100 mm grid along the current bearing, the editor suggests a nearby length. Angled lengths are rounded to whole millimetres.
+
+Check the junction warning before pressing Enter. A partition ending midway along another wall can become disconnected, changing room counts and slab areas. Try previewing 16000 mm on wall 6 in `examples/dimensions.json` to see this case.
 
 ## Export scaled A3 sheets
 

@@ -271,6 +271,83 @@ pub struct Level {
     pub walls: Vec<Wall>,
 }
 impl Level {
+    /// Check endpoint-on-segment contacts involving a changed wall, including
+    /// the case where the moving endpoint itself rests on a stationary host.
+    pub fn loses_contact(&self, preview: &[Wall]) -> bool {
+        fn touches(w: &Wall, p: XY) -> bool {
+            let dx = i64::from(w.b[0] - w.a[0]);
+            let dy = i64::from(w.b[1] - w.a[1]);
+            let x = i64::from(p[0] - w.a[0]);
+            let y = i64::from(p[1] - w.a[1]);
+            dx * y == dy * x && (0..=dx * dx + dy * dy).contains(&(dx * x + dy * y))
+        }
+        for (i, (before, after)) in self.walls.iter().zip(preview).enumerate() {
+            if before == after {
+                continue;
+            }
+            for (j, (other, next)) in self.walls.iter().zip(preview).enumerate() {
+                if i == j {
+                    continue;
+                }
+                if (touches(before, other.a) && !touches(after, next.a))
+                    || (touches(before, other.b) && !touches(after, next.b))
+                    || (touches(other, before.a) && !touches(next, after.a))
+                    || (touches(other, before.b) && !touches(next, after.b))
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    /// Keep the start fixed. Only integer multiples of the primitive direction
+    /// vector preserve both the bearing and our 100 mm coordinate grid.
+    pub fn length_preview(&self, index: usize, mm: u32) -> Result<Vec<Wall>, String> {
+        let wall = self.walls.get(index).ok_or("Select a wall")?;
+        if mm == 0 || mm > 28_284_272 {
+            return Err("Length outside model limits".into());
+        }
+        let [dx, dy] = [wall.b[0] - wall.a[0], wall.b[1] - wall.a[1]];
+        let (mut gcd, mut r) = (dx.abs(), dy.abs());
+        while r != 0 {
+            (gcd, r) = (r, gcd % r);
+        }
+        let (x, y) = (dx / gcd, dy / gcd);
+        let step = f64::from(x).hypot(f64::from(y)) * 100.;
+        let count = (f64::from(mm) / step).round().max(1.);
+        let nearest = (count * step).round() as u32;
+        if nearest != mm {
+            return Err(format!("Nearest length on this bearing is {nearest} mm"));
+        }
+        let end = [wall.a[0] + x * count as i32, wall.a[1] + y * count as i32];
+        if end.iter().any(|p| p.unsigned_abs() > 100000) {
+            return Err("End outside model limits".into());
+        }
+        let mut walls = self.walls.clone();
+        for w in &mut walls {
+            if w.a == wall.b {
+                w.a = end;
+            } else if w.b == wall.b {
+                w.b = end;
+            } else {
+                continue;
+            }
+            if w.a == w.b {
+                return Err(format!("Would collapse wall #{}", w.id));
+            }
+            if !w.valid() {
+                return Err(format!("Opening no longer fits wall #{}", w.id));
+            }
+        }
+        if self.dimensions.iter().any(|d| {
+            d.points(&walls).is_some_and(|[a, b]| a == b)
+                && d.points(&self.walls).is_some_and(|[a, b]| a != b)
+        }) {
+            return Err("Would collapse an existing dimension".into());
+        }
+        Ok(walls)
+    }
+
     fn empty(elevation_mm: i32) -> Self {
         Self {
             elevation_mm,
@@ -1137,6 +1214,64 @@ mod tests {
         p.sections[1].cut.coordinate = 30;
         p.sections[1].id = p.levels[0].walls[0].id;
         invalid(&p);
+    }
+
+    #[test]
+    fn length_changes_follow_shared_endpoints_and_undo() {
+        let mut editor = Editor::default();
+        editor.plan.project = Project::load(Path::new("examples/dimensions.json")).unwrap();
+        let original = editor.plan.project.clone();
+        let level = &original.levels[0];
+        let dim = level.dimensions[0];
+        let index = dim.wall_index(&level.walls).unwrap();
+        let preview = level.length_preview(index, 16000).unwrap();
+        assert_eq!(preview[index].a, [75, -40]);
+        assert_eq!(preview[index].b, [-85, -40]);
+        assert_eq!(preview[0].a, preview[index].b);
+        assert_eq!(dim.length(&preview), Some(16.));
+        assert!(level.loses_contact(&preview));
+        assert!(!level.loses_contact(&level.walls));
+        editor.edit(|p| p.project.levels[0].walls = preview);
+        let edited = editor.plan.project.clone();
+        assert_eq!(
+            Project::decode(&serde_json::to_vec(&edited).unwrap()).unwrap(),
+            edited
+        );
+        editor.history(false);
+        assert_eq!(editor.plan.project, original);
+        editor.history(true);
+        assert_eq!(editor.plan.project, edited);
+    }
+
+    #[test]
+    fn length_preserves_bearing_and_rejects_stranded_openings() {
+        let p = Project::load(Path::new("examples/dimensions.json")).unwrap();
+        let level = &p.levels[0];
+        assert!(
+            level
+                .length_preview(1, 3140)
+                .unwrap_err()
+                .contains("Opening")
+        );
+        assert!(level.length_preview(1, 6200).unwrap_err().contains("6280"));
+        let walls = level.length_preview(1, 9420).unwrap();
+        assert_eq!(walls[1].b, [0, 85]);
+        assert_eq!(walls[1].inserts, level.walls[1].inserts);
+        assert_eq!(walls[2].a, walls[1].b);
+        assert!(level.loses_contact(&walls));
+    }
+
+    #[test]
+    fn length_limits_and_collapsing_connections_are_checked() {
+        let mut level = Level::empty(0);
+        level.walls.push(Wall::between([0, 0], [20, 0]).unwrap());
+        level.walls.push(Wall::between([30, 0], [20, 0]).unwrap());
+        for mm in [0, 1234, 3000, 10000100, u32::MAX] {
+            assert!(level.length_preview(0, mm).is_err());
+        }
+        let preview = level.length_preview(0, 2500).unwrap();
+        assert_eq!(preview[1].b, [25, 0]);
+        assert!(!level.loses_contact(&preview));
     }
 
     #[test]

@@ -52,6 +52,14 @@ pub struct Dimension {
     pub offset: i32,
 }
 impl Dimension {
+    pub fn wall_index(&self, walls: &[Wall]) -> Option<usize> {
+        let id = self.anchors[0].host()?;
+        if self.anchors[1].host() != Some(id) {
+            return None;
+        }
+        walls.iter().position(|w| w.id == id)
+    }
+
     pub fn wall(w: &Wall) -> Self {
         Self {
             id: 0,

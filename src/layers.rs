@@ -509,6 +509,20 @@ impl Render for Layers {
                     );
                 }
                 panel = panel.child(actions);
+                if let Some(index) = dim.wall_index(walls) {
+                    panel = panel.child(
+                        Button::new(format!("edit-length-{id}"))
+                            .small()
+                            .label("Set wall length · mm")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.view.update(cx, |v, cx| {
+                                    v.begin_length(index);
+                                    v.focus_handle(cx).focus(window, cx);
+                                    cx.notify();
+                                })
+                            })),
+                    );
+                }
             }
         } else if view.viewing_rooms() {
             panel = panel.child(heading("WALL CENTRELINES"));
@@ -552,6 +566,18 @@ impl Render for Layers {
                     },
                 )));
             }
+            panel = panel.child(
+                Button::new("wall-length")
+                    .small()
+                    .label("Set length · mm   (L)")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.view.update(cx, |v, cx| {
+                            v.begin_length(i);
+                            v.focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        })
+                    })),
+            );
             panel = panel.child(modify).child(
                 Button::new("dim-wall")
                     .small()

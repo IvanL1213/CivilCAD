@@ -50,6 +50,7 @@ enum Tool {
     Move,
     Copy,
     Resize,
+    Length,
     Place(Opening),
     Preview,
     Section(Direction),
@@ -70,6 +71,7 @@ pub struct Viewport {
     ortho: bool,
     pub editor: Editor,
     tool: Tool,
+    length_input: String,
     cache: std::cell::RefCell<crate::rooms::Cache>,
     pub room: Option<usize>,
     start: Option<XY>,
@@ -116,6 +118,7 @@ impl Viewport {
             start: None,
             pending: None,
             tool: Tool::Select,
+            length_input: String::new(),
             cache: Default::default(),
             room: None,
             focus,
@@ -412,7 +415,61 @@ impl Viewport {
             }
         }
     }
+    pub fn begin_length(&mut self, index: usize) {
+        if index >= self.editor.walls().len() {
+            return;
+        }
+        self.cancel();
+        self.editor.plan.selected = Some(index);
+        self.length_input.clear();
+        self.tool = Tool::Length;
+    }
+    fn typed_walls(&self) -> Result<Vec<Wall>, String> {
+        let p = &self.editor.plan;
+        let mm = self
+            .length_input
+            .parse::<u32>()
+            .map_err(|_| "Type whole millimetres")?;
+        p.project.levels[p.level].length_preview(p.selected.ok_or("Select a wall")?, mm)
+    }
+    fn key_down(&mut self, key: &str) {
+        if self.tool != Tool::Length {
+            self.command(key);
+            return;
+        }
+        match key {
+            "backspace" => {
+                self.length_input.pop();
+            }
+            "delete" => self.length_input.clear(),
+            "." | "," | "-" | "period" | "comma" | "minus" if self.length_input.len() < 9 => {
+                self.length_input.push(match key {
+                    "minus" | "-" => '-',
+                    _ => '.',
+                })
+            }
+            "escape" => self.tool = Tool::Select,
+            "enter" | "return" => {
+                if let Ok(walls) = self.typed_walls() {
+                    self.editor
+                        .edit(|p| p.project.levels[p.level].walls = walls);
+                    self.tool = Tool::Select;
+                }
+            }
+            k if k.len() == 1
+                && k.as_bytes()[0].is_ascii_digit()
+                && self.length_input.len() < 9 =>
+            {
+                self.length_input.push_str(k)
+            }
+            _ => {}
+        }
+    }
     pub fn command(&mut self, key: &str) {
+        if self.tool == Tool::Length {
+            self.tool = Tool::Select;
+        }
+
         if key == "delete" || key == "backspace" {
             if self.editor.plan.selected.is_none() {
                 return;
@@ -423,6 +480,11 @@ impl Viewport {
             "d" => {
                 self.cancel();
                 self.tool = Tool::Measure;
+            }
+            "l" => {
+                if let Some(index) = self.editor.plan.selected {
+                    self.begin_length(index);
+                }
             }
             "dimension-wall" => {
                 if let Some(i) = self.editor.plan.selected {
@@ -593,7 +655,34 @@ impl Render for Viewport {
         let building = (self.tool == Tool::Preview && elevation.is_none())
             .then(|| self.editor.plan.project.clone());
         let level = self.editor.plan.level;
-        let walls = self.editor.walls().to_vec();
+        let typed = (self.tool == Tool::Length).then(|| self.typed_walls());
+        let length_hint = typed.as_ref().map(|result| {
+            let value = if self.length_input.is_empty() {
+                "…"
+            } else {
+                &self.length_input
+            };
+            let status = match result {
+                Ok(walls) => {
+                    let count = walls
+                        .iter()
+                        .zip(self.editor.walls())
+                        .filter(|(a, b)| a != b)
+                        .count();
+                    let warning = if self.editor.plan.project.levels[level].loses_contact(walls) {
+                        "   ·   Wall junction will separate"
+                    } else {
+                        ""
+                    };
+                    format!("Walls affected: {count}{warning}   ·   Enter to apply")
+                }
+                Err(error) => error.clone(),
+            };
+            format!("Length  [ {value} mm ]   ·   {status}   ·   Esc to cancel")
+        });
+        let walls = typed
+            .and_then(Result::ok)
+            .unwrap_or_else(|| self.editor.walls().to_vec());
         let selected = self.editor.plan.selected;
         let preview = cursor.and_then(|c| self.preview(self.snap(c)));
         let candidate = cursor.and_then(|at| self.candidate(at));
@@ -601,7 +690,7 @@ impl Render for Viewport {
             .filter(|_| {
                 !matches!(
                     self.tool,
-                    Tool::Select | Tool::Preview | Tool::Place(_) | Tool::Rooms
+                    Tool::Select | Tool::Preview | Tool::Place(_) | Tool::Rooms | Tool::Length
                 )
             })
             .map(|c| {
@@ -618,7 +707,7 @@ impl Render for Viewport {
             });
         let show_labels = self.viewing_rooms();
         let rooms = (show_labels || self.editor.plan.project.levels[level].slab.is_some())
-            .then(|| self.rooms());
+            .then(|| self.cache.borrow_mut().get(&walls));
         let picked = self.room;
         let mut dimensions = self.editor.plan.project.levels[level].dimensions.clone();
         let live = if self.measuring() {
@@ -639,7 +728,9 @@ impl Render for Viewport {
         } else {
             None
         };
-        let hint = if let Some(side) = guide {
+        let hint = if let Some(text) = length_hint {
+            text
+        } else if let Some(side) = guide {
             let label = marker.map_or_else(
                 || format!("From {}", side.name()),
                 |p| Section::at(side, p).label(),
@@ -789,7 +880,7 @@ impl Render for Viewport {
             .overflow_hidden()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, cx| {
-                this.command(&event.keystroke.key);
+                this.key_down(&event.keystroke.key);
                 cx.notify();
                 if event.keystroke.key == "space" {
                     this.space_held = true;
