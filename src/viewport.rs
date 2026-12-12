@@ -244,6 +244,7 @@ impl Viewport {
                 &self.schedule.rows(project, self.editor.plan.level),
             ),
             "rooms.csv" => crate::rooms::schedule(project),
+            "materials.csv" => project.material_schedule(),
             "openings.csv" => project.opening_schedule(),
             _ => project.schedule(),
         };
@@ -447,7 +448,7 @@ impl Viewport {
             let plan = &self.editor.plan;
             return Some((
                 index,
-                plan.project.levels[plan.level].joined_wall(selected, index),
+                plan.project.join_preview(plan.level, selected, index),
             ));
         };
         let result = walls[selected].trim_to(target, flip).and_then(|wall| {
@@ -736,8 +737,8 @@ impl Viewport {
                     self.tool = Tool::Rooms;
                 }
             }
-            "csv" | "openings" | "room-csv" | "slabs" | "dim-csv" | "plans" | "elevations"
-            | "section" | "sections" | "table-csv" | "table-pdf" => {
+            "csv" | "openings" | "materials" | "room-csv" | "slabs" | "dim-csv" | "plans"
+            | "elevations" | "section" | "sections" | "table-csv" | "table-pdf" => {
                 let file = match key {
                     "openings" => "openings.csv",
                     "section" => "section.pdf",
@@ -747,6 +748,7 @@ impl Viewport {
                     "dim-csv" => "dimensions.csv",
                     "slabs" => "slabs.csv",
                     "room-csv" => "rooms.csv",
+                    "materials" => "materials.csv",
                     "table-pdf" => "room-view.pdf",
                     "table-csv" => "room-view.csv",
                     _ => "walls.csv",
@@ -908,6 +910,14 @@ impl Render for Viewport {
             };
             format!("Length  [ {value} mm ]   ·   {status}   ·   Esc to cancel")
         });
+        let interfaces: Vec<_> = self
+            .editor
+            .plan
+            .project
+            .wall_types
+            .iter()
+            .map(|t| t.interfaces())
+            .collect();
         let mut walls = typed
             .and_then(Result::ok)
             .unwrap_or_else(|| self.editor.walls().to_vec());
@@ -1721,6 +1731,15 @@ impl Render for Viewport {
                                 if let Ok(path)=path.build(){window.paint_path(path,rgb(shade));}
                             };
                             band(window,a,b,color);
+                            if let Some(k)=w.wall_type && half>=px(4.) {
+                                for offset in &interfaces[k] {
+                                    let delta=normal*(-2. * offset/f32::from(w.width));
+                                    let mut seam=gpui_kit::PathBuilder::stroke(px(1.));
+                                    seam.move_to(a+delta);
+                                    seam.line_to(b+delta);
+                                    if let Ok(path)=seam.build(){window.paint_path(path,rgb(0x405366));}
+                                }
+                            }
                             let offset_point =
                                 |offset: i32| a + (b - a) * (offset as f32 / (w.length() * 1000.));
                             let mut cut = |width: i32, offset: i32, shade,door:Option<&crate::model::Insert>| {

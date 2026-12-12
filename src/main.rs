@@ -1,10 +1,12 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod axon;
+mod compound;
 mod dimensions;
 mod elevation;
 mod grids;
 mod layers;
+mod materials;
 mod model;
 mod rooms;
 mod schedule;
