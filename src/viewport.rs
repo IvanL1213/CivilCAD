@@ -81,6 +81,7 @@ pub struct Viewport {
     ortho: bool,
     pub editor: Editor,
     tool: Tool,
+    drawing_type: Option<usize>,
     schedule: crate::schedule::Options,
     search: Entity<InputState>,
     distance_input: String,
@@ -146,6 +147,7 @@ impl Viewport {
             start: None,
             pending: None,
             tool: Tool::Select,
+            drawing_type: None,
             schedule: Default::default(),
             search,
             distance_input: String::new(),
@@ -394,7 +396,11 @@ impl Viewport {
     fn preview(&self, end: XY) -> Option<Wall> {
         let selected = || self.editor.walls().get(self.editor.plan.selected?);
         match self.tool {
-            Tool::Wall => Wall::between(self.start?, end),
+            Tool::Wall => self
+                .editor
+                .plan
+                .project
+                .new_wall(self.start?, end, self.drawing_type),
             Tool::Move | Tool::Copy => selected()?.relocated(end),
             Tool::Resize => selected()?.resized(end),
             _ => None,
@@ -652,6 +658,11 @@ impl Viewport {
             }
             self.tool = Tool::Select;
         }
+        if key == "t" && self.tool == Tool::Wall {
+            let next = self.drawing_type.map_or(0, |k| k + 1);
+            self.drawing_type = (next < self.editor.plan.project.wall_types.len()).then_some(next);
+            return;
+        }
         match key {
             "g" => {
                 if self.grid_mode().is_some() {
@@ -760,6 +771,9 @@ impl Viewport {
             }
             "escape" | "v" => self.cancel(),
             "w" => {
+                if let Some(i) = self.editor.plan.selected {
+                    self.drawing_type = self.editor.walls()[i].wall_type;
+                }
                 self.cancel();
                 self.tool = Tool::Wall
             }
@@ -770,6 +784,9 @@ impl Viewport {
                 self.start = None;
                 self.pending = None;
                 self.editor.history(key == "y");
+                self.drawing_type = self
+                    .drawing_type
+                    .filter(|&k| k < self.editor.plan.project.wall_types.len());
                 if self.tool == Tool::Preview {
                     self.editor.plan.selected = None;
                     self.fit_preview();
@@ -1234,6 +1251,25 @@ impl Render for Viewport {
                     })));
             }
         } else {
+            if self.tool == Tool::Wall && !self.editor.plan.project.wall_types.is_empty() {
+                let label = self.drawing_type.map_or_else(
+                    || "Independent · 200 mm".to_owned(),
+                    |i| {
+                        let t = &self.editor.plan.project.wall_types[i];
+                        format!("{} · {} mm", t.name, t.width)
+                    },
+                );
+                hint_bar = hint_bar.child(
+                    Button::new("next-wall-type")
+                        .small()
+                        .label(format!("{label}   ↻ (T)"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.command("t");
+                            this.focus.focus(window, cx);
+                            cx.notify();
+                        })),
+                );
+            }
             hint_bar = hint_bar.child(format!(
                 "{}   ·   {}    /    {}",
                 self.editor.plan.project.levels[level].title(level),

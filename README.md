@@ -35,7 +35,9 @@ Doors start at 900 × 2100 mm. Windows start at 1200 × 1200 mm with a 900 mm si
 
 Open `examples/wall-types.json` to try two linked partitions. Select a wall and open **Wall type** under Properties. Choose **New type**, enter a unique name of up to 20 printable ASCII characters and choose **Create and assign**. The type starts with the selected wall’s width. Select another wall and choose the type to apply that width.
 
-**Shared width** shows how many walls will change across all floors. Use − or + to change them together, or choose **Detach · keep width** before changing just one wall. **Rename** updates the type throughout the project. Undo restores the entire change. Copies and split segments retain their type. Newly drawn walls have independent widths. Height, openings and top constraints remain specific to each wall.
+**Shared width** shows how many walls will change across all floors. Use − or + to change them together, or choose **Detach · keep width** before changing just one wall. **Rename** updates the type throughout the project. Undo restores the entire change. Copies and split segments retain their type. Height, openings and top constraints remain specific to each wall.
+
+To draw more walls of the same type, select one and press **W**. While drawing, click the type button below the toolbar or press **T** to cycle through the project’s types and the independent 200 mm default. The preview uses the displayed width. You can switch between segments without breaking the chain. With no wall selected, **W** reuses the last drawing choice in this session.
 
 Projects with wall types include a **WallType** column in the wall CSV. Independent walls leave the field blank. Unused types remain available for reassignment.
 

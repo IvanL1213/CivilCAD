@@ -700,6 +700,15 @@ impl Project {
             width: w.width,
         });
     }
+    pub fn new_wall(&self, a: XY, b: XY, kind: Option<usize>) -> Option<Wall> {
+        let mut wall = Wall::between(a, b)?;
+        if let Some(index) = kind {
+            wall.width = self.wall_types.get(index)?.width;
+            wall.wall_type = kind;
+        }
+        Some(wall)
+    }
+
     pub fn assign_type(&mut self, level: usize, wall: usize, kind: Option<usize>) {
         let w = &mut self.levels[level].walls[wall];
         if let Some(index) = kind {
@@ -2327,5 +2336,45 @@ mod wall_type_tests {
         );
         plan.project.assign_type(0, 1, None);
         assert!(plan.project.levels[0].joined_wall(0, 1).is_err());
+    }
+
+    #[test]
+    fn chained_walls_can_switch_types_without_retroactive_changes() {
+        let mut editor = Editor::default();
+        editor.plan.project = sample();
+        for (i, kind) in [Some(0), None, Some(0)].into_iter().enumerate() {
+            let x = i as i32 * 40;
+            let wall = editor
+                .plan
+                .project
+                .new_wall([x, 200], [x + 40, 200], kind)
+                .unwrap();
+            editor.edit(|p| p.project.append_wall(0, wall));
+        }
+        assert_eq!(
+            editor.walls()[8..]
+                .iter()
+                .map(|w| w.width)
+                .collect::<Vec<_>>(),
+            vec![250, 200, 250]
+        );
+        editor.history(false);
+        assert_eq!(editor.walls().last().unwrap().wall_type, None);
+        editor.history(true);
+        assert_eq!(editor.walls().last().unwrap().wall_type, Some(0));
+        assert!(
+            editor
+                .plan
+                .project
+                .new_wall([0, 0], [0, 0], Some(0))
+                .is_none()
+        );
+        assert!(
+            editor
+                .plan
+                .project
+                .new_wall([0, 0], [10, 0], Some(1))
+                .is_none()
+        );
     }
 }
