@@ -185,6 +185,9 @@ impl Viewport {
         let path = self.path.with_extension(file);
         let mut f = std::fs::File::create_new(&path)?;
         let project = &self.editor.plan.project;
+        if file == "sections.pdf" {
+            return f.write_all(&crate::sheets::sections(project));
+        }
         if file == "elevations.pdf" {
             return f.write_all(&crate::sheets::elevations(project));
         }
@@ -225,6 +228,13 @@ impl Viewport {
             Tool::Section(d) => Some(d),
             _ => self.cut.map(|c| c.side),
         }
+    }
+    pub fn open_section(&mut self, cut: Section) {
+        self.cancel();
+        self.plan_camera = Some(self.camera);
+        self.tool = Tool::Preview;
+        self.cut = Some(cut);
+        self.fit_preview();
     }
     pub fn start_section(&mut self, side: Direction) {
         let exit = self.tool == Tool::Section(side);
@@ -336,11 +346,7 @@ impl Viewport {
         match self.tool {
             Tool::Preview => {}
             Tool::Section(side) => {
-                self.cancel();
-                self.plan_camera = Some(self.camera);
-                self.tool = Tool::Preview;
-                self.cut = Some(Section::at(side, end));
-                self.fit_preview();
+                self.open_section(Section::at(side, end));
             }
             Tool::Measure => {
                 if let Some(dim) = self.pending.take() {
@@ -454,10 +460,11 @@ impl Viewport {
                 }
             }
             "csv" | "openings" | "room-csv" | "slabs" | "dim-csv" | "plans" | "elevations"
-            | "section" => {
+            | "section" | "sections" => {
                 let file = match key {
                     "openings" => "openings.csv",
                     "section" => "section.pdf",
+                    "sections" => "sections.pdf",
                     "elevations" => "elevations.pdf",
                     "plans" => "plans.pdf",
                     "dim-csv" => "dimensions.csv",
@@ -626,6 +633,7 @@ impl Render for Viewport {
             d.id = 0;
             dimensions.push(d);
         }
+        let saved_sections = self.editor.plan.project.sections.clone();
         let guide = if let Tool::Section(side) = self.tool {
             Some(side)
         } else {
@@ -638,8 +646,14 @@ impl Render for Viewport {
             );
             format!("{label}   ·   Click to cut section   ·   Esc to cancel")
         } else if let Some(cut) = self.cut {
+            let name = self
+                .editor
+                .plan
+                .project
+                .section_id(cut)
+                .map_or_else(|| "Temporary section".into(), |id| format!("Section S{id}"));
             format!(
-                "Section A   ·   {}   ·   Cut in amber   ·   Esc for plan",
+                "{name}   ·   {}   ·   Cut in amber   ·   Esc for plan",
                 cut.label()
             )
         } else if self.measuring() {
@@ -982,6 +996,11 @@ impl Render for Viewport {
                             if let Some(ends)=dim.points(&walls){
                                 crate::dimensions::paint(window,cx,ends.map(screen),px(dim.offset as f32*camera.scale/10.),dim.length(&walls).unwrap(),dim.id==0);
                             }
+                        }
+                        for section in saved_sections {
+                            let a=section.cut.coordinate;
+                            let anchor=screen([a,a]);
+                            section.cut.paint_marker(window,cx,area,anchor,section.id);
                         }
                         if let Some(p) = marker {
                             if let Some(side)=guide {

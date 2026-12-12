@@ -65,7 +65,9 @@ Open `examples/storeys.json` and choose **N**, **E**, **S** or **W** under **Ele
 
 In **Section**, choose the side you are looking from. Move the amber guide over the plan and click to place the vertical plane. **N** and **S** use the Y coordinate. **E** and **W** use X. Cut walls and slabs appear amber. The surfaces beyond the plane retain their elevation colours. Try **E** at X = −1.3 m in `examples/storeys.json` to cut through a window and see the sill and head.
 
-Use **Export A3 section · PDF** while the section is open. Sheet A-301 records the side, coordinate and scale, with dark fill on cut material. Rename an existing `.section.pdf` before exporting again. Escape restores the plan. Section positions are temporary and axis-aligned.
+Use **Export A3 section · PDF** while the section is open. The sheet records the side, coordinate and scale, with dark fill on cut material. Rename an existing `.section.pdf` before exporting again. Escape restores the plan. Cuts are axis-aligned. Choose **+ Save section view** to keep the position and direction, then save the project. Reopen a saved cut from the Project panel by its S number. **Remove** deletes the view and its plan marker. Undo and redo include saved views.
+
+Open `examples/sections.json` to see two saved sections. **Export saved sections · PDF** creates a `.sections.pdf` with one common scale and sheets numbered from A-301. The plan PDF references the corresponding sheet for each cut within the drawing frame. Removing a view renumbers subsequent sheets while retaining their S numbers. Regenerate both PDFs together after changes. Check nearby marker labels for overlap.
 
 ## Coordinate floor elevations and wall heights
 
@@ -75,7 +77,7 @@ Select a wall and choose **Extend to next level**, or use **Extend all to next l
 
 Wall schedules report the base elevation in metres and the top level for linked walls. Opening schedules include both the host level elevation and the absolute bottom of each opening in metres. Sill height remains relative to the host level in millimetres.
 
-**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Saving writes version 5 with aligned dimensions. Keep a separate copy if you need to open a project in an earlier build.
+**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Saving writes version 6 with saved section views. Keep a separate copy if you need to open a project in an earlier build.
 
 Undo (Z), redo (Y) and save (S) work while the drawing has focus. Undo retains up to 100 edits per session. Gross wall quantities count each segment independently, including overlaps. The fixed-angle 3D preview sorts solids approximately and can show incorrect occlusion. CivilCAD uses its own JSON format and cannot open RVT files.
 

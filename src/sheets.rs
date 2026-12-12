@@ -140,7 +140,8 @@ fn standard_scale(need: f64) -> u32 {
     .find(|&s| s as f64 >= need)
     .unwrap_or(500000)
 }
-fn page(floor: &Level, index: usize, count: usize) -> String {
+fn page(project: &Project, index: usize, count: usize) -> String {
+    let floor = &project.levels[index];
     let drawing = Drawing::plan(floor);
     let (center, scale) = drawing.frame();
     let unit = 1000. / scale as f64;
@@ -158,6 +159,51 @@ fn page(floor: &Level, index: usize, count: usize) -> String {
             writeln!(out, "{x:.4} {y:.4} {}", if i == 0 { "m" } else { "l" }).unwrap();
         }
         out.push_str("S\n");
+    }
+    // Keep references in the sheet margin without changing the plan scale.
+    for (i, section) in project.sections.iter().enumerate() {
+        let cut = section.cut;
+        let [x, y] = place([cut.coordinate as f64 / 10.; 2]);
+        let label = format!("S{} {} / A-{}", section.id, &cut.side.name()[..1], 301 + i);
+        let (x1, y1, x2, y2, tx, ty) = if cut.side.horizontal() {
+            if !(55. ..=277.).contains(&y) {
+                continue;
+            }
+            (
+                16.,
+                y,
+                404.,
+                y,
+                if cut.side == crate::elevation::Direction::North {
+                    16.
+                } else {
+                    375.
+                },
+                y + 1.,
+            )
+        } else {
+            if !(31. ..=389.).contains(&x) {
+                continue;
+            }
+            (
+                x,
+                49.,
+                x,
+                282.,
+                x - 10.,
+                if cut.side == crate::elevation::Direction::East {
+                    283.
+                } else {
+                    45.
+                },
+            )
+        };
+        writeln!(
+            out,
+            "q {ACCENT} RG 0.16 w [3 2] 0 d {x1:.3} {y1:.3} m {x2:.3} {y2:.3} l S Q"
+        )
+        .unwrap();
+        text(&mut out, tx, ty, 2.5, true, ACCENT, &label);
     }
     for (p, label, radius) in &drawing.tags {
         let [x, y] = place(*p);
@@ -264,20 +310,41 @@ fn finish(mut out: String, scale: u32, index: usize, count: usize, first: usize)
 
 pub fn pdf(project: &Project) -> Vec<u8> {
     let count = project.levels.len();
-    document(count, |i| page(&project.levels[i], i, count))
+    document(count, |i| page(project, i, count))
 }
 
 use crate::elevation::{DIRECTIONS, Elevation, Material, Section};
 
 pub fn section(project: &Project, cut: Section) -> Vec<u8> {
-    vertical_pages(&[Elevation::section(project, cut)], Some(cut))
+    vertical_pages(
+        &[Elevation::section(project, cut)],
+        &[(project.section_id(cut), cut)],
+        301 + project
+            .sections
+            .iter()
+            .position(|s| s.cut == cut)
+            .unwrap_or(0),
+    )
+}
+
+pub fn sections(project: &Project) -> Vec<u8> {
+    let cuts: Vec<_> = project
+        .sections
+        .iter()
+        .map(|s| (Some(s.id), s.cut))
+        .collect();
+    let views: Vec<_> = cuts
+        .iter()
+        .map(|(_, cut)| Elevation::section(project, *cut))
+        .collect();
+    vertical_pages(&views, &cuts, 301)
 }
 
 pub fn elevations(project: &Project) -> Vec<u8> {
     let views = DIRECTIONS.map(|direction| Elevation::new(project, direction));
-    vertical_pages(&views, None)
+    vertical_pages(&views, &[], 201)
 }
-fn vertical_pages(views: &[Elevation], cut: Option<Section>) -> Vec<u8> {
+fn vertical_pages(views: &[Elevation], cuts: &[(Option<u64>, Section)], first: usize) -> Vec<u8> {
     // Match all views to the largest projected envelope for comparison.
     let scale = standard_scale(
         views
@@ -291,6 +358,12 @@ fn vertical_pages(views: &[Elevation], cut: Option<Section>) -> Vec<u8> {
     let unit = 1000. / scale as f64;
     document(views.len(), |i| {
         let view = &views[i];
+        let cut = cuts.get(i).map(|(_, cut)| *cut);
+        let title = match cuts.get(i) {
+            Some((Some(id), _)) => format!("Section S{id}"),
+            Some((None, _)) => "Section A".into(),
+            None => DIRECTIONS[i].name().into(),
+        };
         let mut out = sheet_frame();
         let x = |v: f32| 194. + (v as f64 - (view.min[0] + view.max[0]) as f64 / 2.) * unit;
         let y = |v: f32| 164. + (v as f64 - (view.min[1] + view.max[1]) as f64 / 2.) * unit;
@@ -369,19 +442,7 @@ fn vertical_pages(views: &[Elevation], cut: Option<Section>) -> Vec<u8> {
                 "CIVILCAD    /    ELEVATION"
             },
         );
-        text(
-            &mut out,
-            16.,
-            18.,
-            8.,
-            true,
-            INK,
-            if cut.is_some() {
-                "Section A"
-            } else {
-                DIRECTIONS[i].name()
-            },
-        );
+        text(&mut out, 16., 18., 8., true, INK, &title);
         text(
             &mut out,
             124.,
@@ -417,13 +478,7 @@ fn vertical_pages(views: &[Elevation], cut: Option<Section>) -> Vec<u8> {
                 "Level heights in metres. Doors and windows shown symbolically."
             },
         );
-        finish(
-            out,
-            scale,
-            i,
-            views.len(),
-            if cut.is_some() { 301 } else { 201 },
-        )
+        finish(out, scale, i, views.len(), first)
     })
 }
 
@@ -471,6 +526,36 @@ fn document(count: usize, render: impl Fn(usize) -> String) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::model::Plan;
+
+    #[test]
+    fn plan_references_follow_saved_section_order() {
+        let mut p = Project::load(std::path::Path::new("examples/sections.json")).unwrap();
+        let doc = String::from_utf8(pdf(&p)).unwrap();
+        for marker in ["S19 N / A-301", "S20 E / A-302"] {
+            assert_eq!(doc.matches(marker).count(), 2);
+        }
+        let single = String::from_utf8(section(&p, p.sections[1].cut)).unwrap();
+        assert!(single.contains("(A-302)") && single.contains("(SHEET 1 OF 1)"));
+        p.sections.remove(0);
+        let doc = String::from_utf8(pdf(&p)).unwrap();
+        assert!(!doc.contains("S19 N"));
+        assert_eq!(doc.matches("S20 E / A-301").count(), 2);
+    }
+
+    #[test]
+    fn section_set_preserves_view_references_and_common_scale() {
+        use crate::elevation::Direction;
+        let mut p = Project::load(std::path::Path::new("examples/storeys.json")).unwrap();
+        p.save_section(Section::at(Direction::North, [0, 14]));
+        p.save_section(Section::at(Direction::East, [-13, 0]));
+        let doc = String::from_utf8(sections(&p)).unwrap();
+        assert!(doc.contains("/Count 2 /Kids [5 0 R 7 0 R]"));
+        assert_eq!(doc.matches("SCALE   1:50").count(), 2);
+        let mut remaining = doc.as_str();
+        for marker in ["Section S17", "A-301", "Section S18", "A-302"] {
+            remaining = remaining.split_once(marker).unwrap().1;
+        }
+    }
 
     #[test]
     fn section_sheet_identifies_plane_and_uses_cut_fill() {

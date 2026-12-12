@@ -287,7 +287,15 @@ impl Level {
     }
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedSection {
+    pub id: u64,
+    pub cut: crate::elevation::Section,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default)]
+    pub sections: Vec<SavedSection>,
     version: u8,
     next_id: u64,
     pub levels: Vec<Level>,
@@ -295,13 +303,27 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 5,
+            version: 6,
+            sections: vec![],
             next_id: 1,
             levels: vec![Level::empty(0)],
         }
     }
 }
 impl Project {
+    pub fn section_id(&self, cut: crate::elevation::Section) -> Option<u64> {
+        self.sections.iter().find(|s| s.cut == cut).map(|s| s.id)
+    }
+    pub fn save_section(&mut self, cut: crate::elevation::Section) {
+        if cut.coordinate.unsigned_abs() <= 100000 && self.section_id(cut).is_none() {
+            self.sections.push(SavedSection {
+                id: self.next_id,
+                cut,
+            });
+            self.next_id += 1;
+        }
+    }
+
     fn gap(&self, i: usize) -> Option<i32> {
         self.levels
             .get(i + 1)?
@@ -535,16 +557,19 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3 | 4 | 5 => {
+            3..=6 => {
                 let mut p: Self = serde_json::from_slice(bytes)?;
-                p.version = 5;
+                p.version = 6;
                 p
             }
             _ => return Err(invalid()),
         };
         let mut ids = std::collections::HashSet::new();
         let mut unique = |id| id > 0 && id < project.next_id && ids.insert(id);
-        if project.levels.is_empty()
+        let mut positions = std::collections::HashSet::new();
+        if !project.sections.iter().all(|s| {
+            unique(s.id) && s.cut.coordinate.unsigned_abs() <= 100000 && positions.insert(s.cut)
+        }) || project.levels.is_empty()
             || project.next_id == 0
             || project.next_id > i64::MAX as u64
             || !project
@@ -729,7 +754,9 @@ impl Editor {
             next.project.next_id = next.project.next_id.max(latest.project.next_id);
         }
         change(&mut next);
-        if next.project.levels == self.plan.project.levels {
+        if next.project.levels == self.plan.project.levels
+            && next.project.sections == self.plan.project.sections
+        {
             return;
         }
         self.redo.clear();
@@ -762,7 +789,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 5);
+        assert_eq!(p.version, 6);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -889,7 +916,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 5);
+        assert_eq!(p.version, 6);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -1067,6 +1094,52 @@ mod tests {
         assert_eq!(e.walls().len(), 1);
     }
     #[test]
+    fn sections_round_trip_and_follow_editor_history() {
+        use crate::elevation::{Direction, Section};
+        let mut e = Editor::default();
+        let north = Section::at(Direction::North, [0, -14]);
+        let south = Section::at(Direction::South, [0, -14]);
+        e.edit(|p| p.project.save_section(north));
+        e.edit(|p| p.project.save_section(north));
+        e.history(false);
+        assert!(e.plan.project.sections.is_empty());
+        e.history(true);
+        e.edit(|p| p.project.save_section(south));
+        let original = e.plan.project.clone();
+        assert_eq!(original.sections.len(), 2);
+        assert_eq!(
+            Project::decode(&serde_json::to_vec(&original).unwrap()).unwrap(),
+            original
+        );
+        e.edit(|p| {
+            p.project.sections.remove(0);
+        });
+        assert_eq!(e.plan.project.section_id(south), original.section_id(south));
+        e.history(false);
+        assert_eq!(e.plan.project, original);
+        e.history(true);
+        assert_eq!(e.plan.project.section_id(north), None);
+    }
+
+    #[test]
+    fn reject_duplicate_or_invalid_section_references() {
+        use crate::elevation::{Direction, Section};
+        let mut p = Project::default();
+        p.append_wall(0, Wall::between([0, 0], [40, 0]).unwrap());
+        p.save_section(Section::at(Direction::East, [20, 0]));
+        p.save_section(Section::at(Direction::East, [30, 0]));
+        let invalid =
+            |p: &Project| assert!(Project::decode(&serde_json::to_vec(p).unwrap()).is_err());
+        p.sections[1].cut.coordinate = 20;
+        invalid(&p);
+        p.sections[1].cut.coordinate = i32::MIN;
+        invalid(&p);
+        p.sections[1].cut.coordinate = 30;
+        p.sections[1].id = p.levels[0].walls[0].id;
+        invalid(&p);
+    }
+
+    #[test]
     fn persistence() {
         let path = std::env::temp_dir().join(format!("civilcad-test-{}.json", std::process::id()));
         let mut p = Project::default();
@@ -1109,7 +1182,7 @@ fn diagonal_walls_preserve_station_and_dimensions() {
 #[test]
 fn slab_follows_boundaries_and_level_copy() {
     let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
-    assert_eq!(project.version, 5);
+    assert_eq!(project.version, 6);
     assert!(
         project
             .slab_schedule()

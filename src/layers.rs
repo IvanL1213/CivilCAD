@@ -131,6 +131,77 @@ impl Render for Layers {
             }
             levels = levels.child(sides);
         }
+        if let Some(cut) = self.view.read(cx).cut
+            && p.project.section_id(cut).is_none()
+        {
+            levels = levels.child(
+                Button::new("keep-section")
+                    .small()
+                    .label("+ Save section view")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.view.update(cx, |v, cx| {
+                            v.editor.edit(|p| p.project.save_section(cut));
+                            v.focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        })
+                    })),
+            );
+        }
+        for (i, s) in p.project.sections.iter().enumerate() {
+            let (id, cut) = (s.id, s.cut);
+            let axis = if cut.side.horizontal() { "Y" } else { "X" };
+            let button = Button::new(("saved-section", i)).small().label(format!(
+                "S{id}  ·  {}  {axis} {:+.1} m",
+                &cut.side.name()[..1],
+                cut.coordinate as f32 / 10.
+            ));
+            let button = if self.view.read(cx).cut == Some(cut) {
+                button.primary()
+            } else {
+                button
+            };
+            levels = levels.child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(button.on_click(cx.listener(move |this, _, window, cx| {
+                        this.view.update(cx, |v, cx| {
+                            v.open_section(cut);
+                            v.focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        })
+                    })))
+                    .child(
+                        Button::new(("remove-section", i))
+                            .small()
+                            .label("Remove")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.view.update(cx, |v, cx| {
+                                    v.editor.edit(|p| p.project.sections.retain(|s| s.id != id));
+                                    if v.cut == Some(cut) {
+                                        v.cancel();
+                                    }
+                                    v.focus_handle(cx).focus(window, cx);
+                                    cx.notify();
+                                })
+                            })),
+                    ),
+            );
+        }
+        if !p.project.sections.is_empty() {
+            levels = levels.child(
+                Button::new("section-set")
+                    .small()
+                    .label("Export saved sections · PDF")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.view.update(cx, |v, cx| {
+                            v.command("sections");
+                            v.focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        })
+                    })),
+            );
+        }
         let mut actions = div().flex().gap_1();
         for (id, label) in [("add", "+ Level"), ("duplicate", "Copy to top")] {
             actions = actions.child(

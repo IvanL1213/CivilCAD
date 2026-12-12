@@ -2,7 +2,7 @@
 //! faces project to rectangles whose depth varies linearly across the page.
 use crate::model::{Opening, Project};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Direction {
     North,
     East,
@@ -146,7 +146,7 @@ fn faces(project: &Project, direction: Direction) -> Vec<Face> {
 }
 
 /// Position in plan grid units, viewed from the named side.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Section {
     pub side: Direction,
     pub coordinate: i32,
@@ -159,6 +159,95 @@ impl Direction {
 }
 
 impl Section {
+    pub fn paint_marker(
+        self,
+        window: &mut Window,
+        cx: &mut App,
+        area: Bounds<Pixels>,
+        anchor: Point<Pixels>,
+        id: u64,
+    ) {
+        let horizontal = self.side.horizontal();
+        let (offset, length, limit) = if horizontal {
+            (anchor.y - area.origin.y, area.size.width, area.size.height)
+        } else {
+            (anchor.x - area.origin.x, area.size.height, area.size.width)
+        };
+        if offset < px(0.) || offset > limit {
+            return;
+        }
+        let position = |along, across| {
+            area.origin
+                + if horizontal {
+                    point(along, offset + across)
+                } else {
+                    point(offset + across, along)
+                }
+        };
+        let mut along = px(0.);
+        while along < length {
+            let dash = (length - along).min(px(9.));
+            window.paint_quad(fill(
+                Bounds {
+                    origin: position(along, px(0.)),
+                    size: if horizontal {
+                        size(dash, px(1.))
+                    } else {
+                        size(px(1.), dash)
+                    },
+                },
+                rgb(0xb38c58),
+            ));
+            along += px(17.);
+        }
+        let text = format!("S{id}  {}", &self.side.name()[..1]);
+        let run = TextRun {
+            len: text.len(),
+            font: Default::default(),
+            color: rgb(0xffcf8a).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window
+            .text_system()
+            .shape_line(text.into(), px(12.), &[run], None);
+        let width = line.width + px(12.);
+        let origin = if horizontal {
+            position(
+                if self.side == Direction::South {
+                    length - width - px(8.)
+                } else {
+                    px(8.)
+                },
+                px(-10.),
+            )
+        } else {
+            position(
+                if self.side == Direction::West {
+                    length - px(28.)
+                } else {
+                    px(8.)
+                },
+                width * (-0.5),
+            )
+        };
+        window.paint_quad(fill(
+            Bounds {
+                origin,
+                size: size(width, px(20.)),
+            },
+            rgb(0x463720),
+        ));
+        let _ = line.paint(
+            origin + point(px(6.), px(0.)),
+            px(20.),
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
+    }
     pub fn at(side: Direction, point: crate::model::XY) -> Self {
         Self {
             side,
