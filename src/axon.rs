@@ -21,8 +21,20 @@ impl Orientation {
             pitch: Self::ISO,
         }
     }
+    pub const TOP: Self = Self {
+        yaw: 45.,
+        pitch: 90.,
+    };
+
+    pub fn is_top(self) -> bool {
+        self == Self::TOP
+    }
     pub fn preset(self) -> Option<usize> {
-        (0..4).find(|&i| self == Self::corner(i))
+        if self.is_top() {
+            Some(4)
+        } else {
+            (0..4).find(|&i| self == Self::corner(i))
+        }
     }
     pub fn orbit(self, dx: f32, dy: f32) -> Self {
         // One full turn per 900 points. Keep the camera above the slab.
@@ -45,7 +57,9 @@ impl Orientation {
     }
     fn project(self, [x, y, z]: [f32; 3]) -> [f32; 2] {
         // Preserve the original isometric scale at the preset pitch.
-        let (depth, vertical) = if self.pitch == Self::ISO {
+        let (depth, vertical) = if self.is_top() {
+            (0.8660254, 0.)
+        } else if self.pitch == Self::ISO {
             (0.5, 1.)
         } else {
             let (s, c) = self.pitch.to_radians().sin_cos();

@@ -560,6 +560,24 @@ fn compact_window_keeps_status_and_presets_accessible() {
 }
 
 #[test]
+fn top_preset_keeps_3d_selection_and_can_return_to_isometric() {
+    let mut rt = workspace("examples/footings.json");
+    press(&mut rt, "cmd-3");
+    pick(&mut rt, "orbit", 4);
+    assert!(rt.state.orientation.is_top());
+    let screen = |p| rt.state.orientation.screen(p);
+    assert_eq!(screen([-5., -3., 0.]), screen([-5., -3., 3.6]));
+    assert!(screen([0., 1., 0.]).y < 0.);
+    click_model(&mut rt, [-5., -3., 0.]);
+    assert_eq!(rt.state.selected_id(), Some(1));
+    press(&mut rt, "isolate-element");
+    assert_eq!(rt.state.isolated_id(), Some(1));
+    pick(&mut rt, "orbit", 0);
+    assert_eq!(rt.state.orientation.preset(), Some(0));
+    assert_eq!(rt.state.isolated_id(), Some(1));
+}
+
+#[test]
 fn orbit_keeps_selected_column_fixed_and_middle_drag_pans() {
     let mut rt = workspace("examples/frame.json");
     rt.state.editor.plan.column = Some(0);

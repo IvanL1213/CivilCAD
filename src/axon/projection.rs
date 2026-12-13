@@ -93,6 +93,8 @@ pub struct Projection {
 impl Projection {
     pub fn new(building: &Project, view: View, isolated: Option<u64>) -> Self {
         let mut faces = vec![];
+        let mut overhead = vec![];
+        let is_top = view.orientation.is_top();
         let solids = solids(building, view);
         for group in solids.chunk_by(|a, b| a.0 == b.0) {
             let level = group[0].0;
@@ -109,7 +111,7 @@ impl Projection {
                 for room in crate::rooms::detect(&floor.walls) {
                     for ring in room.rings {
                         for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-                            if at(b, z).x > at(a, z).x {
+                            if !is_top && at(b, z).x > at(a, z).x {
                                 faces.push(Face {
                                     level,
                                     id: slab.id,
@@ -127,13 +129,18 @@ impl Projection {
                         surface.push(ring.into_iter().map(|p| at(p, z)).collect());
                     }
                 }
-                faces.push(Face {
+                let slab_face = Face {
                     level,
                     id: slab.id,
                     shade: 4,
                     rings: surface,
                     corners: None,
-                });
+                };
+                if is_top {
+                    overhead.push((z, slab_face));
+                } else {
+                    faces.push(slab_face);
+                }
             }
             let isolated_solids;
             let group = if let Some(id) = isolated {
@@ -146,6 +153,23 @@ impl Projection {
             } else {
                 group
             };
+            if is_top {
+                for &(_, id, solid) in group {
+                    let corners = visibility::FACES[2]
+                        .map(|i| Point::from(view.orientation.project(solid[i])));
+                    overhead.push((
+                        solid[3][2],
+                        Face {
+                            level,
+                            id,
+                            shade: 2,
+                            rings: vec![corners.to_vec()],
+                            corners: Some(corners),
+                        },
+                    ));
+                }
+                continue;
+            }
             for face in visibility::ordered(group) {
                 let points = face
                     .vertices
@@ -163,6 +187,11 @@ impl Projection {
                     corners: Some(corners),
                 });
             }
+        }
+        // Levels can overlap vertically. Sort horizontal surfaces across the whole model.
+        if is_top {
+            overhead.sort_by(|a, b| a.0.total_cmp(&b.0));
+            faces.extend(overhead.into_iter().map(|(_, face)| face));
         }
         Self { faces }
     }
@@ -286,4 +315,32 @@ fn isolated_slab_uses_room_boundaries_without_showing_the_walls() {
     assert!(projection.faces.iter().all(|face| face.id == slab.id));
     let slab_point = view.orientation.screen([-2.5, 2., floor.metres()]);
     assert_eq!(projection.hits(slab_point, 0.), vec![(0, slab.id)]);
+}
+
+#[test]
+fn top_view_picks_the_highest_surface_even_across_levels() {
+    let mut plan = crate::model::Plan::default();
+    let mut wall = crate::model::Wall::between([0, 0], [40, 0]).unwrap();
+    wall.height = 7000;
+    plan.project.append_wall(0, wall);
+    plan.add_level(true);
+    plan.project.levels[1].walls[0].height = 3000;
+    let first = plan.project.levels[0].walls[0].id;
+    let second = plan.project.levels[1].walls[0].id;
+    let view = View {
+        orientation: Orientation::TOP,
+        only: None,
+    };
+    let point = view.orientation.screen([2., 0., 0.]);
+    let projection = Projection::new(&plan.project, view, None);
+    assert_eq!(projection.hits(point, 0.), vec![(0, first), (1, second)]);
+    let projection = Projection::new(
+        &plan.project,
+        View {
+            only: Some(1),
+            ..view
+        },
+        None,
+    );
+    assert_eq!(projection.hits(point, 0.), vec![(1, second)]);
 }
