@@ -1117,8 +1117,13 @@ impl Render for Viewport {
                 .editor
                 .plan
                 .project
-                .section_id(cut)
-                .map_or_else(|| "Temporary section".into(), |id| format!("Section S{id}"));
+                .sections
+                .iter()
+                .find(|s| s.cut == cut)
+                .map_or_else(
+                    || "Temporary section".into(),
+                    crate::model::SavedSection::title,
+                );
             format!(
                 "{name}   ·   {}   ·   Cut in amber   ·   Esc for plan",
                 cut.label()
@@ -1826,7 +1831,7 @@ impl Render for Viewport {
                         for section in saved_sections {
                             let a=section.cut.coordinate;
                             let anchor=screen([a,a]);
-                            section.cut.paint_marker(window,cx,area,anchor,section.id);
+                            section.cut.paint_marker(window,cx,area,anchor,&section);
                         }
                         if let Some((p,valid))=split_mark{
                             let center=screen(p);

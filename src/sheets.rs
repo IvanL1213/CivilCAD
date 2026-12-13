@@ -220,6 +220,10 @@ fn page(project: &Project, index: usize, count: usize) -> String {
         let cut = section.cut;
         let [x, y] = place([cut.coordinate as f64 / 10.; 2]);
         let label = format!("S{} {} / A-{}", section.id, &cut.side.name()[..1], 301 + i);
+        let label = section
+            .name
+            .as_ref()
+            .map_or_else(|| label.clone(), |name| format!("{label} - {name}"));
         let (x1, y1, x2, y2, tx, ty) = if cut.side.horizontal() {
             if !(55. ..=277.).contains(&y) {
                 continue;
@@ -258,7 +262,15 @@ fn page(project: &Project, index: usize, count: usize) -> String {
             "q {ACCENT} RG 0.16 w [3 2] 0 d {x1:.3} {y1:.3} m {x2:.3} {y2:.3} l S Q"
         )
         .unwrap();
-        text(&mut out, tx, ty, 2.5, true, ACCENT, &label);
+        text(
+            &mut out,
+            tx.min(404. - label.len() as f64 * 2.5),
+            ty,
+            2.5,
+            true,
+            ACCENT,
+            &label,
+        );
     }
     for (p, label, radius) in &drawing.tags {
         let [x, y] = place(*p);
@@ -373,7 +385,7 @@ use crate::elevation::{DIRECTIONS, Elevation, Material, Section};
 pub fn section(project: &Project, cut: Section) -> Vec<u8> {
     vertical_pages(
         &[Elevation::section(project, cut)],
-        &[(project.section_id(cut), cut)],
+        &[(project.sections.iter().find(|s| s.cut == cut), cut)],
         301 + project
             .sections
             .iter()
@@ -383,11 +395,7 @@ pub fn section(project: &Project, cut: Section) -> Vec<u8> {
 }
 
 pub fn sections(project: &Project) -> Vec<u8> {
-    let cuts: Vec<_> = project
-        .sections
-        .iter()
-        .map(|s| (Some(s.id), s.cut))
-        .collect();
+    let cuts: Vec<_> = project.sections.iter().map(|s| (Some(s), s.cut)).collect();
     let views: Vec<_> = cuts
         .iter()
         .map(|(_, cut)| Elevation::section(project, *cut))
@@ -399,7 +407,11 @@ pub fn elevations(project: &Project) -> Vec<u8> {
     let views = DIRECTIONS.map(|direction| Elevation::new(project, direction));
     vertical_pages(&views, &[], 201)
 }
-fn vertical_pages(views: &[Elevation], cuts: &[(Option<u64>, Section)], first: usize) -> Vec<u8> {
+fn vertical_pages(
+    views: &[Elevation],
+    cuts: &[(Option<&crate::model::SavedSection>, Section)],
+    first: usize,
+) -> Vec<u8> {
     // Match all views to the largest projected envelope for comparison.
     let scale = standard_scale(
         views
@@ -415,7 +427,7 @@ fn vertical_pages(views: &[Elevation], cuts: &[(Option<u64>, Section)], first: u
         let view = &views[i];
         let cut = cuts.get(i).map(|(_, cut)| *cut);
         let title = match cuts.get(i) {
-            Some((Some(id), _)) => format!("Section S{id}"),
+            Some((Some(section), _)) => section.title(),
             Some((None, _)) => "Section A".into(),
             None => DIRECTIONS[i].name().into(),
         };
@@ -504,7 +516,15 @@ fn vertical_pages(views: &[Elevation], cuts: &[(Option<u64>, Section)], first: u
                 "CIVILCAD    /    ELEVATION"
             },
         );
-        text(&mut out, 16., 18., 8., true, INK, &title);
+        text(
+            &mut out,
+            16.,
+            18.,
+            (95. / (title.len() as f64 * 0.85)).min(8.),
+            true,
+            INK,
+            &title,
+        );
         text(
             &mut out,
             124.,
@@ -715,5 +735,29 @@ mod tests {
         let exterior = String::from_utf8(elevations(&p)).unwrap();
         assert_eq!(saved.matches("0.24 0.48 0.51 rg").count(), 8);
         assert!(!exterior.contains("0.24 0.48 0.51 rg"));
+    }
+
+    #[test]
+    fn named_section_keeps_stable_references_through_undo_and_roundtrip() {
+        let mut editor = crate::model::Editor::default();
+        editor.plan.project =
+            Project::load(std::path::Path::new("examples/compound-sections.json")).unwrap();
+        editor.edit(|p| p.project.rename_section(11, "Window (east)"));
+        editor.edit(|p| p.project.rename_section(12, "WINDOW (EAST)"));
+        assert!(editor.plan.project.sections[1].name.is_none());
+        let model = &editor.plan.project;
+        let plan = String::from_utf8(pdf(model)).unwrap();
+        let cut = String::from_utf8(section(model, model.sections[0].cut)).unwrap();
+        assert!(plan.contains(r"S11 E / A-301 - Window \(east\)"));
+        assert!(cut.contains(r"(Window \(east\))"));
+        assert!(cut.contains("(A-301)"));
+        let json = serde_json::to_vec(model).unwrap();
+        let restored: Project = serde_json::from_slice(&json).unwrap();
+        assert_eq!(&restored, model);
+        editor.history(false);
+        assert!(editor.plan.project.sections[0].name.is_none());
+        editor.history(true);
+        editor.edit(|p| p.project.rename_section(11, ""));
+        assert_eq!(editor.plan.project.sections[0].title(), "Section S11");
     }
 }

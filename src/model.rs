@@ -632,8 +632,18 @@ impl Level {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SavedSection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub id: u64,
     pub cut: crate::elevation::Section,
+}
+
+impl SavedSection {
+    pub fn title(&self) -> String {
+        self.name
+            .clone()
+            .unwrap_or_else(|| format!("Section S{}", self.id))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -664,7 +674,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 12,
+            version: 13,
             materials: vec![],
             wall_types: vec![],
             grids: vec![],
@@ -789,10 +799,45 @@ impl Project {
     pub fn section_id(&self, cut: crate::elevation::Section) -> Option<u64> {
         self.sections.iter().find(|s| s.cut == cut).map(|s| s.id)
     }
+    pub fn check_section_name(&self, id: u64, name: &str) -> Result<(), &'static str> {
+        if name.is_empty() {
+            return Ok(());
+        }
+        if name.len() > 24
+            || name.trim() != name
+            || !name.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+        {
+            return Err("Use up to 24 printable ASCII characters");
+        }
+        let lower = name.to_ascii_lowercase();
+        if lower
+            .strip_prefix("section s")
+            .is_some_and(|tail| !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return Err("Section numbers are reserved");
+        }
+        if self.sections.iter().any(|s| {
+            s.id != id
+                && s.name
+                    .as_deref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
+        }) {
+            return Err("That section name is already used");
+        }
+        Ok(())
+    }
+    pub fn rename_section(&mut self, id: u64, name: &str) {
+        if self.check_section_name(id, name).is_ok()
+            && let Some(section) = self.sections.iter_mut().find(|s| s.id == id)
+        {
+            section.name = (!name.is_empty()).then(|| name.to_owned());
+        }
+    }
     pub fn save_section(&mut self, cut: crate::elevation::Section) {
         if cut.coordinate.unsigned_abs() <= 100000 && self.section_id(cut).is_none() {
             self.sections.push(SavedSection {
                 id: self.next_id,
+                name: None,
                 cut,
             });
             self.next_id += 1;
@@ -1034,9 +1079,9 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3..=12 => {
+            3..=13 => {
                 let mut p: Self = serde_json::from_slice(bytes)?;
-                p.version = 12;
+                p.version = 13;
                 p
             }
             _ => return Err(invalid()),
@@ -1052,7 +1097,12 @@ impl Project {
             })
             || !crate::grids::valid(&project.grids)
             || !project.sections.iter().all(|s| {
-                unique(s.id) && s.cut.coordinate.unsigned_abs() <= 100000 && positions.insert(s.cut)
+                unique(s.id)
+                    && s.name.as_deref().is_none_or(|name| {
+                        !name.is_empty() && project.check_section_name(s.id, name).is_ok()
+                    })
+                    && s.cut.coordinate.unsigned_abs() <= 100000
+                    && positions.insert(s.cut)
             })
             || project.levels.is_empty()
             || project.next_id == 0
@@ -1342,7 +1392,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 12);
+        assert_eq!(p.version, 13);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -1469,7 +1519,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 12);
+        assert_eq!(p.version, 13);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -1793,7 +1843,7 @@ fn diagonal_walls_preserve_station_and_dimensions() {
 #[test]
 fn slab_follows_boundaries_and_level_copy() {
     let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
-    assert_eq!(project.version, 12);
+    assert_eq!(project.version, 13);
     assert!(
         project
             .slab_schedule()

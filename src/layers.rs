@@ -36,10 +36,37 @@ pub struct Layers {
     assembly: Option<u64>,
     type_menu: Option<u64>,
     type_input: Option<(Option<usize>, Entity<InputState>)>,
+    section_name: Option<(u64, Entity<InputState>)>,
     naming: Option<(usize, Entity<InputState>)>,
 }
 
 impl Layers {
+    fn apply_section_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, input)) = &self.section_name else {
+            return;
+        };
+        let id = *id;
+        let name = input.read(cx).value().trim().to_owned();
+        if self
+            .view
+            .read(cx)
+            .editor
+            .plan
+            .project
+            .check_section_name(id, &name)
+            .is_err()
+        {
+            return;
+        }
+        self.view.update(cx, |v, cx| {
+            v.editor.edit(|p| p.project.rename_section(id, &name));
+            v.focus_handle(cx).focus(window, cx);
+            cx.notify();
+        });
+        self.section_name = None;
+        cx.notify();
+    }
+
     fn remove_tag(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.tag_editor = None;
         self.view.update(cx, |v, cx| {
@@ -107,6 +134,7 @@ impl Layers {
             focus: cx.focus_handle(),
             view,
             expanded: None,
+            section_name: None,
             naming: None,
             material_menu: None,
             material_form: None,
@@ -333,43 +361,114 @@ impl Render for Layers {
                     })),
             );
         }
-        for (i, s) in p.project.sections.iter().enumerate() {
+        let active_section = self.view.read(cx).cut;
+        if self.section_name.as_ref().is_some_and(|(id, _)| {
+            !p.project
+                .sections
+                .iter()
+                .any(|s| s.id == *id && Some(s.cut) == active_section)
+        }) {
+            self.section_name = None;
+        }
+        for s in &p.project.sections {
             let (id, cut) = (s.id, s.cut);
-            let axis = if cut.side.horizontal() { "Y" } else { "X" };
-            let button = Button::new(("saved-section", i)).small().label(format!(
-                "S{id}  ·  {}  {axis} {:+.1} m",
-                &cut.side.name()[..1],
-                cut.coordinate as f32 / 10.
+            let active = active_section == Some(cut);
+            let title = s.title();
+            let button = Button::new(("saved-section", id)).small().label(title);
+            levels = levels.child((if active { button.primary() } else { button }).on_click(
+                cx.listener(move |this, _, window, cx| {
+                    this.view.update(cx, |v, cx| {
+                        v.open_section(cut);
+                        v.focus_handle(cx).focus(window, cx);
+                        cx.notify();
+                    });
+                }),
             ));
-            let button = if self.view.read(cx).cut == Some(cut) {
-                button.primary()
-            } else {
-                button
-            };
+            if !active {
+                continue;
+            }
+            levels = levels.child(
+                div()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(cut.label()),
+            );
+            if let Some((_, input)) = &self.section_name {
+                let value = input.read(cx).value();
+                let validation = p.project.check_section_name(id, value.trim());
+                levels = levels.child(Input::new(input).small());
+                if let Err(message) = validation {
+                    levels = levels.child(message);
+                }
+                levels = levels.child(
+                    div()
+                        .flex()
+                        .gap_1()
+                        .child(
+                            Button::new("apply-section-name")
+                                .small()
+                                .label("Apply")
+                                .disabled(validation.is_err())
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.apply_section_name(window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("cancel-section-name")
+                                .small()
+                                .label("Cancel")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.section_name = None;
+                                    this.view.read(cx).focus_handle(cx).focus(window, cx);
+                                    cx.notify();
+                                })),
+                        ),
+                );
+                continue;
+            }
+            let initial = s.name.clone().unwrap_or_default();
             levels = levels.child(
                 div()
                     .flex()
                     .gap_1()
-                    .child(button.on_click(cx.listener(move |this, _, window, cx| {
-                        this.view.update(cx, |v, cx| {
-                            v.open_section(cut);
-                            v.focus_handle(cx).focus(window, cx);
-                            cx.notify();
-                        })
-                    })))
                     .child(
-                        Button::new(("remove-section", i))
+                        Button::new(("rename-section", id))
+                            .small()
+                            .label("Rename")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let input = cx.new(|cx| {
+                                    InputState::new(window, cx)
+                                        .default_value(initial.clone())
+                                        .placeholder("Blank uses section number")
+                                });
+                                cx.subscribe_in(&input, window, |this, _, event, window, cx| {
+                                    match event {
+                                        InputEvent::PressEnter { .. } => {
+                                            this.apply_section_name(window, cx)
+                                        }
+                                        InputEvent::Change => cx.notify(),
+                                        _ => {}
+                                    }
+                                })
+                                .detach();
+                                input.update(cx, |s, cx| {
+                                    s.focus(window, cx);
+                                    s.select_all(window, cx);
+                                });
+                                this.section_name = Some((id, input));
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new(("remove-section", id))
                             .small()
                             .label("Remove")
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.view.update(cx, |v, cx| {
                                     v.editor.edit(|p| p.project.sections.retain(|s| s.id != id));
-                                    if v.cut == Some(cut) {
-                                        v.cancel();
-                                    }
+                                    v.cancel();
                                     v.focus_handle(cx).focus(window, cx);
                                     cx.notify();
-                                })
+                                });
                             })),
                     ),
             );

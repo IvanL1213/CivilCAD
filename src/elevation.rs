@@ -166,7 +166,7 @@ impl Section {
         cx: &mut App,
         area: Bounds<Pixels>,
         anchor: Point<Pixels>,
-        id: u64,
+        section: &crate::model::SavedSection,
     ) {
         let horizontal = self.side.horizontal();
         let (offset, length, limit) = if horizontal {
@@ -201,7 +201,11 @@ impl Section {
             ));
             along += px(17.);
         }
-        let text = format!("S{id}  {}", &self.side.name()[..1]);
+        let mut text = format!("S{}  {}", section.id, &self.side.name()[..1]);
+        if let Some(name) = &section.name {
+            text.push_str(" · ");
+            text.push_str(name);
+        }
         let run = TextRun {
             len: text.len(),
             font: Default::default(),
@@ -214,7 +218,7 @@ impl Section {
             .text_system()
             .shape_line(text.into(), px(12.), &[run], None);
         let width = line.width + px(12.);
-        let origin = if horizontal {
+        let mut origin = if horizontal {
             position(
                 if self.side == Direction::South {
                     length - width - px(8.)
@@ -233,6 +237,14 @@ impl Section {
                 width * (-0.5),
             )
         };
+        origin.x = origin
+            .x
+            .max(area.origin.x)
+            .min((area.origin.x + area.size.width - width).max(area.origin.x));
+        origin.y = origin
+            .y
+            .max(area.origin.y)
+            .min((area.origin.y + area.size.height - px(20.)).max(area.origin.y));
         window.paint_quad(fill(
             Bounds {
                 origin,
