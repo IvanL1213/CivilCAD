@@ -397,6 +397,28 @@ impl Viewport {
             p.selected = l.walls.iter().position(|w| w.id == id);
         }
     }
+    fn zoom_to_selection(&mut self) {
+        if self.tool != Tool::Preview || self.direction.is_some() || self.cut.is_some() {
+            return;
+        }
+        let Some(id) = self.selected_id() else { return };
+        let Some((lo, hi)) = self.projection().element_bounds(self.editor.plan.level, id) else {
+            self.message = "Selection has no visible geometry".into();
+            return;
+        };
+        let size = self.bounds.get().size;
+        let extent = hi - lo;
+        let scale = (0.72
+            * (size.width / extent.x.max(0.01)).min(size.height / extent.y.max(0.01)))
+        .clamp(0.01, 256.);
+        self.camera = Camera {
+            scale,
+            offset: (lo + hi) * (-scale / 2.),
+        };
+        self.cycle = None;
+        self.message.clear();
+    }
+
     fn show_in_plan(&mut self) {
         if let Some(camera) = self.plan_camera.take() {
             self.camera = camera;

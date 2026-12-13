@@ -639,6 +639,27 @@ fn select_in_3d_inspect_rotate_undo_and_locate_in_plan() {
 }
 
 #[test]
+fn zoom_to_3d_selection_keeps_orientation_and_centers_projected_geometry() {
+    let mut rt = workspace("examples/footings.json");
+    press(&mut rt, "cmd-3");
+    click_model(&mut rt, [-5., -3., 1.8]);
+    let id = rt.state.selected_id().unwrap();
+    let orientation = rt.state.orientation;
+    let before = rt.state.camera.scale;
+    let (lo, hi) = rt
+        .state
+        .projection()
+        .element_bounds(rt.state.editor.plan.level, id)
+        .unwrap();
+    press(&mut rt, "zoom-to-selection");
+    assert_eq!(rt.state.selected_id(), Some(id));
+    assert_eq!(rt.state.orientation, orientation);
+    assert!(rt.state.camera.scale > before);
+    let center = (lo + hi) * 0.5;
+    assert!((rt.state.camera.offset + center * rt.state.camera.scale).length() < 0.001);
+}
+
+#[test]
 fn select_in_3d_drag_and_blank_click_are_distinct() {
     let mut rt = workspace("examples/frame.json");
     press(&mut rt, "cmd-3");

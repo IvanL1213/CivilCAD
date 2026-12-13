@@ -154,6 +154,18 @@ impl Projection {
         Self { faces }
     }
 
+    pub fn element_bounds(&self, level: usize, id: u64) -> Option<(Point, Point)> {
+        let mut vertices = self
+            .faces
+            .iter()
+            .filter(|face| face.level == level && face.id == id)
+            .flat_map(|face| face.rings.iter().flatten().copied());
+        let first = vertices.next()?;
+        Some(vertices.fold((first, first), |(lo, hi), point| {
+            (lo.min(point), hi.max(point))
+        }))
+    }
+
     /// Exact hits follow the paint order. Nearby edges come last, nearest
     /// first. An element can contribute several fragments but only one stop.
     pub fn hits(&self, at: Point, reach: f32) -> Vec<(usize, u64)> {

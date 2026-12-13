@@ -252,6 +252,17 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
     if v.viewing_rooms() {
         return v.room.map(|i| room_details(v, panel, i));
     }
+    let panel = if v.tool == Tool::Preview
+        && v.direction.is_none()
+        && v.cut.is_none()
+        && v.selected_id().is_some()
+    {
+        panel.child(
+            action("Zoom to selection", Viewport::zoom_to_selection).key("zoom-to-selection"),
+        )
+    } else {
+        panel
+    };
     if v.slab_selected
         && let Some(slab) = &p.project.levels[p.level].slab
     {
