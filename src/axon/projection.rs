@@ -91,13 +91,15 @@ pub struct Projection {
     faces: Vec<Face>,
 }
 impl Projection {
-    pub fn new(building: &Project, view: View) -> Self {
+    pub fn new(building: &Project, view: View, isolated: Option<u64>) -> Self {
         let mut faces = vec![];
         let solids = solids(building, view);
         for group in solids.chunk_by(|a, b| a.0 == b.0) {
             let level = group[0].0;
             let floor = &building.levels[level];
-            if let Some(slab) = &floor.slab {
+            if let Some(slab) = &floor.slab
+                && isolated.is_none_or(|id| slab.id == id)
+            {
                 let z = floor.metres();
                 let bottom = z - slab.thickness_mm as f32 / 1000.;
                 let at = |[x, y]: [f64; 2], h| {
@@ -133,6 +135,17 @@ impl Projection {
                     corners: None,
                 });
             }
+            let isolated_solids;
+            let group = if let Some(id) = isolated {
+                isolated_solids = group
+                    .iter()
+                    .filter(|solid| solid.1 == id)
+                    .copied()
+                    .collect::<Vec<_>>();
+                isolated_solids.as_slice()
+            } else {
+                group
+            };
             for face in visibility::ordered(group) {
                 let points = face
                     .vertices
@@ -260,4 +273,17 @@ fn overlapping_faces_cycle_once_per_element_before_nearby_edges() {
         [(0, 2), (0, 3), (0, 1), (0, 4), (0, 5)]
     );
     assert_eq!(scene.hits(at, 0.08).last(), Some(&(0, 4)));
+}
+
+#[test]
+fn isolated_slab_uses_room_boundaries_without_showing_the_walls() {
+    let project = Project::load(std::path::Path::new("examples/slab.json")).unwrap();
+    let floor = &project.levels[0];
+    let slab = floor.slab.as_ref().unwrap();
+    let view = View::default();
+    let projection = Projection::new(&project, view, Some(slab.id));
+    assert!(projection.element_bounds(0, slab.id).is_some());
+    assert!(projection.faces.iter().all(|face| face.id == slab.id));
+    let slab_point = view.orientation.screen([-2.5, 2., floor.metres()]);
+    assert_eq!(projection.hits(slab_point, 0.), vec![(0, slab.id)]);
 }

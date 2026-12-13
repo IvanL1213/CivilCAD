@@ -660,6 +660,31 @@ fn zoom_to_3d_selection_keeps_orientation_and_centers_projected_geometry() {
 }
 
 #[test]
+fn isolate_3d_selection_filters_picking_and_restores_the_full_model() {
+    let mut rt = workspace("examples/footings.json");
+    let before = rt.state.editor.plan.project.clone();
+    press(&mut rt, "cmd-3");
+    click_model(&mut rt, [-5., -3., 1.8]);
+    assert_eq!(rt.state.selected_id(), Some(1));
+    let projection = rt.state.projection();
+    assert!(projection.element_bounds(0, 8).is_some());
+    press(&mut rt, "isolate-element");
+    assert_eq!(rt.state.isolated_id(), Some(1));
+    let projection = rt.state.projection();
+    assert!(projection.element_bounds(0, 8).is_none());
+    let (lo, hi) = projection.element_bounds(0, 1).unwrap();
+    assert_eq!(projection.hits((lo + hi) * 0.5, 0.), vec![(0, 1)]);
+    press(&mut rt, "isolate-element");
+    assert!(rt.state.isolated_id().is_none());
+    assert!(rt.state.projection().element_bounds(0, 8).is_some());
+    press(&mut rt, "isolate-element");
+    key(&mut rt, Key::Escape);
+    assert!(rt.state.isolated_id().is_none());
+    assert!(rt.state.selected_id().is_none());
+    assert_eq!(rt.state.editor.plan.project, before);
+}
+
+#[test]
 fn select_in_3d_drag_and_blank_click_are_distinct() {
     let mut rt = workspace("examples/frame.json");
     press(&mut rt, "cmd-3");

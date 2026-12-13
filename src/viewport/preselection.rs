@@ -6,6 +6,7 @@ use std::rc::Weak;
 pub(super) struct CachedView {
     project: Project,
     view: View,
+    isolated: Option<u64>,
     geometry: Rc<Projection>,
 }
 
@@ -55,17 +56,20 @@ impl Viewport {
     pub(super) fn projection(&self) -> Rc<Projection> {
         let project = &self.editor.plan.project;
         let view = self.axon_view();
+        let isolated = self.isolated_id();
         let mut cache = self.projection_cache.borrow_mut();
         if let Some(c) = cache.as_ref()
             && c.view == view
+            && c.isolated == isolated
             && &c.project == project
         {
             return c.geometry.clone();
         }
-        let geometry = Rc::new(Projection::new(project, view));
+        let geometry = Rc::new(Projection::new(project, view, isolated));
         *cache = Some(CachedView {
             project: project.clone(),
             view,
+            isolated,
             geometry: geometry.clone(),
         });
         geometry

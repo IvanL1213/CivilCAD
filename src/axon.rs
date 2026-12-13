@@ -253,7 +253,7 @@ pub use projection::Projection;
 
 #[cfg(test)]
 fn pick(building: &Project, view: View, at: Point) -> Option<(usize, u64)> {
-    Projection::new(building, view)
+    Projection::new(building, view, None)
         .hits(at, 0.)
         .first()
         .copied()

@@ -88,6 +88,7 @@ pub struct Viewport {
     orientation: crate::axon::Orientation,
     orbit_target: Option<(usize, [f32; 3])>,
     isolate_floor: bool,
+    isolate_element: bool,
     slab_selected: bool,
     pub direction: Option<Direction>,
     pub cut: Option<Section>,
@@ -174,6 +175,7 @@ impl Viewport {
             orientation: Default::default(),
             orbit_target: None,
             isolate_floor: false,
+            isolate_element: false,
             slab_selected: false,
             direction: None,
             cut: None,
@@ -373,7 +375,21 @@ impl Viewport {
             .or_else(|| p.selected.map(|i| l.walls[i].id))
             .or_else(|| l.slab.as_ref().filter(|_| self.slab_selected).map(|s| s.id))
     }
+    fn isolated_id(&self) -> Option<u64> {
+        if self.isolate_element {
+            self.selected_id()
+        } else {
+            None
+        }
+    }
+    fn toggle_element_isolation(&mut self) {
+        self.isolate_element = !self.isolate_element;
+        self.cycle = None;
+        self.fit_preview();
+    }
     fn clear_3d_selection(&mut self) {
+        let was_isolated = self.isolate_element;
+        self.isolate_element = false;
         self.cycle = None;
         self.slab_selected = false;
         self.orbit_target = None;
@@ -382,9 +398,15 @@ impl Viewport {
         p.column = None;
         p.beam = None;
         p.footing = None;
+        if was_isolated {
+            self.fit_preview();
+        }
     }
     fn pick_3d(&mut self, at: Point) {
         let hit = self.candidate_3d(&self.projection(), at, 0).map(|c| c.hit);
+        if hit.is_some_and(|(_, id)| self.isolated_id() == Some(id)) {
+            return;
+        }
         self.clear_3d_selection();
         if let Some((level, id)) = hit {
             let p = &mut self.editor.plan;
@@ -420,6 +442,7 @@ impl Viewport {
     }
 
     fn show_in_plan(&mut self) {
+        self.isolate_element = false;
         if let Some(camera) = self.plan_camera.take() {
             self.camera = camera;
         }
@@ -515,6 +538,10 @@ impl Viewport {
                     (z + top) * scale / 2.,
                 ),
             };
+            return;
+        }
+        if self.isolated_id().is_some() {
+            self.zoom_to_selection();
             return;
         }
         let Some((min, max)) = crate::axon::extents(&self.editor.plan.project, self.axon_view())
