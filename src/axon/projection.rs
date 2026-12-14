@@ -253,8 +253,8 @@ impl Projection {
         origin: Point,
         scale: f32,
         active: usize,
-        selected: Option<u64>,
-        hover: Option<u64>,
+        (selected, hover): (Option<u64>, Option<u64>),
+        hidden_line: bool,
     ) {
         let mut overlay = Vec::new();
         for face in &self.faces {
@@ -265,9 +265,24 @@ impl Projection {
             } else {
                 [0x707070, 0x494949, 0xaaaaaa, 0x777777, 0x989898]
             };
-            window.path(face.path(origin, scale), None, rgb(palette[face.shade]));
-            if Some(face.id) == selected {
-                window.path(face.outline(origin, scale), Some(1.5), rgb(0xffffff));
+            // Opaque fills mask edges of faces already drawn behind this one.
+            let fill = if hidden_line {
+                0x090909
+            } else {
+                palette[face.shade]
+            };
+            window.path(face.path(origin, scale), None, rgb(fill));
+            let is_selected = Some(face.id) == selected;
+            if hidden_line || is_selected {
+                let ink = if is_selected {
+                    0xffffff
+                } else if face.level == active {
+                    0xb7b7b7
+                } else {
+                    0x777777
+                };
+                let width = if is_selected { 1.5 } else { 1. };
+                window.path(face.outline(origin, scale), Some(width), rgb(ink));
             }
             if Some(face.id) == hover {
                 overlay.push(face.outline(origin, scale));

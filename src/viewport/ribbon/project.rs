@@ -224,6 +224,18 @@ pub(super) fn views(v: &Viewport, mut r: El) -> El {
                     .on_press(move |s: &mut Viewport| s.start_section(side)),
             ),
     ));
+    if v.tool == Tool::Preview && v.direction.is_none() && v.cut.is_none() {
+        r = r.child(group(
+            "Visual style",
+            picker(
+                "visual-style",
+                vec!["Shaded".into(), "Hidden line".into()],
+                Some(usize::from(v.hidden_line)),
+                "Visual style",
+                |s, i| s.hidden_line = i == 1,
+            ),
+        ));
+    }
     let project = &v.editor.plan.project;
     if let Some(cut) = v.cut
         && project.section_id(cut).is_none()

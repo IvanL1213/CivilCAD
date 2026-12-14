@@ -578,6 +578,30 @@ fn top_preset_keeps_3d_selection_and_can_return_to_isometric() {
 }
 
 #[test]
+fn hidden_line_style_keeps_camera_and_selection_without_editing_project() {
+    let mut rt = workspace("examples/footings.json");
+    let before = rt.state.editor.plan.project.clone();
+    press(&mut rt, "tab-View");
+    assert!(rt.find("visual-style").is_none());
+    press(&mut rt, "cmd-3");
+    click_model(&mut rt, [-5., -3., 1.8]);
+    assert_eq!(rt.state.selected_id(), Some(1));
+    let orientation = rt.state.orientation;
+    let camera = rt.state.camera;
+    pick(&mut rt, "visual-style", 1);
+    assert!(rt.state.hidden_line);
+    assert_eq!(rt.state.orientation, orientation);
+    assert_eq!(rt.state.camera.scale, camera.scale);
+    assert_eq!(rt.state.camera.offset, camera.offset);
+    assert_eq!(rt.state.selected_id(), Some(1));
+    click_model(&mut rt, [-2.5, -3., 3.6]);
+    assert_eq!(rt.state.selected_id(), Some(8));
+    pick(&mut rt, "visual-style", 0);
+    assert!(!rt.state.hidden_line);
+    assert_eq!(rt.state.editor.plan.project, before);
+}
+
+#[test]
 fn bottom_preset_picks_footing_and_pans_without_changing_angle() {
     let mut rt = workspace("examples/footings.json");
     press(&mut rt, "cmd-3");
