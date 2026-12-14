@@ -456,6 +456,10 @@ impl Viewport {
     }
     fn begin_orbit(&mut self) {
         self.cycle = None;
+        if self.orientation.is_bottom() {
+            self.drag = Some(Navigation::Pan(self.camera.offset));
+            return;
+        }
         let view = self.axon_view();
         let pivot = crate::axon::selection_center(&self.editor.plan)
             .or_else(|| {
@@ -1439,7 +1443,9 @@ impl Viewport {
         };
         let column_preview = cursor.and_then(|at| self.candidate_column(self.snap(at)));
         let hint = if let Some(c) = &hover {
-            c.hint(&self.editor.plan.project)
+            c.hint(&self.editor.plan.project, self.orientation.is_bottom())
+        } else if building.is_some() && self.orientation.is_bottom() {
+            "Bottom view   ·   Click to select   ·   Drag to pan".into()
         } else if self.tool == Tool::Preview && self.selected_id().is_some() {
             "Drag to orbit selection   ·   Esc to deselect".into()
         } else if let Tool::PadBatch { grids } = self.tool {

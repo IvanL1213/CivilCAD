@@ -578,6 +578,26 @@ fn top_preset_keeps_3d_selection_and_can_return_to_isometric() {
 }
 
 #[test]
+fn bottom_preset_picks_footing_and_pans_without_changing_angle() {
+    let mut rt = workspace("examples/footings.json");
+    press(&mut rt, "cmd-3");
+    pick(&mut rt, "orbit", 5);
+    assert!(rt.state.orientation.is_bottom());
+    click_model(&mut rt, [-5., -3., 0.]);
+    assert_eq!(rt.state.selected_id(), Some(15));
+    let (x, y) = rt.find("drawing").unwrap();
+    let offset = rt.state.camera.offset;
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 40., y - 20.);
+    rt.pointer_up(x + 40., y - 20.);
+    rt.frame(0.02);
+    assert_eq!(rt.state.camera.offset, offset + point(40., -20.));
+    assert!(rt.state.orientation.is_bottom());
+    assert_eq!(rt.state.selected_id(), Some(15));
+}
+
+#[test]
 fn orbit_keeps_selected_column_fixed_and_middle_drag_pans() {
     let mut rt = workspace("examples/frame.json");
     rt.state.editor.plan.column = Some(0);
@@ -760,7 +780,7 @@ fn hover_cycle_exposes_hidden_slab_without_editing_or_opening_properties() {
             .unwrap()
     };
     assert_eq!(hover(&rt).hit, (0, 9));
-    assert!(hover(&rt).hint(&before).contains("Tab"));
+    assert!(hover(&rt).hint(&before, false).contains("Tab"));
     rt.key(KeyEvent {
         key: Key::Tab,
         mods: rune::Mods {

@@ -93,8 +93,9 @@ pub struct Projection {
 impl Projection {
     pub fn new(building: &Project, view: View, isolated: Option<u64>) -> Self {
         let mut faces = vec![];
-        let mut overhead = vec![];
-        let is_top = view.orientation.is_top();
+        let mut horizontal = vec![];
+        let bottom_view = view.orientation.is_bottom();
+        let vertical_view = bottom_view || view.orientation.is_top();
         let solids = solids(building, view);
         for group in solids.chunk_by(|a, b| a.0 == b.0) {
             let level = group[0].0;
@@ -104,6 +105,7 @@ impl Projection {
             {
                 let z = floor.metres();
                 let bottom = z - slab.thickness_mm as f32 / 1000.;
+                let face_height = if bottom_view { bottom } else { z };
                 let at = |[x, y]: [f64; 2], h| {
                     view.orientation.screen([x as f32 / 10., y as f32 / 10., h])
                 };
@@ -111,7 +113,7 @@ impl Projection {
                 for room in crate::rooms::detect(&floor.walls) {
                     for ring in room.rings {
                         for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-                            if !is_top && at(b, z).x > at(a, z).x {
+                            if !vertical_view && at(b, z).x > at(a, z).x {
                                 faces.push(Face {
                                     level,
                                     id: slab.id,
@@ -126,7 +128,7 @@ impl Projection {
                                 });
                             }
                         }
-                        surface.push(ring.into_iter().map(|p| at(p, z)).collect());
+                        surface.push(ring.into_iter().map(|p| at(p, face_height)).collect());
                     }
                 }
                 let slab_face = Face {
@@ -136,8 +138,8 @@ impl Projection {
                     rings: surface,
                     corners: None,
                 };
-                if is_top {
-                    overhead.push((z, slab_face));
+                if vertical_view {
+                    horizontal.push((face_height, slab_face));
                 } else {
                     faces.push(slab_face);
                 }
@@ -153,12 +155,16 @@ impl Projection {
             } else {
                 group
             };
-            if is_top {
+            if vertical_view {
+                let indices = if bottom_view {
+                    [0, 1, 2, 7]
+                } else {
+                    visibility::FACES[2]
+                };
                 for &(_, id, solid) in group {
-                    let corners = visibility::FACES[2]
-                        .map(|i| Point::from(view.orientation.project(solid[i])));
-                    overhead.push((
-                        solid[3][2],
+                    let corners = indices.map(|i| Point::from(view.orientation.project(solid[i])));
+                    horizontal.push((
+                        solid[indices[0]][2],
                         Face {
                             level,
                             id,
@@ -189,9 +195,15 @@ impl Projection {
             }
         }
         // Levels can overlap vertically. Sort horizontal surfaces across the whole model.
-        if is_top {
-            overhead.sort_by(|a, b| a.0.total_cmp(&b.0));
-            faces.extend(overhead.into_iter().map(|(_, face)| face));
+        if vertical_view {
+            horizontal.sort_by(|a, b| {
+                if bottom_view {
+                    b.0.total_cmp(&a.0)
+                } else {
+                    a.0.total_cmp(&b.0)
+                }
+            });
+            faces.extend(horizontal.into_iter().map(|(_, face)| face));
         }
         Self { faces }
     }
