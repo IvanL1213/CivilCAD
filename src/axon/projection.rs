@@ -87,6 +87,22 @@ impl Face {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VisualStyle {
+    #[default]
+    Shaded,
+    HiddenLine,
+    Xray,
+}
+
+impl VisualStyle {
+    pub const CHOICES: [(Self, &'static str); 3] = [
+        (Self::Shaded, "Shaded"),
+        (Self::HiddenLine, "Hidden line"),
+        (Self::Xray, "X-ray"),
+    ];
+}
+
 pub struct Projection {
     faces: Vec<Face>,
 }
@@ -254,7 +270,7 @@ impl Projection {
         scale: f32,
         active: usize,
         (selected, hover): (Option<u64>, Option<u64>),
-        hidden_line: bool,
+        style: VisualStyle,
     ) {
         let mut overlay = Vec::new();
         for face in &self.faces {
@@ -265,24 +281,29 @@ impl Projection {
             } else {
                 [0x707070, 0x494949, 0xaaaaaa, 0x777777, 0x989898]
             };
-            // Opaque fills mask edges of faces already drawn behind this one.
-            let fill = if hidden_line {
-                0x090909
-            } else {
-                palette[face.shade]
+            // Hidden-line fills mask earlier edges. X-ray fills reveal them.
+            let fill = match style {
+                VisualStyle::HiddenLine => rgb(0x090909),
+                VisualStyle::Shaded => rgb(palette[face.shade]),
+                VisualStyle::Xray => rgb(palette[face.shade]).alpha(0.24),
             };
-            window.path(face.path(origin, scale), None, rgb(fill));
+            window.path(face.path(origin, scale), None, fill);
             let is_selected = Some(face.id) == selected;
-            if hidden_line || is_selected {
+            if style != VisualStyle::Shaded || is_selected {
                 let ink = if is_selected {
-                    0xffffff
+                    rgb(0xffffff)
                 } else if face.level == active {
-                    0xb7b7b7
+                    rgb(0xb7b7b7)
                 } else {
-                    0x777777
+                    rgb(0x777777)
+                };
+                let ink = if style == VisualStyle::Xray && !is_selected {
+                    ink.alpha(0.65)
+                } else {
+                    ink
                 };
                 let width = if is_selected { 1.5 } else { 1. };
-                window.path(face.outline(origin, scale), Some(width), rgb(ink));
+                window.path(face.outline(origin, scale), Some(width), ink);
             }
             if Some(face.id) == hover {
                 overlay.push(face.outline(origin, scale));

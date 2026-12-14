@@ -88,7 +88,7 @@ pub struct Viewport {
     orientation: crate::axon::Orientation,
     orbit_target: Option<(usize, [f32; 3])>,
     isolate_floor: bool,
-    hidden_line: bool,
+    visual_style: crate::axon::VisualStyle,
     isolate_element: bool,
     slab_selected: bool,
     pub direction: Option<Direction>,
@@ -176,7 +176,7 @@ impl Viewport {
             orientation: Default::default(),
             orbit_target: None,
             isolate_floor: false,
-            hidden_line: false,
+            visual_style: Default::default(),
             isolate_element: false,
             slab_selected: false,
             direction: None,
@@ -1585,7 +1585,7 @@ impl Viewport {
                     camera.scale,
                     level,
                     (self.selected_id(), hover.as_ref().map(|c| c.hit.1)),
-                    self.hidden_line,
+                    self.visual_style,
                 );
                 if let (Some(c), Some(at)) = (hover, cursor) {
                     let label = c.label(&self.editor.plan.project);

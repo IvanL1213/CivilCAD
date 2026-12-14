@@ -225,14 +225,20 @@ pub(super) fn views(v: &Viewport, mut r: El) -> El {
             ),
     ));
     if v.tool == Tool::Preview && v.direction.is_none() && v.cut.is_none() {
+        let choices = crate::axon::VisualStyle::CHOICES;
         r = r.child(group(
             "Visual style",
             picker(
                 "visual-style",
-                vec!["Shaded".into(), "Hidden line".into()],
-                Some(usize::from(v.hidden_line)),
+                choices
+                    .iter()
+                    .map(|(_, label)| (*label).to_owned())
+                    .collect(),
+                choices
+                    .iter()
+                    .position(|(style, _)| *style == v.visual_style),
                 "Visual style",
-                |s, i| s.hidden_line = i == 1,
+                move |s, i| s.visual_style = choices[i].0,
             ),
         ));
     }

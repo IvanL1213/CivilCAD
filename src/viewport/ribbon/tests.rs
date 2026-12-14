@@ -589,7 +589,7 @@ fn hidden_line_style_keeps_camera_and_selection_without_editing_project() {
     let orientation = rt.state.orientation;
     let camera = rt.state.camera;
     pick(&mut rt, "visual-style", 1);
-    assert!(rt.state.hidden_line);
+    assert_eq!(rt.state.visual_style, crate::axon::VisualStyle::HiddenLine);
     assert_eq!(rt.state.orientation, orientation);
     assert_eq!(rt.state.camera.scale, camera.scale);
     assert_eq!(rt.state.camera.offset, camera.offset);
@@ -597,8 +597,46 @@ fn hidden_line_style_keeps_camera_and_selection_without_editing_project() {
     click_model(&mut rt, [-2.5, -3., 3.6]);
     assert_eq!(rt.state.selected_id(), Some(8));
     pick(&mut rt, "visual-style", 0);
-    assert!(!rt.state.hidden_line);
+    assert_eq!(rt.state.visual_style, crate::axon::VisualStyle::Shaded);
     assert_eq!(rt.state.editor.plan.project, before);
+}
+
+#[test]
+fn xray_cycles_to_a_slab_behind_a_wall_and_reuses_the_projection() {
+    let mut rt = workspace("examples/slab.json");
+    press(&mut rt, "tab-View");
+    press(&mut rt, "cmd-3");
+    let geometry = rt.state.projection();
+    let camera = rt.state.camera;
+    pick(&mut rt, "visual-style", 2);
+    assert_eq!(rt.state.visual_style, crate::axon::VisualStyle::Xray);
+    assert!(Rc::ptr_eq(&geometry, &rt.state.projection()));
+    assert_eq!(rt.state.camera.offset, camera.offset);
+    assert_eq!(rt.state.camera.scale, camera.scale);
+
+    let (x, y) = rt.find("drawing").unwrap();
+    let at =
+        point(x, y) + camera.offset + rt.state.orientation.screen([-2.5, 2., 0.]) * camera.scale;
+    rt.pointer_move(at.x, at.y);
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state
+            .candidate_3d(&geometry, rt.state.cursor.unwrap(), 0)
+            .unwrap()
+            .hit,
+        (0, 9)
+    );
+    rt.key(KeyEvent {
+        key: Key::Tab,
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.02);
+    tap(&mut rt, at.x, at.y);
+    assert_eq!(rt.state.selected_id(), Some(11));
+    assert!(rt.state.slab_selected);
 }
 
 #[test]
