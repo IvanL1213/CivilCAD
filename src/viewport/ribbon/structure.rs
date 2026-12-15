@@ -9,60 +9,46 @@ impl Ribbon {
 pub(super) fn tools(v: &Viewport, r: El) -> El {
     let p = &v.editor.plan;
     let floor = &p.project.levels[p.level];
-    let mut sizes = line();
-    for (width, depth) in [(300, 300), (400, 400), (300, 600), (500, 500)] {
-        sizes = sizes.child(
-            button(
-                format!("{width} × {depth}"),
-                (v.column_defaults.width, v.column_defaults.depth) == (width, depth),
-                true,
-            )
-            .on_press(move |s: &mut Viewport| {
-                s.column_defaults.width = width;
-                s.column_defaults.depth = depth;
-                s.command("k")
-            }),
-        );
-    }
+    const SIZES: [(u16, u16); 4] = [(300, 300), (400, 400), (300, 600), (500, 500)];
+    let sizes = picker(
+        "column-size",
+        SIZES.map(|(w, d)| format!("{w} × {d} mm")).to_vec(),
+        SIZES
+            .iter()
+            .position(|&size| size == (v.column_defaults.width, v.column_defaults.depth)),
+        "Column size",
+        |s, i| {
+            (s.column_defaults.width, s.column_defaults.depth) = SIZES[i];
+        },
+    );
     let volume = floor.columns.iter().map(|c| c.volume()).sum::<f64>();
     r.child(group(
         "Structure",
-        commands(
-            v,
-            &[
-                ("v", "Select"),
-                ("k", "Column"),
-                ("b", "Beam"),
-                ("footing", "Footing"),
-            ],
-        ),
+        commands(v, &[("k", "Column"), ("b", "Beam"), ("footing", "Footing")]),
+    ))
+    .child(group(
+        "New columns",
+        line()
+            .child(sizes)
+            .child(action("Place at grids", Viewport::at_grids).key("place-grid-columns")),
     ))
     .child(group(
         format!("{} beams", floor.beams.len()),
-        line()
-            .child(action("Frame columns", Viewport::frame_columns).key("frame-columns"))
-            .child(cmd(v, "beams", "Beams CSV")),
-    ))
-    .child(group("New column · mm", sizes))
-    .child(group(
-        "Grid intersections",
-        action("Place at grids", Viewport::at_grids).key("place-grid-columns"),
+        button("Frame columns", false, floor.columns.len() > 1)
+            .key("frame-columns")
+            .on_press(Viewport::frame_columns),
     ))
     .child(group(
         format!("{} columns · {volume:.3} m³", floor.columns.len()),
-        line()
-            .child(
-                button("Schedule", v.tool == Tool::ColumnSchedule, true)
-                    .key("column-schedule")
-                    .on_press(|s: &mut Viewport| {
-                        let open = s.tool != Tool::ColumnSchedule;
-                        s.cancel();
-                        if open {
-                            s.tool = Tool::ColumnSchedule
-                        }
-                    }),
-            )
-            .child(cmd(v, "columns", "Columns CSV")),
+        button("Column schedule", v.tool == Tool::ColumnSchedule, true)
+            .key("column-schedule")
+            .on_press(|s: &mut Viewport| {
+                let open = s.tool != Tool::ColumnSchedule;
+                s.cancel();
+                if open {
+                    s.tool = Tool::ColumnSchedule
+                }
+            }),
     ))
 }
 pub(super) fn details(v: &Viewport, c: Column, mut r: El) -> El {
@@ -144,7 +130,6 @@ pub(super) fn details(v: &Viewport, c: Column, mut r: El) -> El {
             action("Place footing", move |s| s.place_pads(vec![c.center])).key("pad-under-column"),
         );
     }
-
     if let Some(target) = p.project.levels.get(above) {
         let gap = p.project.column_gap(above);
         let copy = Column {

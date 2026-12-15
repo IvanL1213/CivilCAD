@@ -14,9 +14,13 @@ Use [Autodesk’s feature overview](https://www.autodesk.com/products/revit/feat
 | Exchange | IFC4 export read by IfcOpenShell on the example set. Check geometry, quantities and relationships with the command below. | IFC import and round-trip editing, RVT/RFA interoperability, DWG exchange, georeferencing |
 | Collaboration | Local file change detection | Worksets, ownership, central models, synchronisation and cloud collaboration |
 | Mechanical, electrical and plumbing | No working discipline system yet | Connectors, routing, circuits, spaces, zoning, sizing and schedules |
-| Analysis, visualisation and automation | Orthographic 3D with four orientations and floor isolation | Free orbit, perspective, rendering, energy and daylight analysis, programming interfaces and visual scripting |
+| Analysis, visualisation and automation | Orthographic orbit, four corner presets and floor isolation | Below-model views, perspective, rendering, energy and daylight analysis, programming interfaces and visual scripting |
 
 The [isolated foundation workflow](https://help.autodesk.com/cloudhelp/2027/ENU/RevitLT-StructEng/files/GUID-887EAFE1-12D3-4F63-B906-732723B0B367.htm) has plan placement, column and grid subsets, presets and bottom elevations. Direct 3D placement and persistent elevation tags remain open. The IFC check verifies pad volumes, placement and column relationships.
+
+[Autodesk’s view navigation guide](https://help.autodesk.com/cloudhelp/2027/ENU/RevitLT-DocumentPresent/files/GUID-A3F4A7B5-225F-46D2-99D3-4C9771282DCA.htm) describes Shift + middle drag and an object or model pivot. Rune gesture tests use `examples/frame.json` to check pan, orbit around a column selected in plan, preset recovery and return to plan. Orbit stays above the horizon. A ViewCube remains open.
+
+[Autodesk’s selection guide](https://help.autodesk.com/cloudhelp/2027/ENU/Revit-GetStarted/files/GUID-8601938A-D791-4295-9383-63942B16EA1E.htm) covers single selection, highlighting, cycling and selection sets. The `select_in_3d` tests exercise single selection of visible walls, slabs, columns, beams and footings, Properties, undo and selection transfer to plan. The `hover_cycle` tests use `examples/slab.json` to preview a slab behind a wall, cycle in both directions and commit with a click. The picker prioritises exact hits over edges within three logical points. Multiple selection, selection of individual doors and windows, linked elements and plan-view cycling remain open.
 
 ## Verification
 
