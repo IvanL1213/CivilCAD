@@ -1,17 +1,20 @@
-//! Back-to-front ordering for the fixed orthographic camera. A long member
+//! Back-to-front ordering in camera-aligned coordinates. A long member
 //! may pass both behind and in front of another, so sort polygon fragments.
 use super::Solid;
 use glam::DVec3;
 
+// Yaw is already applied to the vertices. Only the signs of the
+// facing tests matter for vertical sides and horizontal tops.
 const EYE: DVec3 = DVec3::new(1., -1., 1.);
 const EPS: f64 = 1e-6;
 pub(super) struct Face {
     pub vertices: Vec<DVec3>,
     normal: DVec3,
     pub shade: usize,
+    pub source: usize,
 }
 impl Face {
-    fn new(vertices: Vec<DVec3>, shade: usize) -> Option<Self> {
+    fn new(source: usize, vertices: Vec<DVec3>, shade: usize) -> Option<Self> {
         let mut normal = (vertices[1] - vertices[0])
             .cross(vertices[2] - vertices[0])
             .normalize_or_zero();
@@ -24,6 +27,7 @@ impl Face {
         }
         Some(Self {
             vertices,
+            source,
             normal,
             shade,
         })
@@ -75,17 +79,15 @@ impl Face {
     }
 }
 
+pub(super) const FACES: [[usize; 4]; 3] = [[0, 1, 4, 3], [1, 2, 5, 4], [3, 4, 5, 6]];
 pub(super) fn ordered(solids: &[Solid]) -> Vec<Face> {
     let mut faces = Vec::with_capacity(3 * solids.len());
-    for (_, corners) in solids {
-        for (shade, indices) in [[0, 1, 4, 3], [1, 2, 5, 4], [3, 4, 5, 6]]
-            .into_iter()
-            .enumerate()
-        {
+    for (source, (_, _, corners)) in solids.iter().enumerate() {
+        for (shade, indices) in FACES.into_iter().enumerate() {
             let vertices = indices
                 .map(|i| DVec3::from(corners[i].map(f64::from)))
                 .to_vec();
-            if let Some(face) = Face::new(vertices, shade) {
+            if let Some(face) = Face::new(source, vertices, shade) {
                 faces.push(face)
             }
         }
@@ -138,47 +140,57 @@ mod tests {
     fn end_caps_never_show_through_beam_column_joints() {
         let model = Project::load(Path::new("examples/frame.json")).unwrap();
         for turns in 0..4 {
-            let view = View { turns, only: None };
-            let mut members = solids(&model, view);
-            for _ in 0..2 {
-                let faces = ordered(&members);
-                for c in &model.levels[0].columns {
-                    let [cx, cy] = c.center.map(|v| v as f64 / 10.);
-                    for dx in [-0.175, -0.075, 0.075, 0.175] {
-                        for dy in [-0.275, -0.125, 0.125, 0.275] {
-                            let [x, y] = view.rotate([(cx + dx) as f32, (cy + dy) as f32]);
-                            let origin = DVec3::new(x as f64, y as f64, 3.6);
-                            let visible = faces
-                                .iter()
-                                .rev()
-                                .find(|face| {
-                                    let plane = face.vertices[0];
-                                    let hit = origin
-                                        + EYE
-                                            * ((plane - origin).dot(face.normal)
-                                                / EYE.dot(face.normal));
-                                    let mut signs = 0;
-                                    for (&a, &b) in face
-                                        .vertices
-                                        .iter()
-                                        .zip(face.vertices.iter().cycle().skip(1))
-                                    {
-                                        let d = (b - a).cross(hit - a).dot(face.normal);
-                                        if d > EPS {
-                                            signs |= 1
+            for (dx, dy) in [(0., 0.), (112.5, 20.), (-54., -53.), (81., 105.)] {
+                let view = View {
+                    orientation: crate::axon::Orientation::corner(turns).orbit(dx, dy),
+                    only: None,
+                };
+                let eye = DVec3::new(
+                    1.,
+                    -1.,
+                    std::f64::consts::SQRT_2 * f64::from(view.orientation.pitch).to_radians().tan(),
+                );
+                let mut members = solids(&model, view);
+                for _ in 0..2 {
+                    let faces = ordered(&members);
+                    for c in &model.levels[0].columns {
+                        let [cx, cy] = c.center.map(|v| v as f64 / 10.);
+                        for dx in [-0.175, -0.075, 0.075, 0.175] {
+                            for dy in [-0.275, -0.125, 0.125, 0.275] {
+                                let [x, y] = view.rotate([(cx + dx) as f32, (cy + dy) as f32]);
+                                let origin = DVec3::new(x as f64, y as f64, 3.6);
+                                let visible = faces
+                                    .iter()
+                                    .rev()
+                                    .find(|face| {
+                                        let plane = face.vertices[0];
+                                        let hit = origin
+                                            + eye
+                                                * ((plane - origin).dot(face.normal)
+                                                    / eye.dot(face.normal));
+                                        let mut signs = 0;
+                                        for (&a, &b) in face
+                                            .vertices
+                                            .iter()
+                                            .zip(face.vertices.iter().cycle().skip(1))
+                                        {
+                                            let d = (b - a).cross(hit - a).dot(face.normal);
+                                            if d > EPS {
+                                                signs |= 1
+                                            }
+                                            if d < -EPS {
+                                                signs |= 2
+                                            }
                                         }
-                                        if d < -EPS {
-                                            signs |= 2
-                                        }
-                                    }
-                                    signs == 1 || signs == 2
-                                })
-                                .unwrap();
-                            assert_eq!(visible.shade, 2, "turn {turns}, C{}, {dx} {dy}", c.id);
+                                        signs == 1 || signs == 2
+                                    })
+                                    .unwrap();
+                                assert_eq!(visible.shade, 2, "turn {turns}, C{}, {dx} {dy}", c.id);
+                            }
                         }
                     }
+                    members.reverse();
                 }
-                members.reverse();
             }
         }
     }
