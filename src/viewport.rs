@@ -7,11 +7,13 @@ use std::path::PathBuf;
 use std::{cell::Cell, rc::Rc};
 
 mod footings;
+mod preselection;
 mod structure;
 mod underlay;
 use structure::Placement;
 use underlay::Underlay;
 const INITIAL_SCALE: f32 = 32.0;
+const PICK_RADIUS: f32 = 3.;
 
 #[derive(Clone, Copy)]
 struct Camera {
@@ -81,6 +83,8 @@ pub struct Viewport {
     ui: ribbon::Ribbon,
     camera: Camera,
     plan_camera: Option<Camera>,
+    projection_cache: std::cell::RefCell<Option<preselection::CachedView>>,
+    cycle: Option<preselection::Cycle>,
     orientation: crate::axon::Orientation,
     orbit_target: Option<(usize, [f32; 3])>,
     isolate_floor: bool,
@@ -165,6 +169,8 @@ impl Viewport {
             ui: Default::default(),
             camera: Camera::default(),
             plan_camera: None,
+            projection_cache: Default::default(),
+            cycle: None,
             orientation: Default::default(),
             orbit_target: None,
             isolate_floor: false,
@@ -185,6 +191,7 @@ impl Viewport {
         self.drag = None;
         self.space_held = false;
         self.cursor = None;
+        self.cycle = None;
     }
     pub fn request_close(&mut self) -> bool {
         if self
@@ -367,6 +374,7 @@ impl Viewport {
             .or_else(|| l.slab.as_ref().filter(|_| self.slab_selected).map(|s| s.id))
     }
     fn clear_3d_selection(&mut self) {
+        self.cycle = None;
         self.slab_selected = false;
         self.orbit_target = None;
         let p = &mut self.editor.plan;
@@ -376,8 +384,7 @@ impl Viewport {
         p.footing = None;
     }
     fn pick_3d(&mut self, at: Point) {
-        let pos = (at - self.camera.origin(self.bounds.get())) / self.camera.scale;
-        let hit = crate::axon::pick(&self.editor.plan.project, self.axon_view(), pos);
+        let hit = self.candidate_3d(&self.projection(), at, 0).map(|c| c.hit);
         self.clear_3d_selection();
         if let Some((level, id)) = hit {
             let p = &mut self.editor.plan;
@@ -403,6 +410,7 @@ impl Viewport {
         self.tool = Tool::Select;
     }
     fn begin_orbit(&mut self) {
+        self.cycle = None;
         let view = self.axon_view();
         let pivot = crate::axon::selection_center(&self.editor.plan)
             .or_else(|| {
@@ -437,7 +445,7 @@ impl Viewport {
         });
     }
     fn navigate(&mut self, dx: f32, dy: f32) {
-        if matches!(self.drag, Some(Navigation::PendingPick(_))) && dx.hypot(dy) > 3. {
+        if matches!(self.drag, Some(Navigation::PendingPick(_))) && dx.hypot(dy) > PICK_RADIUS {
             self.begin_orbit();
         }
         match self.drag {
@@ -1127,6 +1135,7 @@ impl Viewport {
     }
 
     fn zoom(&mut self, at: Point, factor: f32) {
+        self.cycle = None;
         self.camera.zoom(self.bounds.get(), at, factor);
         self.cursor = Some(at);
     }
@@ -1144,8 +1153,14 @@ impl Viewport {
         );
 
         let elevation = self.elevation();
-        let building = (self.tool == Tool::Preview && elevation.is_none())
-            .then(|| self.editor.plan.project.clone());
+        let building =
+            (self.tool == Tool::Preview && elevation.is_none()).then(|| self.projection());
+        let hover = building.as_ref().and_then(|g| {
+            if self.drag.is_some() || self.ui.form_open() || self.closing {
+                return None;
+            }
+            self.candidate_3d(g, cursor?, 0)
+        });
         let level = self.editor.plan.level;
         let typed = (self.tool == Tool::Length).then(|| self.typed_walls());
         let length_hint = typed.as_ref().map(|result| {
@@ -1374,7 +1389,9 @@ impl Viewport {
             None
         };
         let column_preview = cursor.and_then(|at| self.candidate_column(self.snap(at)));
-        let hint = if self.tool == Tool::Preview && self.selected_id().is_some() {
+        let hint = if let Some(c) = &hover {
+            c.hint(&self.editor.plan.project)
+        } else if self.tool == Tool::Preview && self.selected_id().is_some() {
             "Drag to orbit selection   ·   Esc to deselect".into()
         } else if let Tool::PadBatch { grids } = self.tool {
             match self.pad_points() {
@@ -1505,15 +1522,33 @@ impl Viewport {
             }
             if let Some(building) = building {
                 window.rect(area, rgb(0x090909));
-                crate::axon::paint(
+                building.paint(
                     window,
                     camera.origin(area),
                     camera.scale,
-                    &building,
                     level,
-                    self.axon_view(),
                     self.selected_id(),
+                    hover.as_ref().map(|c| c.hit.1),
                 );
+                if let (Some(c), Some(at)) = (hover, cursor) {
+                    let label = c.label(&self.editor.plan.project);
+                    let w = Drawing::label_width(&label, 12.) + 16.;
+                    let x = (at.x + 16.).min(area.right() - w - 4.).max(4.);
+                    let y = if at.y + 48. > area.bottom() {
+                        at.y - 34.
+                    } else {
+                        at.y + 18.
+                    };
+                    let origin = point(x, y);
+                    window.rect(
+                        Bounds {
+                            origin,
+                            size: size(w, 24.),
+                        },
+                        rgb(0xffffff),
+                    );
+                    window.label(label, origin + point(8., 4.), 12., rgb(0x090909));
+                }
                 return;
             }
             paint_grid(window, area, camera);

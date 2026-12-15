@@ -5,6 +5,7 @@ fn workspace(path: &str) -> Runtime<Viewport> {
     let mut spec = AppSpec::new("CivilCAD", (1240., 800.), Viewport::new, view);
     spec.on_key = Some(keyboard);
     let mut rt = App::new(spec)
+        .on_key_capture(Viewport::cycle_key)
         .with_state(Viewport::open(path.into()))
         .headless_runtime((1240., 800.), Env::default());
     rt.frame(0.);
@@ -542,6 +543,7 @@ fn compact_window_keeps_status_and_presets_accessible() {
     let mut spec = AppSpec::new("CivilCAD", (820., 400.), Viewport::new, view);
     spec.on_key = Some(keyboard);
     let mut rt = App::new(spec)
+        .on_key_capture(Viewport::cycle_key)
         .with_state(Viewport::open("examples/columns.json".into()))
         .headless_runtime((820., 400.), Env::default());
     rt.frame(0.);
@@ -674,4 +676,79 @@ fn select_in_3d_slab_and_wall_obey_visibility_and_history() {
     key(&mut rt, Key::Text("m".into()));
     assert!(rt.state.tool == Tool::Move);
     assert!(rt.state.plan_camera.is_none());
+}
+
+#[test]
+fn hover_cycle_exposes_hidden_slab_without_editing_or_opening_properties() {
+    let mut rt = workspace("examples/slab.json");
+    press(&mut rt, "cmd-3");
+    let before = rt.state.editor.plan.project.clone();
+    let geometry = rt.state.projection();
+    let (x, y) = rt.find("drawing").unwrap();
+    let at = point(x, y)
+        + rt.state.camera.offset
+        + rt.state.orientation.screen([-2.5, 2., 0.]) * rt.state.camera.scale;
+    rt.pointer_move(at.x, at.y);
+    rt.frame(0.02);
+    let hover = |rt: &Runtime<Viewport>| {
+        rt.state
+            .candidate_3d(&geometry, rt.state.cursor.unwrap(), 0)
+            .unwrap()
+    };
+    assert_eq!(hover(&rt).hit, (0, 9));
+    assert!(hover(&rt).hint(&before).contains("Tab"));
+    rt.key(KeyEvent {
+        key: Key::Tab,
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.02);
+    assert_eq!(hover(&rt).hit, (0, 11));
+    assert!(hover(&rt).label(&before).contains("Slab 11"));
+    key(&mut rt, Key::Tab);
+    assert_eq!(hover(&rt).hit, (0, 9));
+    assert!(rt.find("properties").is_none());
+    assert!(rt.state.selected_id().is_none());
+    assert!(Rc::ptr_eq(&geometry, &rt.state.projection()));
+    assert!(before == rt.state.editor.plan.project);
+    rt.key(KeyEvent {
+        key: Key::Tab,
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.02);
+    tap(&mut rt, at.x, at.y);
+    assert_eq!(rt.state.selected_id(), Some(11));
+    assert!(rt.find("properties").is_some());
+    key(&mut rt, Key::Delete);
+    assert!(!Rc::ptr_eq(&geometry, &rt.state.projection()));
+    assert!(rt.state.cycle.is_none());
+}
+
+#[test]
+fn hover_cycle_resets_after_motion_and_does_not_steal_tab_in_plan() {
+    let mut rt = workspace("examples/slab.json");
+    press(&mut rt, "cmd-3");
+    let (x, y) = rt.find("drawing").unwrap();
+    let at = point(x, y)
+        + rt.state.camera.offset
+        + rt.state.orientation.screen([-2.5, 2., 0.]) * rt.state.camera.scale;
+    rt.pointer_move(at.x, at.y);
+    rt.frame(0.02);
+    key(&mut rt, Key::Tab);
+    assert!(rt.state.cycle.is_some());
+    rt.pointer_move(at.x + 40., at.y);
+    rt.frame(0.02);
+    assert!(rt.state.cycle.is_none());
+    tap(&mut rt, at.x, at.y);
+    assert_eq!(rt.state.selected_id(), Some(9));
+    press(&mut rt, "plan");
+    rt.pointer_move(at.x, at.y);
+    rt.frame(0.02);
+    key(&mut rt, Key::Tab);
+    assert!(rt.state.cycle.is_none());
 }

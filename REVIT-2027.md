@@ -20,7 +20,7 @@ The [isolated foundation workflow](https://help.autodesk.com/cloudhelp/2027/ENU/
 
 [Autodesk’s view navigation guide](https://help.autodesk.com/cloudhelp/2027/ENU/RevitLT-DocumentPresent/files/GUID-A3F4A7B5-225F-46D2-99D3-4C9771282DCA.htm) describes Shift + middle drag and an object or model pivot. Rune gesture tests use `examples/frame.json` to check pan, orbit around a column selected in plan, preset recovery and return to plan. Orbit stays above the horizon. A ViewCube remains open.
 
-[Autodesk’s selection guide](https://help.autodesk.com/cloudhelp/2027/ENU/Revit-GetStarted/files/GUID-8601938A-D791-4295-9383-63942B16EA1E.htm) covers single selection, highlighting, cycling and selection sets. The `select_in_3d` tests exercise single selection of visible walls, slabs, columns, beams and footings, Properties, undo and selection transfer to plan. Hover previews, Tab cycling, multiple selection and individual door and window selection in 3D remain open.
+[Autodesk’s selection guide](https://help.autodesk.com/cloudhelp/2027/ENU/Revit-GetStarted/files/GUID-8601938A-D791-4295-9383-63942B16EA1E.htm) covers single selection, highlighting, cycling and selection sets. The `select_in_3d` tests exercise single selection of visible walls, slabs, columns, beams and footings, Properties, undo and selection transfer to plan. The `hover_cycle` tests use `examples/slab.json` to preview a slab behind a wall, cycle in both directions and commit with a click. The picker prioritises exact hits over edges within three logical points. Multiple selection, selection of individual doors and windows, linked elements and plan-view cycling remain open.
 
 ## Verification
 

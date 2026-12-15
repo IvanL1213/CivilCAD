@@ -94,7 +94,7 @@ fn push_solid(
     ));
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq)]
 pub struct View {
     pub orientation: Orientation,
     pub only: Option<usize>,
@@ -248,154 +248,15 @@ pub fn extents(building: &Project, view: View) -> Option<([f32; 2], [f32; 2])> {
     Some((min, max))
 }
 
-#[derive(Clone, Copy)]
-enum Source<'a> {
-    Member(&'a Solid),
-    Slab(u64),
-}
-impl Source<'_> {
-    fn id(self) -> u64 {
-        match self {
-            Self::Member(s) => s.1,
-            Self::Slab(id) => id,
-        }
-    }
-}
+mod projection;
+pub use projection::Projection;
 
-/// Emit projected polygons in paint order. A slab blocks selection of
-/// members below it, except through openings in its surface.
-fn polygons(
-    building: &Project,
-    view: View,
-    mut emit: impl FnMut(usize, Source<'_>, usize, &[Vec<Point>]),
-) {
-    let solids = solids(building, view);
-    for group in solids.chunk_by(|a, b| a.0 == b.0) {
-        let level = group[0].0;
-        let floor = &building.levels[level];
-        if let Some(slab) = &floor.slab {
-            let z = floor.metres();
-            let bottom = z - slab.thickness_mm as f32 / 1000.;
-            let at =
-                |[x, y]: [f64; 2], h| view.orientation.screen([x as f32 / 10., y as f32 / 10., h]);
-            let mut surface = Vec::new();
-            for room in crate::rooms::detect(&floor.walls) {
-                for ring in room.rings {
-                    for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-                        if at(b, z).x > at(a, z).x {
-                            emit(
-                                level,
-                                Source::Slab(slab.id),
-                                3,
-                                &[vec![at(a, z), at(a, bottom), at(b, bottom), at(b, z)]],
-                            );
-                        }
-                    }
-                    surface.push(ring.into_iter().map(|p| at(p, z)).collect());
-                }
-            }
-            emit(level, Source::Slab(slab.id), 4, &surface);
-        }
-        for face in visibility::ordered(group) {
-            let points = face
-                .vertices
-                .into_iter()
-                .map(|v| Point::from(view.orientation.project(v.as_vec3().to_array())))
-                .collect();
-            emit(
-                level,
-                Source::Member(&group[face.source]),
-                face.shade,
-                &[points],
-            );
-        }
-    }
-}
-
-pub fn pick(building: &Project, view: View, at: Point) -> Option<(usize, u64)> {
-    let mut hit = None;
-    polygons(building, view, |level, source, _, rings| {
-        let mut winding = 0;
-        for ring in rings {
-            for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-                let side = (b - a).perp_dot(at - a);
-                if a.y <= at.y && b.y > at.y && side > 0. {
-                    winding += 1
-                }
-                if b.y <= at.y && a.y > at.y && side < 0. {
-                    winding -= 1
-                }
-            }
-        }
-        if winding != 0 {
-            hit = Some((level, source.id()))
-        }
-    });
-    hit
-}
-
-pub fn paint(
-    window: &mut Drawing,
-    origin: Point,
-    scale: f32,
-    building: &Project,
-    active: usize,
-    view: View,
-    selected: Option<u64>,
-) {
-    polygons(building, view, |level, source, shade, rings| {
-        let palette = if level == active {
-            [0xbbbbbb, 0x888888, 0xffffff, 0x777777, 0xc1c1c1]
-        } else {
-            [0x707070, 0x494949, 0xaaaaaa, 0x777777, 0x989898]
-        };
-
-        let mut path = rune::shape::Path::new();
-        for ring in rings {
-            let mut points = ring.iter().map(|&p| (origin + p * scale).to_array());
-            if let Some(first) = points.next() {
-                path = path.move_to(first);
-                for p in points {
-                    path = path.line_to(p);
-                }
-                path = path.close();
-            }
-        }
-        if Some(source.id()) != selected {
-            window.path(path, None, rgb(palette[shade]));
-        } else if let Source::Member(solid) = source {
-            window.path(path, None, rgb([0x454545, 0x252525, 0x646464][shade]));
-            // Only stroke edges on the original face, never a BSP split.
-            let corners =
-                visibility::FACES[shade].map(|i| Point::from(view.orientation.project(solid.2[i])));
-            let mut outline = rune::shape::Path::new();
-            let ring = &rings[0];
-            for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-                if corners
-                    .iter()
-                    .zip(corners.iter().cycle().skip(1))
-                    .any(|(&c, &d)| {
-                        let axis = (d - c).normalize_or_zero();
-                        axis != Point::ZERO
-                            && axis.perp_dot(a - c).abs() < 1e-5
-                            && axis.perp_dot(b - c).abs() < 1e-5
-                    })
-                {
-                    outline = outline
-                        .move_to((origin + a * scale).to_array())
-                        .line_to((origin + b * scale).to_array());
-                }
-            }
-            window.path(outline, Some(1.5), rgb(0xffffff));
-        } else {
-            window.path(
-                path.clone(),
-                None,
-                rgb(if shade == 3 { 0x252525 } else { 0x454545 }),
-            );
-            window.path(path, Some(1.5), rgb(0xffffff));
-        }
-    });
+#[cfg(test)]
+fn pick(building: &Project, view: View, at: Point) -> Option<(usize, u64)> {
+    Projection::new(building, view)
+        .hits(at, 0.)
+        .first()
+        .copied()
 }
 #[test]
 fn axes() {

@@ -517,6 +517,7 @@ fn interactive(canvas: El) -> El {
                             v.drag = Some(Navigation::PendingPick(at))
                         }
                     } else if v.space_held || middle {
+                        v.cycle = None;
                         v.drag = Some(Navigation::Pan(v.camera.offset))
                     } else {
                         // Keep hit testing and the visible canvas in sync when Properties opens.
@@ -538,10 +539,11 @@ fn interactive(canvas: El) -> El {
         })
         .on_hover_change(|v: &mut Viewport, inside, _| {
             if !inside {
+                v.cycle = None;
                 v.cursor = None
             }
         })
-        .on_pointer_move_local(|v: &mut Viewport, p, _| v.cursor = Some(point(p.x, p.y)))
+        .on_pointer_move_local(|v: &mut Viewport, p, _| v.move_pointer(point(p.x, p.y)))
         .on_wheel(|v: &mut Viewport, e, _| {
             v.zoom(point(e.x, e.y), (e.dy * 0.004).exp());
             true
@@ -760,6 +762,12 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
         .child(info)
         .child(workspace)
         .child(footer)
+}
+
+impl Ribbon {
+    pub(super) fn form_open(&self) -> bool {
+        self.form.is_some()
+    }
 }
 
 #[cfg(test)]
