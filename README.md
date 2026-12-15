@@ -1,5 +1,7 @@
 # CivilCAD
 
+[Revit 2027 workflow coverage and verification](REVIT-2027.md)
+
 ## Run the desktop app
 
 Install Rust with [rustup](https://rustup.rs/). On Ubuntu, install the graphics development libraries before building.
@@ -14,67 +16,125 @@ On Linux, the app needs a Vulkan driver. On Windows, install the Visual Studio B
 cargo run --locked --release
 ```
 
-To pan, drag with the middle mouse button or hold Space and drag in the focused drawing. Scroll or pinch to zoom around the pointer. Use **Reset view** to return to the origin. Drag the divider next to **Project** to resize the panel.
+To pan, drag with the middle mouse button or hold Space and drag in the focused drawing. Scroll or pinch to zoom around the pointer. Use **Reset** to return to the origin. The drawing uses the full width of the window.
+
+## Use the ribbon
+
+CivilCAD uses [Rune](https://github.com/anomalyco/rune) for the desktop window, controls and drawing canvas. The black-and-white ribbon keeps **Select**, **Undo**, **Redo** and **Save** available across tabs. Scroll horizontally over a long group of tools, or use the mouse wheel over the ribbon.
+
+| Tab | Tools |
+| --- | --- |
+| Draw | Walls, wall type presets, hosted doors and windows |
+| Structure | Columns, beams, footings, automatic framing and column schedule |
+| Modify | Move, copy, resize, offset, set length, trim, split, join and delete |
+| Materials | Core materials, finish layers and level takeoffs |
+| Annotate | Measure, aligned dimensions and reference axes |
+| Levels | Floors, underlays, elevation, wall constraints and quantities |
+| Rooms | Room labels, boundary review, slabs and schedules |
+| View | Elevations, sections and model review |
+| Export | IFC4 model, CSV schedules and A3 PDF sheets |
+
+Selecting a wall, column, beam, footing or room opens **Properties** on the right. A temporary wall dimension appears if the wall has no dimension yet. Choose **Modify → Set length** to edit it or **Annotate → Dimension wall** to place a permanent annotation. Deselect or close Properties to restore the full drawing width.
+
+The bottom bar keeps **Ortho**, **Snaps**, **Fit**, **Reset**, **3D** and the direction picker available across plan tabs. Snaps controls attraction to geometry and axes. The underlying 100 mm drawing grid remains in effect. Pick the direction before opening an elevation or cutting a section. In 3D, choose a viewing corner and toggle **Level only**. Use **Plan** or Escape to return.
+
+Use the dropdowns to select one preset, item or report at a time. On systems without native Rune menus, click the next-option arrow to cycle. Under **Export**, select a schedule or sheet set, then choose **Export CSV** or **Export PDF**. The IFC4 button exports the complete model directly.
+
+The bottom bar shows CivilCAD’s CPU and resident RAM use, sampled once per second. CPU usage of 100% represents one core. CSV and PDF exports go to the system Downloads folder. Repeated exports add a number to the filename. Hover over the status message to see the full path.
+
+Switching tabs keeps your selection. Select a wall in the plan to enable wall editing and hosted openings. White buttons indicate active tools.
+
+## Model structural columns
+
+Open the two-level example with `cargo run --locked -- examples/columns.json`. The ground floor has six rectangular columns and a saved section. **Fit** on the bottom bar frames the active floor, grids and visible underlay.
+
+1. Select a size under **Structure** and choose **Column**, or press **K** to use the current size. Click to place column centres and press Escape to finish. **Place at grids** fills all horizontal and vertical grid intersections in one undo step, skipping occupied positions. The limit is 400 intersections per operation.
+2. Select a column to change its dimensions or top constraint. Use **M** to move, **C** to copy, **R** to rotate 90° or Delete to remove it. **Copy aligned to level above** keeps its centre and assigns a new ID. Columns on the same floor cannot overlap each other.
+3. A new column extends to the next level when the gap is 100–20,000 mm. Moving either level updates its height. **Unlink top** keeps the current height and enables manual editing. On the highest floor, a new column starts at 3 m.
+4. In **Levels**, switch to Upper and choose **Below** to trace the ground floor. The grey outlines provide snaps to wall ends and column centres. Only the active floor is editable. Underlays are temporary and excluded from exports.
+5. Choose **Structure → Column schedule** to review all levels. Click a heading to sort and a row to locate the instance and edit its properties. **Export → Columns** exports all instances to Downloads with coordinates, dimensions, constraints and volumes. Columns also appear in 3D, elevations, sections and drawing sheets.
+
+Columns are axis-aligned geometric elements. They do not define room boundaries, reduce slab quantities or perform structural analysis.
+
+## Frame a floor
+
+Try `cargo run --locked -- examples/frame.json`. Choose **Structure → Beam** (B) and click two columns. Keep clicking to chain spans or press Escape to finish. **Frame columns** connects neighbours along common X and Y axes on the active floor. Existing pairs and supports below 500 mm are skipped. Undo removes a whole batch.
+
+A new beam is 300 mm wide and 500 mm deep. Select its outline between supports and use Properties to edit the section. Beams follow moved supports and sit at the lower column top. Deleting a supporting column removes its connected beams in the same undo step. **Copy to top** remaps the connections. **Export → Beams** reports centre-to-centre lengths and gross volumes, including the overlap at supports.
+
+## Place isolated footings
+
+Try `cargo run --locked -- examples/footings.json`. Choose **Structure → Footing** and select a width, depth and thickness preset. Click in the plan for a single pad. **At columns** or **At grids** previews a batch. Click columns or grid lines to toggle targets, then press Enter to place or Escape to cancel. Occupied positions are skipped. Undo reverses the whole batch.
+
+A centred pad links to an existing column and follows it. Select the pad outside the column outline to edit its size, detach it, or read its bottom elevation. Deleting a column leaves its footing freestanding. Use M to move a freestanding pad or C to copy a pad. The pad top follows the level. **Export → Footings** writes dimensions, elevations, host IDs and volumes to CSV. These are geometric presets only.
+
+## Review and exchange
+
+Choose **View → Review model** to check each level for overlapping parallel walls, columns or beams obstructing openings, beams intersecting without shared supports, columns crossing beam interiors and unassigned room labels. Select a row to locate the issue. **Export → Model issues** exports the report. These geometric checks exclude cross-level clashes and structural analysis.
+
+**Export → IFC4 model** writes the current model to Downloads as `project.model.ifc`. The export contains storeys, wall types and material layers, walls and opening relationships, simple door and window panels, slab geometry, columns, beams and their connections. Rooms carry names and gross areas without space solids. Identifiers for persistent elements are based on the project path and element IDs. Moving the project changes these identifiers. Use the native JSON file for editing. IFC import is pending.
 
 ## Draw a floor plan
 
 Try the example with `cargo run --locked -- examples/openings.json`. It contains four walls, three doors and a window. Save a copy first if you want to keep the example unchanged.
 
-Launch with an optional project path, for example `cargo run --locked -- ~/house.json`. Without a path CivilCAD opens `CivilCAD.json` in your home directory. A missing file starts a new model. Use **Save** to write the model. The dot in the toolbar indicates changes since the last save. If the file has changed on disk, saving is blocked to avoid overwriting it.
+Launch with an optional project path, for example `cargo run --locked -- ~/house.json`. Without a path CivilCAD opens `CivilCAD.json` in your home directory. A missing file starts a new model. Use **Save** to write the model. The dot in the ribbon indicates changes since the last save. If the file has changed on disk, saving is blocked to avoid overwriting it.
 
-1. Choose **Wall** (W). Click the first point and then successive endpoints. The **Ortho** toggle (O) starts enabled. Turn it off for **Free angle** drawing and resizing. Points snap to a 100 mm grid and attract to compatible wall endpoints within eight screen pixels. Angles are measured counterclockwise from positive X. Try `examples/angled.json` for a six-wall plan with a diagonal door and window. The background grid adapts to zoom independently. Press Escape to stop.
+1. Choose **Wall** (W). Click the first point and then successive endpoints. The **Ortho** toggle (O) starts enabled. Turn it off for free-angle drawing and resizing. Points snap to a 100 mm grid and attract to compatible wall endpoints within eight screen pixels. Angles are measured counterclockwise from positive X. Try `examples/angled.json` for a six-wall plan with a diagonal door and window. The background grid adapts to zoom independently. Press Escape to stop.
 2. Choose **Select** (V) and click a wall. Change its width and height in **Properties**. **Move** (M) and **Copy** (C) place the wall by its original start point. **Resize** (R) moves its end using the current drawing mode. Turn Ortho off before resizing a diagonal wall. Click to commit or press Escape to cancel. Delete removes the selection.
-3. Select **+ Door** or **+ Window** and click along the selected wall. A teal preview marks valid positions. Red indicates an overlap or insufficient clearance. Keep clicking to place more openings. Click the active button again to finish or press Escape to deselect.
-4. Expand an opening in **Properties**. Offset measures the distance from the wall's highlighted start point to the opening center. Adjust offset, width, height and window sill in 100 mm increments. **Flip hinge** and **Flip swing** change the plan symbol. **Remove opening** leaves its wall in place.
-5. Use **+ Level** to add an empty floor or **Copy to top** to duplicate the active floor with new wall and opening IDs. Both commands place the new floor 3 m above the highest one. Choose **3D** to preview the building. The active floor appears in teal. **Fit building** frames the whole model. Press Escape to restore the plan view.
-6. Check the live quantities in **Project**. Under **Export**, choose **Walls** or **Openings** to create `house.walls.csv` or `house.openings.csv` beside the project. Match rows by WallID. Rename an existing export before exporting again.
+3. Select **Draw → Door** or **Window** and click along the selected wall. An outline marks the opening. A cross indicates an overlap or insufficient clearance. Keep clicking to place more openings. Click the active button again to finish or press Escape to deselect.
+4. Choose an opening by ID in **Properties**. Offset measures the distance from the wall's highlighted start point to the opening center. Adjust offset, width, height and window sill in 100 mm increments. **Flip hinge** and **Flip swing** change the plan symbol. **Remove opening** leaves its wall in place.
+5. Use **+ Level** to add an empty floor or **Copy to top** to duplicate the active floor with new wall, opening and column IDs. Both commands place the new floor 3 m above the highest one. Choose **3D** to preview the building. The active floor appears brighter. Drag in 3D or hold Shift and drag the middle mouse button to orbit. Middle drag alone pans. Select a column, footing, beam or wall in plan before opening 3D to orbit around its centre. With no selection the pivot is the centre of the visible model. Use the bottom corner picker to restore a fitted isometric view. **Level only** isolates the floor you choose in **Levels**. **Fit** frames visible geometry. Press Escape to restore the plan view.
+6. Check the live quantities in **Levels**. Under **Export**, choose **Walls** or **Openings** to create `house.walls.csv` or `house.openings.csv` in Downloads. Match rows by WallID.
 
 Doors start at 900 × 2100 mm. Windows start at 1200 × 1200 mm with a 900 mm sill. Leave at least 100 mm of wall above each opening and a positive gap between openings and at both wall ends. Resizing keeps offsets measured from the start. Copying a wall assigns new IDs to the wall and its openings. Swing direction is relative to travel from the wall start toward its end. The 3D preview displays cutouts only.
+
+In **3D**, hover over a wall, column, beam, footing or slab to see its outline, ID and level. When several elements overlap, keep the pointer still and press Tab to preview the next element or Shift+Tab to go back. The status bar shows your position in the list. A click selects the previewed element and opens **Properties**. Drag to orbit around the selection. Property edits update the model in place. **Show in plan** centres the selected wall or structural member for plan editing. Commands that need a plan point, such as Move, switch to plan automatically. Click empty space or press Escape to deselect. A second Escape returns to plan.
 
 ## Share wall widths across levels
 
 Open `examples/wall-types.json` to try two linked partitions. Select a wall and open **Wall type** under Properties. Choose **New type**, enter a unique name of up to 20 printable ASCII characters and choose **Create and assign**. The type starts with the selected wall’s width. Select another wall and choose the type to apply that width.
 
-**Shared width** shows how many walls will change across all floors. Use − or + to change them together, or choose **Detach · keep width** before changing just one wall. **Rename** updates the type throughout the project. Undo restores the entire change. Copies and split segments retain their type. Height, openings and top constraints remain specific to each wall.
+**Shared core width** shows how many walls will change across all floors. Use − or + to change them together, or choose **Detach** before changing just one wall. **Rename** updates the type throughout the project. Undo restores the entire change. Copies and split segments retain their type. Height, openings and top constraints remain specific to each wall.
 
-To draw more walls of the same type, select one and press **W**. While drawing, click the type button below the toolbar or press **T** to cycle through the project’s types and the independent 200 mm default. The preview uses the displayed width. You can switch between segments without breaking the chain. With no wall selected, **W** reuses the last drawing choice in this session.
+To draw more walls of the same type, select one and press **W**. While drawing, click the type button on **Draw** or press **T** to cycle through the project’s types and the independent 200 mm default. The preview uses the displayed width. You can switch between segments without breaking the chain. With no wall selected, **W** reuses the last drawing choice in this session.
 
 Projects with wall types include a **WallType** column in the wall CSV. Independent walls leave the field blank. Unused types remain available for reassignment.
 
 ## Assign wall materials and calculate quantities
 
-Select a wall with a named type, open **Core material** and choose **New material**. Enter a unique name and optionally a whole-number density in kg/m³. Choose **Create and assign** to update all walls of this type across the project. Other types can reuse the same material. **Edit** updates the material everywhere it is used. Choose **Unassigned** to clear the assignment for just the current type.
+Select a wall with a named type, open **Materials** and choose **New material**. Enter a unique name and optionally a whole-number density in kg/m³. Choose **Create and assign** to update all walls of this type across the project. Other types can reuse the same material. **Edit** updates the material everywhere it is used. Choose **Unassigned** to clear the assignment for just the current type.
 
-Open **Wall material takeoff** in Level quantities to see the current level grouped by material. **All levels · materials CSV** writes `.materials.csv` beside the project with one row per level and material. Walls without a material appear under Unassigned. Missing densities leave mass blank.
+Open **Materials** to see the current level grouped by material. **Export → Materials** writes `.materials.csv` in Downloads with one row per level and material. Walls without a material appear under Unassigned. Missing densities leave mass blank.
 
 The calculation deducts through-openings in proportion to each layer’s thickness and multiplies the net volume by density before rounding. A material used on both faces counts once per wall. Slabs and wall intersection corrections are excluded. The density in `examples/materials.json` is illustrative.
 
 ## Build a compound wall
 
-Try `examples/compound-walls.json`. Select a partition and expand **3 layers · 290 mm** under Core material. The example has a 250 mm masonry core with 30 mm and 10 mm plaster layers. Changes apply to every wall of this type.
+Try `examples/compound-walls.json`. Select a partition and open **Materials** to see **3 layers · 290 mm**. The example has a 250 mm masonry core with 30 mm and 10 mm plaster layers. Changes apply to every wall of this type.
 
 - **+ Left** and **+ Right** add a 10 mm outer layer. Sides are relative to the drawing direction. The list runs from the core outward.
-- Click a side to switch it, use **−** and **+** for 5 mm changes, or **×** to remove the layer. The minimum layer is 5 mm, minimum core is 50 mm and maximum overall width is 1,000 mm.
-- Click the material under a layer to cycle through available materials. For a new finish, use **Core material → New material → Add to library only** first.
+- Choose a finish and use **Flip side** to switch it, use **−** and **+** for 5 mm changes, or **Remove** to delete the layer. The minimum layer is 5 mm, minimum core is 50 mm and maximum overall width is 1,000 mm.
+- Pick the material for the selected finish. For a new finish, use **Core material → New material → Add to library only** first.
 - Zoom in to see internal boundaries on the floor plan. A3 plan exports include them too. The wall centreline stays fixed as the overall width changes. Compound walls must run in the same direction to join. Section cuts show the layers. The 3D preview shows the overall wall only.
 
 ## Place reference grids
 
-Open `examples/grids.json` or press **G** in a plan. Click to place numbered vertical axes. Press **R** or choose **Horizontal** to place lettered axes. Escape ends placement. In Grid mode the Project panel lists all axes. Choose **Move** and click a new position, or **Delete** to remove an axis. Undo and redo apply to grid changes.
+Open `examples/grids.json` or press **G** in a plan. Click to place numbered vertical axes. Press **R** or choose **Horizontal** to place lettered axes. Escape ends placement. Choose a grid from **Annotate → Edit annotation**. Choose **Move** and click a new position, or **Remove** to delete an axis. Undo and redo apply to grid changes.
 
 Reference grids appear on every floor plan and A3 plan sheet. While drawing, points snap to nearby axes or their intersections. Nearby wall endpoints take priority. Grid positions are shared by all levels. Moving a grid leaves existing walls and dimensions in place. Check labels for overlap on closely spaced axes.
 
 ## Measure and annotate a plan
 
-Open `examples/dimensions.json` or choose **Measure** (D) in a plan. Click two points to read the distance, then press Escape to discard the measurement or click a third time to position a permanent aligned dimension. The grid interval is 100 mm. Labels show metres rounded to the nearest millimetre. The displayed precision does not change the snap interval.
+Open `examples/dimensions.json` or choose **Measure** (D) in a plan. With Ortho on, the second point aligns horizontally or vertically with the first. Press **O** for a diagonal measurement. Click two points to read the distance, then press Escape to discard the measurement or click a third time to position a permanent aligned dimension. The grid interval is 100 mm. Labels show metres rounded to the nearest millimetre. The displayed precision does not change the snap interval.
 
 For a specific wall, select it and choose **Dimension wall**, then click to place the label. A snapped wall endpoint follows its wall when it moves or changes length. If both ends match the same wall, both anchors follow that wall. Other shared corners use the first matching wall on the level. Free grid points stay fixed. Deleting a referenced wall deletes its dimensions. Copying a whole level rebinds dimensions to the copied walls.
 
-Choose **Measure** to move or flip annotation lines, remove individual dimensions, or export the project’s `.dimensions.csv`. The signed offset is positive to the left of the direction from the first point to the second. Measurements update with the model. Editing a length changes geometry once and leaves the wall free to move in later edits.
+Use **Annotate** to move, flip or remove dimensions. Choose **Export → Dimensions** to write the project’s `.dimensions.csv`. The signed offset is positive to the left of the direction from the first point to the second. Measurements update with the model. Editing a length changes geometry once and leaves the wall free to move in later edits.
 
 ## Set a wall length
 
-Select a wall and press **L**, or choose **Set wall length · mm** under a wall dimension in **Measure**. Type whole millimetres. The drawing previews the new endpoints and measurements. Press Enter to apply, Escape to cancel, Backspace to correct a digit or Delete to clear the value. Undo restores the entire edit.
+Select a wall and press **L**, or choose **Set length** under a wall dimension in **Annotate**. Type whole millimetres. The drawing previews the new endpoints and measurements. Press Enter to apply, Escape to cancel, Backspace to correct a digit or Delete to clear the value. Undo restores the entire edit.
 
 The wall start and bearing stay fixed. Other wall ends at the same corner move with the edited end. Adjacent walls can rotate. An opening that no longer fits or a wall that would collapse prevents the edit. If the requested length cannot fit the 100 mm grid along the current bearing, the editor suggests a nearby length. Angled lengths are rounded to whole millimetres.
 
@@ -82,13 +142,13 @@ Check the junction warning before pressing Enter. A partition ending midway alon
 
 ## Offset a parallel wall
 
-Select a wall, press **P** and type the centreline distance in whole millimetres. A teal preview shows the copy and a temporary dimension. Choose **Side** (F) to switch between left and right relative to the wall direction. Choose **Openings** (B) to include doors and windows. The default is a solid wall on the left. Click **Copy** or press Enter to place the new wall. Escape cancels.
+Select a wall, press **P** and type the centreline distance in whole millimetres. A white preview shows the copy and a temporary dimension. Choose **Side** (F) to switch between left and right relative to the wall direction. Choose **Openings** (B) to include doors and windows. The default is a solid wall on the left. Click **Apply** or press Enter to place the new wall. Escape cancels.
 
 The copy keeps the host level and top constraint and receives fresh wall and opening IDs. Its endpoints must fit the model grid. The tool blocks overlapping parallel wall bodies. Check intersections with other walls and openings before accepting. In `examples/storeys.json`, offset the north wall 3000 mm to its right to divide the floor into two rooms.
 
 ## Trim or extend to another wall
 
-Select the wall to modify and press **T** or choose **Trim (T)**. Hover over a target wall to preview the resulting length. Teal indicates a valid target. Red indicates a blocked edit. For crossing walls, press **F** to switch which end is trimmed. Click to apply or press Escape to cancel.
+Select the wall to modify and press **T** or choose **Trim / extend**. Hover over a target wall to preview the resulting length. A valid target turns white. A blocked target dims and the hint explains why. For crossing walls, press **F** to switch which end is trimmed. Click to apply or press Escape to cancel.
 
 Try `examples/junction.json`. Select the horizontal partition (wall 10), press T and click the sloping wall on the left. The partition extends to 15.50 m and closes the fourth room. Undo restores the gap.
 
@@ -96,83 +156,83 @@ The target stays fixed. The selected centreline must meet the finite target segm
 
 ## Split a wall
 
-Select a wall and press **X** or choose **Split**. Move the pointer along its centreline to preview both lengths. Click a teal marker to split. A red marker means the cut touches a door or window. Press Escape to cancel. Angled walls can split only at interior grid points on their existing bearing.
+Select a wall and press **X** or choose **Split**. Move the pointer along its centreline to preview both lengths. Click a white marker to split. A dim marker means the cut touches a door or window. Press Escape to cancel. Angled walls can split only at interior grid points on their existing bearing.
 
 The start piece keeps its ID. The end piece receives a new ID and becomes selected. Each opening keeps its ID and moves to the appropriate host with its offset measured from the new start, rounded to the nearest millimetre. Both pieces retain the original level constraint. A dimension spanning the original wall continues to measure its outer ends. To drive the length of an individual piece, select that piece and press **L**.
 
 ## Join straight wall segments
 
-Select the wall whose ID and direction you want to keep. Press **J** or choose **Join (J)**, then hover over the adjacent segment. Check the combined length and click the teal target. Escape cancels the edit.
+Select the wall whose ID and direction you want to keep. Press **J** or choose **Join**, then hover over the adjacent segment. Check the combined length and click the white target. Escape cancels the edit.
 
 The two walls must form a straight line, share one endpoint, and match in type, width, height and top constraint. The join preserves opening positions to the nearest millimetre and keeps doors swinging in their original direction. Dimensions follow the outer endpoints. If a dimension refers to the shared endpoint, the join is blocked until that reference is removed.
 
 ## Export scaled A3 sheets
 
-Use **Export A3 plans · PDF** in the Project panel. CivilCAD writes a sibling file ending in `.plans.pdf` with one landscape A3 sheet per level. Each sheet automatically fits a standard scale to the plan and its dimensions. The title block shows the level elevation, drawing scale, scale bar and sheet number. Choose actual size (100%) when printing. Check room and dimension labels for overlap before issuing a drawing. An existing export must be renamed before repeating the export.
+Use **Export → Plans**. CivilCAD writes a file in Downloads ending in `.plans.pdf` with one landscape A3 sheet per level. Each sheet automatically fits a standard scale to the plan and its dimensions. The title block shows the level elevation, drawing scale, scale bar and sheet number. Choose actual size (100%) when printing. Check room and dimension labels for overlap before issuing a drawing.
 
 ## Review enclosed rooms
 
-Open `examples/rooms.json` and choose **Rooms** below the elevation controls. Click a coloured region or its entry in the sidebar to inspect its area and perimeter. Labels hide when there is insufficient space. Press Escape to return to editing. Under **Export**, choose **Rooms** for a project-wide `.rooms.csv` file.
+Open `examples/rooms.json` and choose **Rooms** on the **Rooms** tab. Click a shaded region or its ribbon entry to inspect its area and perimeter. Labels hide when there is insufficient space. Press Escape to return to editing. Under **Export**, choose **Rooms** for a project-wide `.rooms.csv` file.
 
 Measurements follow wall centrelines and include wall thickness up to that line. They do not represent clear floor area. Closed loops, crossing partitions, T-junctions and nested loops are detected on each level. Openings do not break boundaries. Gaps between wall endpoints can prevent detection. Room numbers are regenerated from geometry and may change after edits.
 
 ## Name and number rooms
 
-Open `examples/named-rooms.json`, choose **Rooms**, and select a space. Use **Name room** or **Edit room**, enter a room number and a name, then choose **Apply**. **Clear** removes the label while keeping the boundaries. Numbers are unique per level and accept up to 10 letters, digits, dots, hyphens or underscores, starting with a letter or digit. Names accept up to 24 printable ASCII characters and cannot start with =, +, - or @.
+Open `examples/named-rooms.json`, choose **Rooms**, and select a space. Use **Name room** or **Edit label**, enter a room number and a name, then choose **Apply**. **Clear** removes the label while keeping the boundaries. Numbers are unique per level and accept up to 10 letters, digits, dots, hyphens or underscores, starting with a letter or digit. Names accept up to 24 printable ASCII characters and cannot start with =, +, - or @.
 
-Each label is associated with a point inside its room. When walls change, the label follows the room enclosing that point. Check labels after moving or splitting boundaries. If a point lands on a boundary, loses its enclosure or shares one room with another label, the label appears under **Rooms to review**. Restore the boundary, remove the unused label, or select an unnamed room and choose **Assign here**.
+Each label is associated with a point inside its room. When walls change, the label follows the room enclosing that point. Check labels after moving or splitting boundaries. If a point lands on a boundary, loses its enclosure or shares one room with another label, the label appears under **Review**. Restore the boundary, remove the unused label, or select an unnamed room and choose **Assign here**.
 
 Room names and numbers appear on plan tags where space allows and in the room CSV. Records marked **Review** have blank quantities so the total area is counted only once. Copying a level also copies its labels.
 
 ## Review the room schedule
 
-Choose **Room schedule** in Project. The table opens across all levels. Filter to the current level or by status, then click a column heading to sort. Click again to reverse the order. Totals follow the displayed rows. **Review** includes both conflicted rooms and unplaced labels. Unplaced labels have no area or perimeter and do not count as rooms.
+Choose **Room schedule** on **Rooms**. The table opens across all levels. Filter to the current level or by status, then click a column heading to sort. Click again to reverse the order. Totals follow the displayed rows. **Review** includes both conflicted rooms and unplaced labels. Unplaced labels have no area or perimeter and do not count as rooms.
 
-Press **Ctrl+F** to search by room number, displayed room name or level. Search ignores capitalization and works together with the level and status filters. Use the × in the search field to clear the query. Totals and both visible exports follow the results. PDF headers show up to 40 characters of the search.
+Press **Ctrl+F** to search by room number, displayed room name or level. Search ignores capitalization and works together with the level and status filters. Clear the search field to see all matches again. Totals and both visible exports follow the results. PDF headers show up to 40 characters of the search.
 
-Click a room row to open its floor plan, select the space and edit its label. Unplaced rows open the corresponding floor for review. **Export visible CSV** saves the filtered, sorted rows to `.room-view.csv`. The regular Rooms CSV remains project-wide. Table filters and sorting last for the current session.
+Click a room row to open its floor plan, select the space and edit its label. Unplaced rows open the corresponding floor for review. **Visible rows → CSV** saves the filtered, sorted rows to `.room-view.csv`. The regular Rooms CSV remains project-wide. Table filters and sorting last for the current session.
 
-**Export A3 PDF** writes the same filtered rows in display order to `.room-view.pdf` beside the model. The landscape sheets start at A-601 and repeat the column headers. Level subtotals and a grand total follow the detail rows. Areas use wall centrelines and are summed before rounding. Move an existing export before printing again.
+**Visible rows → A3 PDF** writes the same filtered rows in display order to `.room-view.pdf` in Downloads. The landscape sheets start at A-601 and repeat the column headers. Level subtotals and a grand total follow the detail rows. Areas use wall centrelines and are summed before rounding.
 
 ## Create a floor slab
 
-Choose **+ Slab under all rooms** to add a 200 mm slab with its top at the active level elevation. The slab covers every enclosed centreline region on the level, including enclosed inner loops. Its area updates when walls move. Adjust thickness in 25 mm steps from 50 to 1,000 mm. **Slab CSV** lists the project’s slabs, elevations, areas and volumes. If no closed region remains, the slab stays in the project with zero area and a boundary warning. Closing the plan restores its geometry.
+Choose **+ Slab under all rooms** to add a 200 mm slab with its top at the active level elevation. The slab covers every enclosed centreline region on the level, including enclosed inner loops. Its area updates when walls move. Adjust thickness in 25 mm steps from 50 to 1,000 mm. **Export → Slabs** lists the project’s slabs, elevations, areas and volumes. If no closed region remains, the slab stays in the project with zero area and a boundary warning. Closing the plan restores its geometry.
 
 The current model allows one automatic slab per level. It does not support independent slab outlines or shaft openings. Open `examples/slab.json` to inspect a 250 mm slab under four rooms.
 
 ## Inspect and print building elevations
 
-Open `examples/storeys.json` and choose **N**, **E**, **S** or **W** under **Elevation** in the Project panel. Each view looks toward the building from that compass direction. The active storey is teal. Level lines show absolute heights. Use **Fit building** after changing heights. Press Escape to return to the plan.
+Open `examples/storeys.json` and choose a direction on the bottom bar, then select **View → Elevation**. Each view looks toward the building from that compass direction. The active storey appears brighter. Level lines show absolute heights. Use **Fit** after changing heights. Press Escape to return to the plan.
 
-**Export A3 elevations · PDF** writes a separate `.elevations.pdf` beside the project. Sheets A-201 through A-204 share a scale. Print at 100%. Doors and windows are flat symbols on the host face. The elevations hide geometry behind nearer walls and slabs. Closely spaced level labels may be omitted to avoid overlap.
+**Export → Elevations** writes a separate `.elevations.pdf` in Downloads. Sheets A-201 through A-204 share a scale. Print at 100%. Doors and windows are flat symbols on the host face. The elevations hide geometry behind nearer walls and slabs. Closely spaced level labels may be omitted to avoid overlap.
 
 ## Cut a building section
 
-Open `examples/compound-sections.json` and select **S11** to see a window cut through an angled compound wall. Zoom in on the sill and head. The layers widen with the angle of the cut and stop at the opening. **S12** crosses a partition at right angles. **Export saved sections · PDF** prints the two views at the same scale, with teal bands for outer layers. The shades distinguish adjacent layers and do not identify materials.
+Open `examples/compound-sections.json` and select **S11** to see a window cut through an angled compound wall. Zoom in on the sill and head. The layers widen with the angle of the cut and stop at the opening. **S12** crosses a partition at right angles. **Export → Saved sections** prints the two views at the same scale, with teal bands for outer layers. The shades distinguish adjacent layers and do not identify materials.
 
-In **Section**, choose the side you are looking from. Move the amber guide over the plan and click to place the vertical plane. **N** and **S** use the Y coordinate. **E** and **W** use X. Cut wall cores and slabs appear amber. Outer layers alternate between orange and pale yellow. The surfaces beyond the plane retain their elevation colours. Try **E** at X = −1.3 m in `examples/storeys.json` to cut through a window and see the sill and head.
+Choose a direction on the bottom bar and click **View → Cut section**. Move the white guide over the plan and click to place the vertical plane. **N** and **S** use the Y coordinate. **E** and **W** use X. Cut wall cores and slabs appear white. Outer layers alternate between dark and light gray. Try **E** at X = −1.3 m in `examples/storeys.json` to cut through a window and see the sill and head.
 
-Use **Export A3 section · PDF** while the section is open. The sheet records the side, coordinate and scale, with dark fill on cut material. Rename an existing `.section.pdf` before exporting again. Escape restores the plan. Cuts are axis-aligned. Choose **+ Save section view** to keep the position and direction, then save the project. Reopen a saved cut from the Project panel by its S number. **Remove** deletes the view and its plan marker. Undo and redo include saved views.
+Use **Export → Current section** while the section is open. The sheet records the side, coordinate and scale, with dark fill on cut material. Escape restores the plan. Cuts are axis-aligned. Choose **Save section** to keep the position and direction, then save the project. Choose a saved cut by its S number under **View** and click **Open**. **Remove** deletes the view and its plan marker. Undo and redo include saved views.
 
-Open `examples/sections.json` to see two saved sections. **Export saved sections · PDF** creates a `.sections.pdf` with one common scale and sheets numbered from A-301. The plan PDF references the corresponding sheet for each cut within the drawing frame. Removing a view renumbers subsequent sheets while retaining their S numbers. Regenerate both PDFs together after changes. Check nearby marker labels for overlap.
+Open `examples/sections.json` to see two saved sections. **Export → Saved sections** creates a `.sections.pdf` with one common scale and sheets numbered from A-301. The plan PDF references the corresponding sheet for each cut within the drawing frame. Removing a view renumbers subsequent sheets while retaining their S numbers. Regenerate both PDFs together after changes. Check nearby marker labels for overlap.
 
 ## Rename a level
 
-Choose a floor in **Project**, click **Rename level**, enter a name and press Enter or choose **Apply**. **Reset** restores automatic numbering. Names are unique regardless of case. Use up to 20 printable ASCII characters. Automatic names such as “Level 2” are reserved, and names cannot begin with =, +, - or @.
+Choose a floor in **Levels**, click **Rename**, enter a name and press Enter or choose **Apply**. Apply a blank name to restore automatic numbering. Names are unique regardless of case. Use up to 20 printable ASCII characters. Automatic names such as “Level 2” are reserved, and names cannot begin with =, +, - or @.
 
-Names appear in the project panel, plan and elevation views, sections and PDF sheets. With at least one named level, CSV schedules append a **LevelName** column and retain the original numerical level references. Newly copied floors receive automatic names. Rename, reset and undo leave wall constraints and elevations intact.
+Names appear in the Levels tab, plan and elevation views, sections and PDF sheets. With at least one named level, CSV schedules append a **LevelName** column and retain the original numerical level references. Newly copied floors receive automatic names. Rename, reset and undo leave wall constraints and elevations intact.
 
 ## Coordinate floor elevations and wall heights
 
-Open the two-storey example with `cargo run --locked -- examples/storeys.json`. Select a floor in **Project** and use the elevation buttons to move it in 100 mm increments. Negative elevations are supported. Floors must stay in ascending order. Removing an empty, unreferenced level renumbers higher levels and keeps their elevations unchanged.
+Open the two-storey example with `cargo run --locked -- examples/storeys.json`. Select a floor in **Levels** and use the elevation buttons to move it in 100 mm increments. Negative elevations are supported. Floors must stay in ascending order. Removing an empty, unreferenced level renumbers higher levels and keeps their elevations unchanged.
 
-Select a wall and choose **Extend to next level**, or use **Extend all to next level** for every wall on that floor. Moving either floor now adjusts the linked wall heights. CivilCAD disables changes that would leave less than 100 mm above an opening or exceed the 20 m wall-height limit. Unlinking keeps the current height. Copies made with **Copy to top** have fixed heights because there is no level above them.
+Select a wall and choose **To next level**, or use **Extend all to next level** for every wall on that floor. Moving either floor now adjusts the linked wall heights. CivilCAD disables changes that would leave less than 100 mm above an opening or exceed the 20 m wall-height limit. Unlinking keeps the current height. Copies made with **Copy to top** have fixed heights because there is no level above them.
 
 Wall schedules report the base elevation in metres and the top level for linked walls. Opening schedules include both the host level elevation and the absolute bottom of each opening in metres. Sill height remains relative to the host level in millimetres.
 
-**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Version 8 files retain optional level names. Version 9 files retain room labels. Version 10 files retain shared wall types. Earlier projects open with independent wall widths. Version 11 files retain materials. Older files start with unassigned materials. Saving writes version 12 with compound layers. Earlier wall types open with a single core. Keep a separate copy if you need to open a project in an earlier build.
+**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Version 8 files retain optional level names. Version 9 files retain room labels. Version 10 files retain shared wall types. Earlier projects open with independent wall widths. Version 11 files retain materials. Older files start with unassigned materials. Version 12 files retain compound layers. Earlier wall types open with a single core. Version 13 adds structural columns. Version 14 adds supported beams. Saving writes version 15 with isolated footings. Older projects start with empty collections for missing categories. Keep a separate copy if you need to open a project in an earlier build.
 
-Undo (Z), redo (Y) and save (S) work while the drawing has focus. Undo retains up to 100 edits per session. Gross wall quantities count each segment independently, including overlaps. The fixed-angle 3D preview sorts solids approximately and can show incorrect occlusion. CivilCAD uses its own JSON format and cannot open RVT files.
+Undo (Z), redo (Y) and save (S) work while the drawing has focus. Undo retains up to 100 edits per session. Gross wall quantities count each segment independently, including overlaps. The orthographic 3D preview supports a full horizontal turn and a tilt of 1° to 89° above the horizon. Slabs and overlapping levels can still show incorrect occlusion. CivilCAD uses its own JSON format and cannot open RVT files.
 
 ## Build a GitHub release
 

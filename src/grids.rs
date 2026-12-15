@@ -1,8 +1,7 @@
 //! Project-wide reference axes. Coordinates use the same 100 mm lattice as walls.
+use crate::drawing::*;
 use crate::model::{Project, XY};
-use gpui_kit::{
-    App, Bounds, Pixels, Point, TextAlign, TextRun, Window, fill, point, px, rgb, size,
-};
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -36,20 +35,13 @@ impl Grid {
             ..self
         }
     }
-    pub fn paint(
-        self,
-        window: &mut Window,
-        cx: &mut App,
-        area: Bounds<Pixels>,
-        at: Point<Pixels>,
-        preview: bool,
-    ) {
+    pub fn paint(self, window: &mut Drawing, area: Bounds, at: Point, preview: bool) {
         let (offset, length, limit) = if self.horizontal {
             (at.y - area.origin.y, area.size.width, area.size.height)
         } else {
             (at.x - area.origin.x, area.size.height, area.size.width)
         };
-        if offset < px(0.) || offset > limit {
+        if offset < 0. || offset > limit {
             return;
         }
         let pos = |d| {
@@ -60,52 +52,37 @@ impl Grid {
                     point(offset, d)
                 }
         };
-        let mut d = px(0.);
+        let mut d = 0.;
         while d < length {
-            let dash = (length - d).min(px(12.));
+            let dash = (length - d).min(12.);
             let extent = if self.horizontal {
-                size(dash, px(1.))
+                size(dash, 1.)
             } else {
-                size(px(1.), dash)
+                size(1., dash)
             };
-            window.paint_quad(fill(
+            window.rect(
                 Bounds {
                     origin: pos(d),
                     size: extent,
                 },
-                rgb(if preview { 0x4de4be } else { 0x547297 }),
-            ));
-            d += px(19.);
+                rgb(if preview { 0xa5a5a5 } else { 0x747474 }),
+            );
+            d += 19.;
         }
         let text = self.label();
-        let run = TextRun {
-            len: text.len(),
-            font: Default::default(),
-            color: rgb(0xf5faff).into(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let line = window
-            .text_system()
-            .shape_line(text.into(), px(13.), &[run], None);
-        let w = (line.width + px(10.)).max(px(23.));
-        let center = pos(length - w * 0.5 - px(8.));
-        window.paint_quad(fill(
+        let ink = rgb(0xfafafa);
+        let font = 13.;
+        let label_width = Drawing::label_width(&text, font);
+        let w = (label_width + 10.).max(23.);
+        let center = pos(length - w * 0.5 - 8.);
+        window.rect(
             Bounds {
-                origin: center - point(w * 0.5, px(11.)),
-                size: size(w, px(22.)),
+                origin: center - point(w * 0.5, 11.),
+                size: size(w, 22.),
             },
-            rgb(if preview { 0x187867 } else { 0x34517a }),
-        ));
-        let _ = line.paint(
-            center - point(line.width * 0.5, px(10.)),
-            px(20.),
-            TextAlign::Left,
-            None,
-            window,
-            cx,
+            rgb(if preview { 0x525252 } else { 0x555555 }),
         );
+        window.label(text, center - point(label_width * 0.5, 10.), font, ink);
     }
 }
 

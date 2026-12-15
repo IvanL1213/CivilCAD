@@ -1,0 +1,565 @@
+use super::*;
+use crate::{compound::Layer, model::Property, rooms::Tag};
+#[derive(Clone, Copy)]
+pub(super) enum Form {
+    Level,
+    Type(usize, Option<usize>),
+    Material(usize, Option<usize>),
+    Room([f64; 2], Option<usize>),
+}
+pub(super) fn field(edit: &TextEdit, key: &str, name: &str) -> El {
+    text_input(edit, rune::tok::type_::BODY)
+        .single_line()
+        .py(7.)
+        .caret_color(rgb(WHITE))
+        .selection_color(rgb(0x525252))
+        .key(key.to_owned())
+        .label(name.to_owned())
+        .placeholder(name.to_owned(), rgb(MUTED))
+        .color(rgb(INK))
+        .fill(rgb(0x111111))
+        .radius(5.)
+        .size(185., 32.)
+        .px(8.)
+}
+impl Form {
+    pub(super) fn open(self, v: &mut Viewport, a: &str, b: &str) {
+        v.ui.form = Some(self);
+        v.ui.first = TextEdit::new(a);
+        v.ui.second = TextEdit::new(b);
+        v.message.clear()
+    }
+    fn apply(self, v: &mut Viewport, assign: bool) -> Result<(), &'static str> {
+        let a = v.ui.first.text.trim().to_owned();
+        let b = v.ui.second.text.trim().to_owned();
+        let p = &v.editor.plan;
+        let project = &p.project;
+        match self {
+            Self::Level => {
+                if !a.is_empty() {
+                    project.check_name(p.level, &a)?
+                }
+                v.editor
+                    .edit(|p| p.project.levels[p.level].name = (!a.is_empty()).then_some(a));
+                v.fit_preview()
+            }
+            Self::Type(i, k) => {
+                project.check_type_name(k, &a)?;
+                v.editor.edit(|p| {
+                    if let Some(k) = k {
+                        p.project.wall_types[k].name = a
+                    } else {
+                        p.project.create_type(p.level, i, a)
+                    }
+                })
+            }
+            Self::Material(kind, k) => {
+                let m = project.check_material(&a, &b, k)?;
+                v.editor.edit(|p| {
+                    if let Some(k) = k {
+                        p.project.materials[k] = m
+                    } else {
+                        if assign {
+                            p.project.wall_types[kind].material = Some(p.project.materials.len())
+                        }
+                        p.project.materials.push(m)
+                    }
+                })
+            }
+            Self::Room(point, slot) => {
+                let tag = Tag {
+                    point,
+                    number: a,
+                    name: b,
+                };
+                tag.check()?;
+                if project.levels[p.level]
+                    .tags
+                    .iter()
+                    .enumerate()
+                    .any(|(i, t)| Some(i) != slot && t.number.eq_ignore_ascii_case(&tag.number))
+                {
+                    return Err("Number already used on this level");
+                }
+                v.editor.edit(|p| {
+                    let tags = &mut p.project.levels[p.level].tags;
+                    if let Some(i) = slot {
+                        tags[i] = tag
+                    } else {
+                        tags.push(tag)
+                    }
+                })
+            }
+        }
+        v.ui.form = None;
+        v.message.clear();
+        Ok(())
+    }
+    fn submit(self, v: &mut Viewport, assign: bool) {
+        if let Err(e) = self.apply(v, assign) {
+            v.message = e.into()
+        }
+    }
+    pub(super) fn controls(self, v: &Viewport, r: El) -> El {
+        let (title, first, second) = match self {
+            Self::Level => ("Level name", "Blank to reset", None),
+            Self::Type(..) => ("Wall type", "Type name", None),
+            Self::Material(..) => (
+                "Material",
+                "Material name",
+                Some("Density · kg/m³ (optional)"),
+            ),
+            Self::Room(..) => ("Room label", "Number", Some("Room name")),
+        };
+        let mut a = line().child(
+            field(&v.ui.first, "first", first)
+                .on_edit(|s: &mut Viewport| &mut s.ui.first)
+                .on_submit(move |s: &mut Viewport, tx| {
+                    if second.is_some() {
+                        tx.focus("second", false)
+                    } else {
+                        self.submit(s, true)
+                    }
+                }),
+        );
+        if let Some(name) = second {
+            a = a.child(
+                field(&v.ui.second, "second", name)
+                    .on_edit(|s: &mut Viewport| &mut s.ui.second)
+                    .on_submit(move |s: &mut Viewport, _| self.submit(s, true)),
+            )
+        }
+        a = a.child(
+            button(
+                if matches!(self, Self::Material(_, None) | Self::Type(_, None)) {
+                    "Create and assign"
+                } else {
+                    "Apply"
+                },
+                true,
+                true,
+            )
+            .on_press(move |s: &mut Viewport| self.submit(s, true)),
+        );
+        if matches!(self, Self::Material(_, None)) {
+            a = a.child(action("Add to library only", move |s| {
+                self.submit(s, false)
+            }))
+        }
+        r.child(group(
+            title,
+            a.child(action("Cancel", |s| {
+                s.ui.form = None;
+                s.message.clear()
+            })),
+        ))
+    }
+}
+pub(super) fn stepper(
+    value: impl Into<String>,
+    step: i32,
+    valid: impl Fn(i32) -> bool,
+    change: impl Fn(&mut Viewport, i32) + Copy + 'static,
+) -> El {
+    let step_button = move |d| {
+        button(if d < 0 { "−" } else { "+" }, false, valid(d))
+            .on_press(move |s: &mut Viewport| change(s, d))
+    };
+    line()
+        .child(step_button(-step))
+        .child(caption(value, 13., INK))
+        .child(step_button(step))
+}
+pub(super) fn material_tools(v: &Viewport, mut r: El) -> El {
+    let p = &v.editor.plan;
+    let project = &p.project;
+
+    if let Some(k) = p.selected.and_then(|i| v.editor.walls()[i].wall_type) {
+        r = materials(project, k, r, v.ui.layer_index)
+    } else {
+        r = r.child(group(
+            "Core material & layers",
+            caption("Select a wall with a named type", 13., MUTED),
+        ))
+    }
+    let rows = project.takeoff(p.level);
+    if !rows.is_empty() {
+        let index = v.ui.quantity_index.min(rows.len() - 1);
+        let labels = rows
+            .keys()
+            .map(|m| {
+                m.map_or_else(
+                    || "Unassigned".into(),
+                    |k| project.materials[k].name.clone(),
+                )
+            })
+            .collect();
+        let (k, q) = rows.iter().nth(index).unwrap();
+        let mass = k
+            .and_then(|m| project.materials[m].density)
+            .map_or(String::new(), |d| format!(" · {:.2} kg", q.net * d as f64));
+        r = r.child(group(
+            format!("{} walls · {:.3} m³{mass}", q.count, q.net),
+            picker("takeoff", labels, Some(index), "Material", |s, i| {
+                s.ui.quantity_index = i
+            }),
+        ))
+    }
+    r
+}
+
+pub(super) fn detail(title: impl Into<String>, content: El) -> El {
+    col()
+        .w_full()
+        .gap(6.)
+        .child(caption(title, 12., MUTED))
+        .child(content)
+}
+
+pub(super) fn inspector(v: &Viewport) -> Option<El> {
+    if v.closing || v.ui.form.is_some() {
+        return None;
+    }
+    let panel = col()
+        .key("properties")
+        .w(270.)
+        .h_full()
+        .padding(14.)
+        .gap(14.)
+        .fill(rgb(PANEL))
+        .scroll(rune::ScrollSpec::default())
+        .child(
+            line()
+                .child(caption("Properties", 16., WHITE).grow(1.))
+                .child(
+                    button("×", false, true)
+                        .on_press(|s: &mut Viewport, tx: &mut Tx| {
+                            tx.instant();
+                            if s.viewing_rooms() {
+                                s.room = None
+                            } else if s.tool == Tool::Preview {
+                                s.clear_3d_selection()
+                            } else {
+                                s.cancel()
+                            }
+                        })
+                        .key("close-properties")
+                        .label("Close properties")
+                        .help("Close properties"),
+                ),
+        );
+    let p = &v.editor.plan;
+    if v.viewing_rooms() {
+        return v.room.map(|i| room_details(v, panel, i));
+    }
+    if v.slab_selected
+        && let Some(slab) = &p.project.levels[p.level].slab
+    {
+        let area = v.rooms().iter().map(|r| r.area).sum::<f64>();
+        return Some(
+            panel
+                .child(detail(
+                    format!("Slab {}", slab.id),
+                    caption(
+                        format!("{area:.2} m²  ·  {:.3} m³", slab.volume(area)),
+                        13.,
+                        INK,
+                    ),
+                ))
+                .child(detail(
+                    "Thickness",
+                    rooms::slab_controls(slab.thickness_mm as i32),
+                )),
+        );
+    }
+    let panel = if v.tool == Tool::Preview && v.selected_id().is_some() {
+        panel.child(action("Show in plan", Viewport::show_in_plan).key("show-in-plan"))
+    } else {
+        panel
+    };
+    if let Some(i) = p.footing {
+        return Some(footings::details(v, i, panel));
+    }
+    if let Some(i) = p.beam {
+        return Some(structure::beam_details(v, i, panel));
+    }
+    if let Some(c) = v.selected_column() {
+        return Some(structure::details(v, c, panel));
+    }
+    let i = p.selected?;
+    let project = &p.project;
+    let mut r = panel;
+    let w = &v.editor.walls()[i];
+    let kind = w.wall_type;
+    let core = kind.map_or(w.width, |k| project.wall_types[k].core());
+    let extra = w.width - core;
+    r = r.child(detail(
+        format!("Wall {} · {:.1}°", w.id, w.angle()),
+        caption(format!("Length  {:.3} m", w.length()), 14., INK),
+    ));
+    r = r.child(detail(
+        if let Some(k) = kind {
+            let count = project
+                .levels
+                .iter()
+                .flat_map(|l| &l.walls)
+                .filter(|w| w.wall_type == Some(k))
+                .count();
+            format!("Shared core width · {count} walls")
+        } else {
+            "Width".to_owned()
+        },
+        stepper(
+            format!("{core} mm"),
+            50,
+            |d| if d < 0 { core > 50 } else { w.width < 1000 },
+            move |s, d| {
+                s.editor.edit(|p| {
+                    let width = (p.project.levels[p.level].walls[i].width as i32 + d)
+                        .clamp(50 + extra as i32, 1000);
+                    p.project.set_width(p.level, i, width as u16)
+                })
+            },
+        ),
+    ));
+    if !w.to_next {
+        let height = w.height as i32;
+        let min = w.minimum_height();
+        r = r.child(detail(
+            "Height",
+            stepper(
+                format!("{height} mm"),
+                100,
+                |d| if d < 0 { height > min } else { height < 20000 },
+                move |s, d| {
+                    s.editor.edit(|p| {
+                        p.project.levels[p.level].walls[i].height =
+                            (height + d).clamp(min, 20000) as u16
+                    })
+                },
+            ),
+        ))
+    }
+    if p.level + 1 < project.levels.len() {
+        r = r.child(detail("Wall top", link(v, Some(i))))
+    }
+    let mut types = col().w_full().gap(4.).child(action("New type", move |s| {
+        Form::Type(i, None).open(s, "", "")
+    }));
+    if let Some(k) = kind {
+        types = types
+            .child(action("Rename", move |s| {
+                let name = s.editor.plan.project.wall_types[k].name.clone();
+                Form::Type(i, Some(k)).open(s, &name, "")
+            }))
+            .child(action("Detach", move |s| {
+                s.editor.edit(|p| p.project.assign_type(p.level, i, None))
+            }))
+    }
+    if !project.wall_types.is_empty() {
+        let labels = project
+            .wall_types
+            .iter()
+            .map(|t| format!("{} · {} mm", t.name, t.width))
+            .collect();
+        types = types.child(picker(
+            "wall-type",
+            labels,
+            kind,
+            "Assign type",
+            move |s, k| {
+                s.editor
+                    .edit(|p| p.project.assign_type(p.level, i, Some(k)))
+            },
+        ))
+    }
+    r = r.child(detail("Wall type", types));
+    if !w.inserts.is_empty() {
+        let current = w.inserts.iter().position(|o| Some(o.id) == v.ui.opening);
+        let labels = w
+            .inserts
+            .iter()
+            .map(|o| format!("{:?} #{} · {} mm", o.kind, o.id, o.offset))
+            .collect();
+        r = r.child(detail(
+            format!("Openings · {}", w.inserts.len()),
+            picker(
+                "opening-picker",
+                labels,
+                current,
+                "Choose opening",
+                move |s, k| s.ui.opening = Some(s.editor.walls()[i].inserts[k].id),
+            ),
+        ));
+    }
+    if let Some(ins) = w.inserts.iter().find(|o| Some(o.id) == v.ui.opening) {
+        let id = ins.id;
+        for (field, value) in [
+            (Property::Offset, ins.offset),
+            (Property::Width, ins.width),
+            (Property::Height, ins.height),
+            (Property::Sill, ins.sill),
+        ] {
+            if field == Property::Sill && ins.kind == Opening::Door {
+                continue;
+            }
+            r = r.child(detail(
+                format!("{field:?}"),
+                stepper(
+                    format!("{value} mm"),
+                    100,
+                    |d| w.fits(&ins.changed(field, d)),
+                    move |s, d| {
+                        s.editor
+                            .edit(|p| p.project.levels[p.level].walls[i].adjust(id, field, d))
+                    },
+                ),
+            ))
+        }
+        if ins.kind == Opening::Door {
+            for (hinge, name) in [(true, "Flip hinge"), (false, "Flip swing")] {
+                r = r.child(action(name, move |s| {
+                    s.editor.edit(|p| {
+                        if let Some(o) = p.project.levels[p.level].walls[i]
+                            .inserts
+                            .iter_mut()
+                            .find(|o| o.id == id)
+                        {
+                            if hinge {
+                                o.hinge_at_end = !o.hinge_at_end
+                            } else {
+                                o.swing_left = !o.swing_left
+                            }
+                        }
+                    })
+                }))
+            }
+        }
+        r = r.child(action("Remove opening", move |s| {
+            s.editor.edit(|p| {
+                p.project.levels[p.level].walls[i]
+                    .inserts
+                    .retain(|o| o.id != id)
+            })
+        }))
+    }
+    Some(r)
+}
+fn materials(project: &Project, k: usize, mut r: El, layer_index: usize) -> El {
+    let t = &project.wall_types[k];
+    let current = t.material;
+    let mut a = line().child(action("New material", move |s| {
+        Form::Material(k, None).open(s, "", "")
+    }));
+    if let Some(m) = current {
+        a = a.child(action("Edit", move |s| {
+            let mat = s.editor.plan.project.materials[m].clone();
+            Form::Material(k, Some(m)).open(
+                s,
+                &mat.name,
+                &mat.density.map_or(String::new(), |d| d.to_string()),
+            )
+        }))
+    }
+    let material_names = || {
+        std::iter::once("Unassigned".into())
+            .chain(project.materials.iter().map(|m| m.name.clone()))
+            .collect()
+    };
+    a = a.child(picker(
+        "core-material",
+        material_names(),
+        Some(current.map_or(0, |i| i + 1)),
+        "Core",
+        move |s, i| {
+            s.editor
+                .edit(|p| p.project.wall_types[k].material = i.checked_sub(1))
+        },
+    ));
+    r = r.child(group(format!("{} · Core material", t.name), a));
+    let mut add = line();
+    for left in [true, false] {
+        add = add.child(
+            button(
+                if left { "+ Left" } else { "+ Right" },
+                false,
+                t.width <= 990,
+            )
+            .on_press(move |s: &mut Viewport| {
+                s.editor.edit(|p| {
+                    p.project.change_layers(k, |l| {
+                        l.push(Layer {
+                            left,
+                            width: 10,
+                            material: None,
+                        })
+                    })
+                })
+            }),
+        )
+    }
+    r = r.child(group(
+        format!("{} layers · {} mm", 1 + t.layers.len(), t.width),
+        add,
+    ));
+    if !t.layers.is_empty() {
+        let i = layer_index.min(t.layers.len() - 1);
+        let l = &t.layers[i];
+        let labels = t
+            .layers
+            .iter()
+            .enumerate()
+            .map(|(n, l)| {
+                format!(
+                    "Finish {} · {}",
+                    n + 1,
+                    if l.left { "Left" } else { "Right" }
+                )
+            })
+            .collect();
+        let a = line()
+            .child(picker(
+                "finish-picker",
+                labels,
+                Some(i),
+                "Finish",
+                |s, i| s.ui.layer_index = i,
+            ))
+            .child(action("Flip side", move |s| {
+                s.editor
+                    .edit(|p| p.project.change_layers(k, |ls| ls[i].left = !ls[i].left))
+            }))
+            .child(stepper(
+                format!("{} mm", l.width),
+                5,
+                |d| if d < 0 { l.width > 5 } else { t.width <= 995 },
+                move |s, d| {
+                    s.editor.edit(|p| {
+                        p.project
+                            .change_layers(k, |ls| ls[i].width = (ls[i].width as i32 + d) as u16)
+                    })
+                },
+            ))
+            .child(picker(
+                "finish-material",
+                material_names(),
+                Some(l.material.map_or(0, |m| m + 1)),
+                "Material",
+                move |s, m| {
+                    s.editor.edit(|p| {
+                        p.project
+                            .change_layers(k, |ls| ls[i].material = m.checked_sub(1))
+                    })
+                },
+            ))
+            .child(action("Remove", move |s| {
+                s.editor.edit(|p| {
+                    p.project.change_layers(k, |ls| {
+                        ls.remove(i);
+                    })
+                })
+            }));
+        r = r.child(group("Edit finish", a))
+    }
+    r
+}

@@ -1,5 +1,6 @@
 //! Aligned dimensions reference wall endpoints or fixed grid points.
 //! Values are derived from current geometry and never stored as display text.
+use crate::drawing::*;
 use crate::model::{Level, Project, Wall, XY};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
@@ -149,31 +150,21 @@ pub fn schedule(project: &Project) -> String {
     text
 }
 
-use gpui_kit::{
-    App, Bounds, PathBuilder, Pixels, Point, TextAlign, TextRun, Window, fill, point, px, rgb, size,
-};
-pub fn paint(
-    window: &mut Window,
-    cx: &mut App,
-    ends: [Point<Pixels>; 2],
-    offset: Pixels,
-    length: f64,
-    live: bool,
-) {
+pub fn paint(window: &mut Drawing, ends: [Point; 2], offset: f32, length: f64, live: bool) {
     let [a, b] = ends;
-    let dx = f32::from(b.x - a.x);
-    let dy = f32::from(b.y - a.y);
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
     let span = dx.hypot(dy);
     if span < 1. {
         return;
     }
-    let normal = point(px(dy / span), px(-dx / span));
-    let shift = normal * f32::from(offset);
+    let normal = point(dy / span, -dx / span);
+    let shift = normal * offset;
     let u = a + shift;
     let v = b + shift;
-    let color = rgb(if live { 0x54ebc7 } else { 0xeabb76 });
-    let tick = (normal + point(px(dx / span), px(dy / span))) * 3.;
-    let mut lines = PathBuilder::stroke(px(1.25));
+    let color = rgb(if live { 0xacacac } else { 0xb3b3b3 });
+    let tick = (normal + point(dx / span, dy / span)) * 3.;
+    let mut lines = rune::shape::Path::new();
     for (start, end) in [
         (a, u),
         (b, v),
@@ -182,38 +173,28 @@ pub fn paint(
         (v - tick, v + tick),
     ] {
         if start != end {
-            lines.move_to(start);
-            lines.line_to(end);
+            lines = lines.move_to((start).to_array());
+            lines = lines.line_to((end).to_array());
         }
     }
-    if let Ok(path) = lines.build() {
-        window.paint_path(path, color);
-    }
+    window.path(lines, Some(1.25), color);
     let text = format!("{length:.3} m");
-    let run = TextRun {
-        len: text.len(),
-        font: Default::default(),
-        color: color.into(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let label = window
-        .text_system()
-        .shape_line(text.into(), px(12.), &[run], None);
+    let ink = color;
+    let font = 12.;
+    let label_width = Drawing::label_width(&text, font);
     let mut center = (u + v) * 0.5;
-    if span < f32::from(label.width) + 18. {
+    if span < label_width + 18. {
         center += normal * 16.;
     }
-    let origin = center - point(label.width * 0.5, px(9.));
-    window.paint_quad(fill(
+    let origin = center - point(label_width * 0.5, 9.);
+    window.rect(
         Bounds {
-            origin: origin - point(px(4.), px(0.)),
-            size: size(label.width + px(8.), px(18.)),
+            origin: origin - point(4., 0.),
+            size: size(label_width + 8., 18.),
         },
-        rgb(0x14181e),
-    ));
-    let _ = label.paint(origin, px(18.), TextAlign::Left, None, window, cx);
+        rgb(0x090909),
+    );
+    window.label(text, origin, font, ink);
 }
 
 #[cfg(test)]
