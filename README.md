@@ -89,6 +89,8 @@ Launch with an optional project path, for example `cargo run --locked -- ~/house
 
 Doors start at 900 × 2100 mm. Windows start at 1200 × 1200 mm with a 900 mm sill. Leave at least 100 mm of wall above each opening and a positive gap between openings and at both wall ends. Resizing keeps offsets measured from the start. Copying a wall assigns new IDs to the wall and its openings. Swing direction is relative to travel from the wall start toward its end. The 3D preview displays cutouts only.
 
+In **3D**, hover over a wall, column, beam, footing or slab to see its outline, ID and level. When several elements overlap, keep the pointer still and press Tab to preview the next element or Shift+Tab to go back. The status bar shows your position in the list. A click selects the previewed element and opens **Properties**. Drag to orbit around the selection. Property edits update the model in place. **Show in plan** centres the selected wall or structural member for plan editing. Commands that need a plan point, such as Move, switch to plan automatically. Click empty space or press Escape to deselect. A second Escape returns to plan.
+
 ## Share wall widths across levels
 
 Open `examples/wall-types.json` to try two linked partitions. Select a wall and open **Wall type** under Properties. Choose **New type**, enter a unique name of up to 20 printable ASCII characters and choose **Create and assign**. The type starts with the selected wall’s width. Select another wall and choose the type to apply that width.

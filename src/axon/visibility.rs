@@ -11,9 +11,10 @@ pub(super) struct Face {
     pub vertices: Vec<DVec3>,
     normal: DVec3,
     pub shade: usize,
+    pub source: usize,
 }
 impl Face {
-    fn new(vertices: Vec<DVec3>, shade: usize) -> Option<Self> {
+    fn new(source: usize, vertices: Vec<DVec3>, shade: usize) -> Option<Self> {
         let mut normal = (vertices[1] - vertices[0])
             .cross(vertices[2] - vertices[0])
             .normalize_or_zero();
@@ -26,6 +27,7 @@ impl Face {
         }
         Some(Self {
             vertices,
+            source,
             normal,
             shade,
         })
@@ -77,17 +79,15 @@ impl Face {
     }
 }
 
+pub(super) const FACES: [[usize; 4]; 3] = [[0, 1, 4, 3], [1, 2, 5, 4], [3, 4, 5, 6]];
 pub(super) fn ordered(solids: &[Solid]) -> Vec<Face> {
     let mut faces = Vec::with_capacity(3 * solids.len());
-    for (_, corners) in solids {
-        for (shade, indices) in [[0, 1, 4, 3], [1, 2, 5, 4], [3, 4, 5, 6]]
-            .into_iter()
-            .enumerate()
-        {
+    for (source, (_, _, corners)) in solids.iter().enumerate() {
+        for (shade, indices) in FACES.into_iter().enumerate() {
             let vertices = indices
                 .map(|i| DVec3::from(corners[i].map(f64::from)))
                 .to_vec();
-            if let Some(face) = Face::new(vertices, shade) {
+            if let Some(face) = Face::new(source, vertices, shade) {
                 faces.push(face)
             }
         }

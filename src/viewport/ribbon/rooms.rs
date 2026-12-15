@@ -65,6 +65,9 @@ pub(super) fn rooms(v: &Viewport, mut r: El) -> El {
         format!("{} rooms  ·  {area:.2} m²", rooms.len()),
         commands(v, &[("rooms", "Rooms"), ("schedule", "Room schedule")]),
     ));
+    if v.slab_selected {
+        return r;
+    }
     if let Some(slab) = &l.slab {
         let t = slab.thickness_mm as i32;
         r = r.child(group(
@@ -73,22 +76,7 @@ pub(super) fn rooms(v: &Viewport, mut r: El) -> El {
             } else {
                 format!("Slab  ·  {:.3} m³", slab.volume(area))
             },
-            line()
-                .child(stepper(
-                    format!("{t} mm"),
-                    25,
-                    move |d| (50..=1000).contains(&(t + d)),
-                    move |s, d| {
-                        s.editor.edit(|p| {
-                            if let Some(slab) = &mut p.project.levels[p.level].slab {
-                                slab.thickness_mm = (t + d) as u16
-                            }
-                        })
-                    },
-                ))
-                .child(action("Remove slab", |s| {
-                    s.editor.edit(|p| p.project.levels[p.level].slab = None)
-                })),
+            slab_controls(t),
         ))
     } else {
         r = r.child(group(
@@ -290,4 +278,24 @@ pub(super) fn room_details(v: &Viewport, mut r: El, i: usize) -> El {
     }
 
     r
+}
+
+pub(super) fn slab_controls(t: i32) -> El {
+    line()
+        .child(stepper(
+            format!("{t} mm"),
+            25,
+            move |d| (50..=1000).contains(&(t + d)),
+            move |s, d| {
+                s.editor.edit(|p| {
+                    if let Some(slab) = &mut p.project.levels[p.level].slab {
+                        slab.thickness_mm = (t + d) as u16
+                    }
+                })
+            },
+        ))
+        .child(action("Remove slab", |s| {
+            s.editor.edit(|p| p.project.levels[p.level].slab = None);
+            s.slab_selected = false;
+        }))
 }

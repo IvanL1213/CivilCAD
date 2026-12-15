@@ -33,6 +33,7 @@ fn main() {
     spec.setup = Some(|v, wake| v.usage.start(wake));
     spec.poll = Some(|v, _, _| v.usage.poll());
     App::new(spec)
+        .on_key_capture(viewport::Viewport::cycle_key)
         .on_focus(|v, focused, _| {
             if !focused {
                 v.release_pointer()
