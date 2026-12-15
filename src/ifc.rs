@@ -189,6 +189,26 @@ impl Step {
             columns.insert(c.id, column.clone());
             products.push(column);
         }
+        for f in &floor.footings {
+            let thickness = f64::from(f.thickness) / 1000.;
+            let body = self.prism(f.footprint(), -thickness, thickness);
+            let pad = self.element(
+                "FOOTING",
+                f.id,
+                &format!("F{}", f.id),
+                &at,
+                body,
+                ".PAD_FOOTING.",
+            );
+            if let Some(id) = f.host {
+                self.root(
+                    "RELCONNECTSELEMENTS",
+                    &format!("footing/{}", f.id),
+                    format!("$,$,$,{pad},{}", columns[&id]),
+                );
+            }
+            products.push(pad);
+        }
         for (b, s) in floor.spans() {
             let body = self.prism(
                 s.footprint(),

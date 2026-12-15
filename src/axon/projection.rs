@@ -1,0 +1,251 @@
+//! Project once per model or orientation change. Drawing and picking use
+//! the same fragments, including slab openings and split beam faces.
+use super::*;
+use rune::shape::Path;
+
+struct Face {
+    level: usize,
+    id: u64,
+    shade: usize,
+    rings: Vec<Vec<Point>>,
+    // Original member face before visibility splitting. Slabs use their rings.
+    corners: Option<[Point; 4]>,
+}
+
+impl Face {
+    fn contains(&self, at: Point) -> bool {
+        let mut winding = 0;
+        for ring in &self.rings {
+            for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                let side = (b - a).perp_dot(at - a);
+                if a.y <= at.y && b.y > at.y && side > 0. {
+                    winding += 1
+                }
+                if b.y <= at.y && a.y > at.y && side < 0. {
+                    winding -= 1
+                }
+            }
+        }
+        winding != 0
+    }
+    fn edge_distance_squared(&self, at: Point, reach: f32) -> f32 {
+        let mut best = f32::INFINITY;
+        for ring in &self.rings {
+            for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                if at.x < a.x.min(b.x) - reach
+                    || at.x > a.x.max(b.x) + reach
+                    || at.y < a.y.min(b.y) - reach
+                    || at.y > a.y.max(b.y) + reach
+                {
+                    continue;
+                }
+                let edge = b - a;
+                let t = ((at - a).dot(edge) / edge.length_squared().max(f32::MIN_POSITIVE))
+                    .clamp(0., 1.);
+                best = best.min(at.distance_squared(a + t * edge));
+            }
+        }
+        best
+    }
+    fn path(&self, origin: Point, scale: f32) -> Path {
+        let mut path = rune::shape::Path::new();
+        for ring in &self.rings {
+            let mut points = ring.iter().map(|&p| (origin + p * scale).to_array());
+            if let Some(first) = points.next() {
+                path = path.move_to(first);
+                for p in points {
+                    path = path.line_to(p);
+                }
+                path = path.close();
+            }
+        }
+        path
+    }
+    fn outline(&self, origin: Point, scale: f32) -> Path {
+        let Some(corners) = self.corners else {
+            return self.path(origin, scale);
+        };
+        let mut outline = rune::shape::Path::new();
+        let ring = &self.rings[0];
+        for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            if corners
+                .iter()
+                .zip(corners.iter().cycle().skip(1))
+                .any(|(&c, &d)| {
+                    let axis = (d - c).normalize_or_zero();
+                    axis != Point::ZERO
+                        && axis.perp_dot(a - c).abs() < 1e-5
+                        && axis.perp_dot(b - c).abs() < 1e-5
+                })
+            {
+                outline = outline
+                    .move_to((origin + a * scale).to_array())
+                    .line_to((origin + b * scale).to_array());
+            }
+        }
+        outline
+    }
+}
+
+pub struct Projection {
+    faces: Vec<Face>,
+}
+impl Projection {
+    pub fn new(building: &Project, view: View) -> Self {
+        let mut faces = vec![];
+        let solids = solids(building, view);
+        for group in solids.chunk_by(|a, b| a.0 == b.0) {
+            let level = group[0].0;
+            let floor = &building.levels[level];
+            if let Some(slab) = &floor.slab {
+                let z = floor.metres();
+                let bottom = z - slab.thickness_mm as f32 / 1000.;
+                let at = |[x, y]: [f64; 2], h| {
+                    view.orientation.screen([x as f32 / 10., y as f32 / 10., h])
+                };
+                let mut surface = Vec::new();
+                for room in crate::rooms::detect(&floor.walls) {
+                    for ring in room.rings {
+                        for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                            if at(b, z).x > at(a, z).x {
+                                faces.push(Face {
+                                    level,
+                                    id: slab.id,
+                                    shade: 3,
+                                    rings: vec![vec![
+                                        at(a, z),
+                                        at(a, bottom),
+                                        at(b, bottom),
+                                        at(b, z),
+                                    ]],
+                                    corners: None,
+                                });
+                            }
+                        }
+                        surface.push(ring.into_iter().map(|p| at(p, z)).collect());
+                    }
+                }
+                faces.push(Face {
+                    level,
+                    id: slab.id,
+                    shade: 4,
+                    rings: surface,
+                    corners: None,
+                });
+            }
+            for face in visibility::ordered(group) {
+                let points = face
+                    .vertices
+                    .into_iter()
+                    .map(|v| Point::from(view.orientation.project(v.as_vec3().to_array())))
+                    .collect();
+                let solid = &group[face.source];
+                let corners = visibility::FACES[face.shade]
+                    .map(|i| Point::from(view.orientation.project(solid.2[i])));
+                faces.push(Face {
+                    level,
+                    id: solid.1,
+                    shade: face.shade,
+                    rings: vec![points],
+                    corners: Some(corners),
+                });
+            }
+        }
+        Self { faces }
+    }
+
+    /// Exact hits follow the paint order. Nearby edges come last, nearest
+    /// first. An element can contribute several fragments but only one stop.
+    pub fn hits(&self, at: Point, reach: f32) -> Vec<(usize, u64)> {
+        let mut hits = vec![];
+        let mut nearby = vec![];
+        for f in self.faces.iter().rev() {
+            let hit = (f.level, f.id);
+            if hits.contains(&hit) {
+                continue;
+            }
+            if f.contains(at) {
+                hits.push(hit);
+            } else if reach > 0. {
+                let d = f.edge_distance_squared(at, reach);
+                if d <= reach * reach {
+                    nearby.push((d, hit));
+                }
+            }
+        }
+        nearby.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, hit) in nearby {
+            if !hits.contains(&hit) {
+                hits.push(hit);
+            }
+        }
+        hits
+    }
+    pub fn paint(
+        &self,
+        window: &mut Drawing,
+        origin: Point,
+        scale: f32,
+        active: usize,
+        selected: Option<u64>,
+        hover: Option<u64>,
+    ) {
+        let mut overlay = Vec::new();
+        for face in &self.faces {
+            let palette = if Some(face.id) == selected {
+                [0x454545, 0x252525, 0x646464, 0x252525, 0x454545]
+            } else if face.level == active {
+                [0xbbbbbb, 0x888888, 0xffffff, 0x777777, 0xc1c1c1]
+            } else {
+                [0x707070, 0x494949, 0xaaaaaa, 0x777777, 0x989898]
+            };
+            window.path(face.path(origin, scale), None, rgb(palette[face.shade]));
+            if Some(face.id) == selected {
+                window.path(face.outline(origin, scale), Some(1.5), rgb(0xffffff));
+            }
+            if Some(face.id) == hover {
+                overlay.push(face.outline(origin, scale));
+            }
+        }
+        // Keep a cycled candidate legible even when a wall covers it.
+        for path in &overlay {
+            window.path(path.clone(), Some(3.5), rgb(0x090909));
+        }
+        for path in overlay {
+            window.path(path, Some(1.5), rgb(0xffffff));
+        }
+    }
+}
+
+#[test]
+fn overlapping_faces_cycle_once_per_element_before_nearby_edges() {
+    let face = |id, x| Face {
+        level: 0,
+        id,
+        shade: 2,
+        rings: vec![vec![
+            point(x, 0.),
+            point(x + 1., 0.),
+            point(x + 1., 1.),
+            point(x, 1.),
+        ]],
+        corners: None,
+    };
+    let scene = Projection {
+        faces: vec![
+            face(1, 0.),
+            face(2, 0.),
+            face(3, 0.),
+            face(2, 0.),
+            face(4, 1.05),
+            face(5, 1.1),
+        ],
+    };
+    let at = point(0.99, 0.5);
+    assert_eq!(scene.hits(at, 0.), [(0, 2), (0, 3), (0, 1)]);
+    assert_eq!(
+        scene.hits(at, 0.12),
+        [(0, 2), (0, 3), (0, 1), (0, 4), (0, 5)]
+    );
+    assert_eq!(scene.hits(at, 0.08).last(), Some(&(0, 4)));
+}
