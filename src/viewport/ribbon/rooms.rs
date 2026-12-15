@@ -65,6 +65,9 @@ pub(super) fn rooms(v: &Viewport, mut r: El) -> El {
         format!("{} rooms  ·  {area:.2} m²", rooms.len()),
         commands(v, &[("rooms", "Rooms"), ("schedule", "Room schedule")]),
     ));
+    if v.slab_selected {
+        return r;
+    }
     if let Some(slab) = &l.slab {
         let t = slab.thickness_mm as i32;
         r = r.child(group(
@@ -73,22 +76,7 @@ pub(super) fn rooms(v: &Viewport, mut r: El) -> El {
             } else {
                 format!("Slab  ·  {:.3} m³", slab.volume(area))
             },
-            line()
-                .child(stepper(
-                    format!("{t} mm"),
-                    25,
-                    move |d| (50..=1000).contains(&(t + d)),
-                    move |s, d| {
-                        s.editor.edit(|p| {
-                            if let Some(slab) = &mut p.project.levels[p.level].slab {
-                                slab.thickness_mm = (t + d) as u16
-                            }
-                        })
-                    },
-                ))
-                .child(action("Remove slab", |s| {
-                    s.editor.edit(|p| p.project.levels[p.level].slab = None)
-                })),
+            slab_controls(t),
         ))
     } else {
         r = r.child(group(
@@ -110,24 +98,36 @@ pub(super) fn rooms(v: &Viewport, mut r: El) -> El {
                 && rooms[i].label.1 > 0.
         })
         .map(|i| rooms[i].label.0);
-    for &k in &assigned.unresolved {
-        let mut a = line();
+    if !assigned.unresolved.is_empty() {
+        let i = v.ui.unresolved_index.min(assigned.unresolved.len() - 1);
+        let k = assigned.unresolved[i];
+        let labels = assigned
+            .unresolved
+            .iter()
+            .map(|&i| l.tags[i].title())
+            .collect();
+        let mut a = line().child(picker("label-picker", labels, Some(i), "Label", |s, i| {
+            s.ui.unresolved_index = i
+        }));
         if let Some(point) = destination {
             a = a.child(action("Assign here", move |s| {
                 s.editor
                     .edit(|p| p.project.levels[p.level].tags[k].point = point)
             }))
         }
-        r = r.child(group(
-            format!("Review · {}", l.tags[k].title()),
-            a.child(remove_tag(k, "Remove")),
-        ))
+        r = r.child(group("Unassigned labels", a.child(remove_tag(k, "Remove"))))
     }
-    for (i, room) in rooms.iter().enumerate() {
+    if !rooms.is_empty() {
+        let labels = rooms
+            .iter()
+            .enumerate()
+            .map(|(i, room)| format!("{} · {:.2} m²", assigned.title(&l.tags, i), room.area))
+            .collect();
         r = r.child(group(
-            format!("{:.2} m² · {:.2} m perimeter", room.area, room.perimeter()),
-            button(assigned.title(&l.tags, i), v.room == Some(i), true)
-                .on_press(move |s: &mut Viewport| s.room = Some(i)),
+            "Selected room",
+            picker("room-picker", labels, v.room, "Choose room", |s, i| {
+                s.room = Some(i)
+            }),
         ))
     }
     r
@@ -278,4 +278,24 @@ pub(super) fn room_details(v: &Viewport, mut r: El, i: usize) -> El {
     }
 
     r
+}
+
+pub(super) fn slab_controls(t: i32) -> El {
+    line()
+        .child(stepper(
+            format!("{t} mm"),
+            25,
+            move |d| (50..=1000).contains(&(t + d)),
+            move |s, d| {
+                s.editor.edit(|p| {
+                    if let Some(slab) = &mut p.project.levels[p.level].slab {
+                        slab.thickness_mm = (t + d) as u16
+                    }
+                })
+            },
+        ))
+        .child(action("Remove slab", |s| {
+            s.editor.edit(|p| p.project.levels[p.level].slab = None);
+            s.slab_selected = false;
+        }))
 }

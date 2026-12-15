@@ -81,7 +81,12 @@ impl Viewport {
         } else {
             None
         };
-        Some((c, p.project.levels[p.level].fits_column(c, except)))
+        Some((
+            c,
+            p.project.levels[p.level].fits_column(c, except)
+                && (mode != Placement::Move
+                    || p.project.levels[p.level].can_move_pad_with(c.id, at)),
+        ))
     }
     pub(super) fn commit_column(&mut self, end: XY, mode: Placement) {
         let Some((c, true)) = self.candidate_column(end) else {
@@ -90,7 +95,7 @@ impl Viewport {
         };
         self.editor.edit(|p| {
             if mode == Placement::Move {
-                p.project.levels[p.level].columns[p.column.unwrap()] = c
+                p.project.levels[p.level].move_column(p.column.unwrap(), c.center)
             } else if p.project.place_column(p.level, c) && mode == Placement::Copy {
                 p.column = Some(p.project.levels[p.level].columns.len() - 1)
             }
