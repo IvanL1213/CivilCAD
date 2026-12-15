@@ -9,46 +9,46 @@ impl Ribbon {
 pub(super) fn tools(v: &Viewport, r: El) -> El {
     let p = &v.editor.plan;
     let floor = &p.project.levels[p.level];
-    let mut sizes = line();
-    for (width, depth) in [(300, 300), (400, 400), (300, 600), (500, 500)] {
-        sizes = sizes.child(
-            button(
-                format!("{width} × {depth}"),
-                (v.column_defaults.width, v.column_defaults.depth) == (width, depth),
-                true,
-            )
-            .on_press(move |s: &mut Viewport| {
-                s.column_defaults.width = width;
-                s.column_defaults.depth = depth;
-                s.command("k")
-            }),
-        );
-    }
+    const SIZES: [(u16, u16); 4] = [(300, 300), (400, 400), (300, 600), (500, 500)];
+    let sizes = picker(
+        "column-size",
+        SIZES.map(|(w, d)| format!("{w} × {d} mm")).to_vec(),
+        SIZES
+            .iter()
+            .position(|&size| size == (v.column_defaults.width, v.column_defaults.depth)),
+        "Column size",
+        |s, i| {
+            (s.column_defaults.width, s.column_defaults.depth) = SIZES[i];
+        },
+    );
     let volume = floor.columns.iter().map(|c| c.volume()).sum::<f64>();
     r.child(group(
         "Structure",
-        commands(v, &[("v", "Select"), ("k", "Column")]),
+        commands(v, &[("k", "Column"), ("b", "Beam"), ("footing", "Footing")]),
     ))
-    .child(group("New column · mm", sizes))
     .child(group(
-        "Grid intersections",
-        action("Place at grids", Viewport::at_grids).key("place-grid-columns"),
+        "New columns",
+        line()
+            .child(sizes)
+            .child(action("Place at grids", Viewport::at_grids).key("place-grid-columns")),
+    ))
+    .child(group(
+        format!("{} beams", floor.beams.len()),
+        button("Frame columns", false, floor.columns.len() > 1)
+            .key("frame-columns")
+            .on_press(Viewport::frame_columns),
     ))
     .child(group(
         format!("{} columns · {volume:.3} m³", floor.columns.len()),
-        line()
-            .child(
-                button("Schedule", v.tool == Tool::ColumnSchedule, true)
-                    .key("column-schedule")
-                    .on_press(|s: &mut Viewport| {
-                        let open = s.tool != Tool::ColumnSchedule;
-                        s.cancel();
-                        if open {
-                            s.tool = Tool::ColumnSchedule
-                        }
-                    }),
-            )
-            .child(cmd(v, "columns", "Columns CSV")),
+        button("Column schedule", v.tool == Tool::ColumnSchedule, true)
+            .key("column-schedule")
+            .on_press(|s: &mut Viewport| {
+                let open = s.tool != Tool::ColumnSchedule;
+                s.cancel();
+                if open {
+                    s.tool = Tool::ColumnSchedule
+                }
+            }),
     ))
 }
 pub(super) fn details(v: &Viewport, c: Column, mut r: El) -> El {
@@ -117,6 +117,19 @@ pub(super) fn details(v: &Viewport, c: Column, mut r: El) -> El {
         );
     }
     let above = p.level + 1;
+    if let Some(i) = level.footings.iter().position(|f| f.center == c.center) {
+        r = r.child(
+            action("Select footing", move |s| {
+                s.cancel();
+                s.editor.plan.footing = Some(i)
+            })
+            .key("select-footing"),
+        );
+    } else {
+        r = r.child(
+            action("Place footing", move |s| s.place_pads(vec![c.center])).key("pad-under-column"),
+        );
+    }
     if let Some(target) = p.project.levels.get(above) {
         let gap = p.project.column_gap(above);
         let copy = Column {
@@ -149,7 +162,19 @@ pub(super) fn details(v: &Viewport, c: Column, mut r: El) -> El {
             .child(action("Copy", |s| s.command("c")))
             .child(action("Rotate 90°", |s| s.command("r"))),
     )
-    .child(action("Delete column", |s| s.command("delete")))
+    .child(action(
+        match level
+            .beams
+            .iter()
+            .filter(|b| b.supports.contains(&c.id))
+            .count()
+        {
+            0 => "Delete column".into(),
+            1 => "Delete column + 1 beam".into(),
+            n => format!("Delete column + {n} beams"),
+        },
+        |s| s.command("delete"),
+    ))
 }
 
 pub(super) fn table(v: &Viewport) -> (El, String, String) {
@@ -260,4 +285,57 @@ pub(super) fn table(v: &Viewport) -> (El, String, String) {
         format!("All levels   ·   {count} columns   ·   {volume:.4} m³"),
         "Select a row to locate a column".into(),
     )
+}
+
+pub(super) fn beam_details(v: &Viewport, i: usize, mut r: El) -> El {
+    let p = &v.editor.plan;
+    let l = &p.project.levels[p.level];
+    let b = l.beams[i];
+    let span = b.span(l).unwrap();
+    r = r.child(detail(
+        format!("Beam B{} · {}", b.id, l.title(p.level)),
+        caption(
+            format!(
+                "C{} → C{}   ·   {:.3} m",
+                b.supports[0],
+                b.supports[1],
+                span.axis.length()
+            ),
+            14.,
+            INK,
+        ),
+    ));
+    for (name, value, max) in [
+        ("Width", b.width, 2000),
+        ("Depth", b.depth, 2000.min(span.top)),
+    ] {
+        r = r.child(detail(
+            name,
+            stepper(
+                format!("{value} mm"),
+                50,
+                |d| (100..=i32::from(max)).contains(&(i32::from(value) + d)),
+                move |s, d| {
+                    s.editor.edit(|p| {
+                        let beam = &mut p.project.levels[p.level].beams[i];
+                        let field = if name == "Width" {
+                            &mut beam.width
+                        } else {
+                            &mut beam.depth
+                        };
+                        *field = (i32::from(*field) + d) as u16;
+                    })
+                },
+            ),
+        ));
+    }
+    r.child(detail(
+        "Top · lower support",
+        caption(format!("{:.3} m", l.metres() + span.heights()[1]), 14., INK),
+    ))
+    .child(detail(
+        "Gross volume",
+        caption(format!("{:.4} m³", span.volume()), 14., INK),
+    ))
+    .child(action("Delete beam", |s| s.command("delete")))
 }

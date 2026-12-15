@@ -89,6 +89,31 @@ fn faces(project: &Project, direction: Direction) -> Vec<Face> {
                 });
             }
         };
+        for f in &floor.footings {
+            let points = f.footprint();
+            for i in 0..4 {
+                face(
+                    points[i],
+                    points[(i + 1) % 4],
+                    f.bottom(),
+                    0.,
+                    Material::Return,
+                );
+            }
+        }
+        for (_, span) in floor.spans() {
+            let [bottom, top] = span.heights();
+            let points = span.footprint();
+            for i in 0..4 {
+                face(
+                    points[i],
+                    points[(i + 1) % 4],
+                    bottom,
+                    top,
+                    Material::Return,
+                );
+            }
+        }
         for c in &floor.columns {
             let points = c.footprint();
             for i in 0..4 {
@@ -291,6 +316,15 @@ impl Section {
                 }
                 xs.clear();
             };
+            for f in &floor.footings {
+                intersect(&f.footprint(), &mut crossings);
+                cap(&mut crossings, f.bottom(), 0., Material::Cut);
+            }
+            for (_, span) in floor.spans() {
+                let [bottom, top] = span.heights();
+                intersect(&span.footprint(), &mut crossings);
+                cap(&mut crossings, bottom, top, Material::Cut);
+            }
             for c in &floor.columns {
                 intersect(&c.footprint(), &mut crossings);
                 cap(&mut crossings, 0., c.height as f32 / 1000., Material::Cut);

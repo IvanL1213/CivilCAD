@@ -1,14 +1,18 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod axon;
+mod beams;
 mod columns;
 mod compound;
 mod dimensions;
 mod drawing;
 mod elevation;
+mod footings;
 mod grids;
+mod ifc;
 mod materials;
 mod model;
+mod review;
 mod rooms;
 mod schedule;
 mod sheets;
@@ -29,6 +33,7 @@ fn main() {
     spec.setup = Some(|v, wake| v.usage.start(wake));
     spec.poll = Some(|v, _, _| v.usage.poll());
     App::new(spec)
+        .on_key_capture(viewport::Viewport::cycle_key)
         .on_focus(|v, focused, _| {
             if !focused {
                 v.release_pointer()

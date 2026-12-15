@@ -106,17 +106,22 @@ impl Project {
         (100..=20000).contains(&gap).then_some(gap as u16)
     }
     pub fn grid_positions(&self) -> Result<Vec<XY>, &'static str> {
-        let (ys, xs): (Vec<&crate::grids::Grid>, Vec<&crate::grids::Grid>) =
-            self.grids.iter().partition(|g| g.horizontal);
-        if xs.is_empty() || ys.is_empty() {
-            return Err("Add both horizontal and vertical grids first");
-        }
-        if xs.len().saturating_mul(ys.len()) > 400 {
-            return Err("Select a smaller grid layout · maximum 400 intersections");
-        }
-        Ok(xs
-            .iter()
-            .flat_map(|x| ys.iter().map(move |y| [x.coordinate, y.coordinate]))
-            .collect())
+        grid_positions(self.grids.iter())
     }
+}
+pub fn grid_positions<'a>(
+    grids: impl Iterator<Item = &'a crate::grids::Grid>,
+) -> Result<Vec<XY>, &'static str> {
+    let (ys, xs): (Vec<&crate::grids::Grid>, Vec<&crate::grids::Grid>) =
+        grids.partition(|g| g.horizontal);
+    if xs.is_empty() || ys.is_empty() {
+        return Err("Add both horizontal and vertical grids first");
+    }
+    if xs.len().saturating_mul(ys.len()) > 400 {
+        return Err("Select a smaller grid layout · maximum 400 intersections");
+    }
+    Ok(xs
+        .iter()
+        .flat_map(|x| ys.iter().map(move |y| [x.coordinate, y.coordinate]))
+        .collect())
 }
