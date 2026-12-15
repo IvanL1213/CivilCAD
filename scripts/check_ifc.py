@@ -1,0 +1,69 @@
+"""Run with uv run --with ifcopenshell scripts/check_ifc.py after cargo test."""
+import math
+from pathlib import Path
+import os
+import subprocess
+import tempfile
+
+import ifcopenshell
+import ifcopenshell.geom
+import ifcopenshell.util.shape
+import ifcopenshell.validate
+
+
+def check(path):
+    model = ifcopenshell.open(str(path))
+    assert model.schema == "IFC4"
+    logger = ifcopenshell.validate.json_logger()
+    ifcopenshell.validate.validate(model, logger)
+    assert not logger.statements, (path, logger.statements[:2])
+    roots = model.by_type("IfcRoot")
+    assert len({item.GlobalId for item in roots}) == len(roots)
+    settings = ifcopenshell.geom.settings()
+    volumes = {}
+    for obj in model.by_type("IfcElement"):
+        shape = ifcopenshell.geom.create_shape(settings, obj)
+        volume = ifcopenshell.util.shape.get_volume(shape.geometry)
+        assert math.isfinite(volume) and volume > 0, (path, obj, volume)
+        volumes[obj.id()] = volume
+    if path.stem == "footings":
+        pads = model.by_type("IfcFooting")
+        assert len(pads) == 6
+        for pad in pads:
+            assert pad.PredefinedType == "PAD_FOOTING"
+            assert math.isclose(volumes[pad.id()], 1.35, abs_tol=1e-5)
+            assert len(pad.ConnectedTo) == 1
+            assert pad.ConnectedTo[0].RelatedElement.is_a("IfcColumn")
+            shape = ifcopenshell.geom.create_shape(settings, pad)
+            elevations = shape.geometry.verts[2::3]
+            assert math.isclose(min(elevations), -0.5) and max(elevations) == 0
+    if path.stem == "frame":
+        assert len(model.by_type("IfcRelConnectsElements")) == 14
+        for kind, count, volume in [("IfcBeam", 7, 5.7), ("IfcColumn", 6, 5.184)]:
+            objects = model.by_type(kind)
+            assert len(objects) == count
+            assert math.isclose(sum(volumes[o.id()] for o in objects), volume, abs_tol=1e-5)
+    if path.stem == "compound-walls":
+        layers = model.by_type("IfcMaterialLayerSet")[0].MaterialLayers
+        assert [layer.Material.Name for layer in layers] == ["Plaster", "Masonry", "Plaster"]
+        assert [layer.LayerThickness for layer in layers] == [0.03, 0.25, 0.01]
+    if path.stem == "openings":
+        assert len(model.by_type("IfcRelVoidsElement")) == 4
+        assert len(model.by_type("IfcRelFillsElement")) == 4
+        wall = next(w for w in model.by_type("IfcWall") if w.Tag == "1")
+        net = (11 * 3 - 2 * 0.9 * 2.1 - 1.3 * 1.3) * 0.2
+        assert math.isclose(volumes[wall.id()], net, abs_tol=1e-5)
+    print(path.name, len(volumes), "solids")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as folder:
+        subprocess.run(
+            ["cargo", "test", "--locked", "ifc::tests::export_examples"],
+            env={**os.environ, "CIVILCAD_IFC_TEST_DIR": folder},
+            check=True,
+        )
+        files = sorted(Path(folder).glob("*.ifc"))
+        assert files
+        for path in files:
+            check(path)

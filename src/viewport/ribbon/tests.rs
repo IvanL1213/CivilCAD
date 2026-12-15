@@ -5,6 +5,7 @@ fn workspace(path: &str) -> Runtime<Viewport> {
     let mut spec = AppSpec::new("CivilCAD", (1240., 800.), Viewport::new, view);
     spec.on_key = Some(keyboard);
     let mut rt = App::new(spec)
+        .on_key_capture(Viewport::cycle_key)
         .with_state(Viewport::open(path.into()))
         .headless_runtime((1240., 800.), Env::default());
     rt.frame(0.);
@@ -19,6 +20,11 @@ fn tap(rt: &mut Runtime<Viewport>, x: f32, y: f32) {
 fn press(rt: &mut Runtime<Viewport>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
     tap(rt, x, y);
+}
+fn pick(rt: &mut Runtime<Viewport>, key: &str, i: usize) {
+    press(rt, key);
+    rt.resolve_popup(Some(&i.to_string())).unwrap();
+    rt.frame(0.02);
 }
 fn key(rt: &mut Runtime<Viewport>, key: Key) {
     rt.key(KeyEvent {
@@ -189,4 +195,560 @@ fn repeat_exports_keep_earlier_files_and_include_sections() {
     assert_eq!(path.parent(), Some(dir.as_path()));
     assert!(std::fs::read(path).unwrap().starts_with(b"%PDF"));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn grid_columns_skip_occupied_positions_and_undo_together() {
+    let mut rt = workspace("examples/grids.json");
+    press(&mut rt, "tab-Structure");
+    for _ in 0..2 {
+        press(&mut rt, "place-grid-columns");
+        assert_eq!(rt.state.editor.plan.project.levels[0].columns.len(), 6);
+    }
+    press(&mut rt, "cmd-z");
+    assert!(rt.state.editor.plan.project.levels[0].columns.is_empty());
+    press(&mut rt, "cmd-y");
+    assert_eq!(rt.state.editor.plan.project.levels[0].columns.len(), 6);
+}
+
+#[test]
+fn underlay_is_read_only_and_supports_snapping_and_aligned_copy() {
+    let mut rt = workspace("examples/columns.json");
+    rt.state.editor.plan.project.grids.clear();
+    press(&mut rt, "tab-Levels");
+    pick(&mut rt, "active-level", 1);
+    press(&mut rt, "underlay-Below");
+    assert_eq!(rt.state.reference_level(), Some(0));
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y - 96.);
+    assert!(rt.state.selected_column().is_none());
+    let near = rt.state.bounds.get().center() + point(5., -96.);
+    assert_eq!(rt.state.snap(near), [0, 30]);
+    press(&mut rt, "underlay-Off");
+    assert_ne!(rt.state.snap(near), [0, 30]);
+    pick(&mut rt, "active-level", 0);
+    tap(&mut rt, x, y - 96.);
+    assert!(rt.find("properties").is_some());
+    press(&mut rt, "column-copy-above");
+    let levels = &rt.state.editor.plan.project.levels;
+    let copy = levels[1].columns[0];
+    assert_eq!(copy.center, [0, 30]);
+    assert!(!copy.to_next);
+    assert_ne!(copy.id, levels[0].columns[4].id);
+    press(&mut rt, "cmd-z");
+    assert!(rt.state.editor.plan.project.levels[1].columns.is_empty());
+}
+#[test]
+fn column_placement_copy_and_delete() {
+    let mut rt = workspace("examples/empty-test.json");
+    press(&mut rt, "tab-Structure");
+    press(&mut rt, "cmd-k");
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y);
+    tap(&mut rt, x, y);
+    assert_eq!(rt.state.editor.plan.project.levels[0].columns.len(), 1);
+    key(&mut rt, Key::Escape);
+    tap(&mut rt, x, y);
+    assert_eq!(rt.state.editor.plan.column, Some(0));
+    key(&mut rt, Key::Text("c".into()));
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x + 160., y);
+    assert_eq!(rt.state.selected_column().unwrap().center, [50, 0]);
+    key(&mut rt, Key::Delete);
+    assert_eq!(rt.state.editor.plan.project.levels[0].columns.len(), 1);
+    press(&mut rt, "cmd-z");
+    assert_eq!(rt.state.editor.plan.project.levels[0].columns.len(), 2);
+}
+
+#[test]
+fn fit_plan_centres_remote_columns_without_editing() {
+    let mut rt = workspace("examples/columns.json");
+    let p = &mut rt.state.editor.plan.project;
+    p.grids.clear();
+    for c in &mut p.levels[0].columns {
+        c.center[0] += 2000;
+        c.center[1] -= 1000;
+    }
+    let before = p.clone();
+    press(&mut rt, "tab-View");
+    press(&mut rt, "fit-plan");
+    let center = rt.state.bounds.get().center();
+    assert_eq!(rt.state.snap(center), [2000, -1000]);
+    assert!(before == rt.state.editor.plan.project);
+}
+
+#[test]
+fn column_schedule_locates_selected_instance_after_sorting() {
+    let mut rt = workspace("examples/columns.json");
+    press(&mut rt, "tab-Levels");
+    pick(&mut rt, "active-level", 1);
+    press(&mut rt, "tab-Structure");
+    press(&mut rt, "column-schedule");
+    press(&mut rt, "column-sort-0");
+    assert_eq!(rt.state.ui.column_sort, (0, true));
+    assert!(rt.find("column-row-6").unwrap().1 < rt.find("column-row-1").unwrap().1);
+    press(&mut rt, "column-row-6");
+    assert_eq!(rt.state.editor.plan.level, 0);
+    assert_eq!(rt.state.selected_column().unwrap().id, 6);
+    assert!(rt.find("properties").is_some());
+    assert_eq!(rt.state.snap(rt.state.bounds.get().center()), [50, 30]);
+}
+
+#[test]
+fn orbit_and_isolation_follow_active_floor_without_changing_model() {
+    let mut rt = workspace("examples/columns.json");
+    let before = rt.state.editor.plan.project.clone();
+    press(&mut rt, "tab-View");
+    press(&mut rt, "cmd-3");
+    pick(&mut rt, "orbit", 1);
+    assert_eq!(rt.state.orientation.preset(), Some(1));
+    pick(&mut rt, "orbit", 0);
+    assert_eq!(rt.state.orientation.preset(), Some(0));
+    press(&mut rt, "isolate-level");
+    assert!(rt.state.isolate_floor);
+    assert!(crate::axon::extents(&before, rt.state.axon_view()).is_some());
+    press(&mut rt, "tab-Levels");
+    pick(&mut rt, "active-level", 1);
+    assert_eq!(rt.state.editor.plan.level, 1);
+    assert!(crate::axon::extents(&before, rt.state.axon_view()).is_none());
+    key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.camera.scale, INITIAL_SCALE);
+    assert!(before == rt.state.editor.plan.project);
+}
+
+#[test]
+fn automatic_frame_and_host_deletion_are_undoable() {
+    let mut rt = workspace("examples/columns.json");
+    press(&mut rt, "tab-Structure");
+    for _ in 0..2 {
+        press(&mut rt, "frame-columns");
+        assert_eq!(rt.state.editor.plan.project.levels[0].beams.len(), 7);
+    }
+    press(&mut rt, "cmd-z");
+    assert!(rt.state.editor.plan.project.levels[0].beams.is_empty());
+    press(&mut rt, "cmd-y");
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y - 96.);
+    key(&mut rt, Key::Delete);
+    assert_eq!(rt.state.editor.plan.project.levels[0].spans().count(), 4);
+    press(&mut rt, "cmd-z");
+    assert_eq!(rt.state.editor.plan.project.levels[0].spans().count(), 7);
+}
+
+#[test]
+fn manual_beam_chain_select_and_export() {
+    let mut rt = workspace("examples/columns.json");
+    press(&mut rt, "tab-Structure");
+    press(&mut rt, "cmd-b");
+    let (x, y) = rt.find("drawing").unwrap();
+    for dx in [-160., 0., 160., 0.] {
+        tap(&mut rt, x + dx, y - 96.);
+    }
+    key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.editor.plan.project.levels[0].beams.len(), 2);
+    tap(&mut rt, x - 80., y - 96.);
+    assert_eq!(rt.state.editor.plan.beam, Some(0));
+    assert!(rt.find("properties").is_some());
+    let dir = std::env::temp_dir().join(format!("civilcad-frame-{}", std::process::id()));
+    rt.state.downloads = Some(dir.clone());
+    press(&mut rt, "tab-Export");
+    pick(&mut rt, "csv-picker", 2);
+    press(&mut rt, "cmd-beams");
+    let csv = std::fs::read_to_string(dir.join("columns.beams.csv")).unwrap();
+    assert_eq!(csv.lines().count(), 3);
+    assert!(csv.contains("8,1,4,5,5.000"));
+    std::fs::remove_file(dir.join("columns.beams.csv")).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+    key(&mut rt, Key::Delete);
+    assert_eq!(rt.state.editor.plan.project.levels[0].beams.len(), 1);
+}
+
+#[test]
+fn review_finds_obstructed_window_and_opens_its_host() {
+    let mut rt = workspace("examples/openings.json");
+    let p = &mut rt.state.editor.plan.project;
+    assert!(p.place_column(
+        0,
+        crate::columns::Column {
+            center: [-13, 53],
+            height: 900,
+            ..Default::default()
+        }
+    ));
+    assert!(p.review().is_empty());
+    p.levels[0].columns[0].height = 2400;
+    assert!(
+        p.review_csv()
+            .contains("Window 2 on W1 intersects column C9")
+    );
+    let before = p.clone();
+    press(&mut rt, "tab-View");
+    press(&mut rt, "review-model");
+    press(&mut rt, "issue-0");
+    assert_eq!(rt.state.editor.plan.selected, Some(0));
+    assert!(rt.find("properties").is_some());
+    assert_eq!(rt.state.snap(rt.state.bounds.get().center()), [-13, 53]);
+    assert!(before == rt.state.editor.plan.project);
+}
+
+#[test]
+fn export_ribbon_writes_current_ifc_and_review_to_downloads() {
+    let mut rt = workspace("examples/frame.json");
+    let dir = std::env::temp_dir().join(format!(
+        "civilcad-bim-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    rt.state.downloads = Some(dir.clone());
+    press(&mut rt, "tab-Export");
+    press(&mut rt, "cmd-ifc");
+    let data = std::fs::read_to_string(dir.join("frame.model.ifc")).unwrap();
+    assert_eq!(data.matches("=IFCBEAM(").count(), 7);
+    pick(&mut rt, "csv-picker", 9);
+    press(&mut rt, "cmd-issues");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("frame.issues.csv")).unwrap(),
+        "Level,X_m,Y_m,Issue\n"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn foundation_column_subset_preview_finish_and_undo() {
+    let mut rt = workspace("examples/columns.json");
+    press(&mut rt, "tab-Structure");
+    press(&mut rt, "cmd-footing");
+    pick(&mut rt, "pad-size", 2);
+    press(&mut rt, "pads-at-columns");
+    assert_eq!(rt.state.pad_points().unwrap().len(), 6);
+    press(&mut rt, "pad-clear");
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y - 96.);
+    tap(&mut rt, x + 160., y - 96.);
+    assert_eq!(rt.state.pad_points().unwrap().len(), 2);
+    assert!(rt.state.editor.plan.project.levels[0].footings.is_empty());
+    press(&mut rt, "pad-finish");
+    let pads = &rt.state.editor.plan.project.levels[0].footings;
+    assert_eq!(pads.len(), 2);
+    assert_eq!(pads[0].host, Some(5));
+    assert_eq!(pads[0].width, 1800);
+    press(&mut rt, "cmd-z");
+    assert!(rt.state.editor.plan.project.levels[0].footings.is_empty());
+    press(&mut rt, "cmd-y");
+    tap(&mut rt, x + 20., y - 96. + 16.);
+    assert_eq!(rt.state.editor.plan.footing, Some(0));
+    press(&mut rt, "pad-link");
+    assert_eq!(
+        rt.state.editor.plan.project.levels[0].footings[0].host,
+        None
+    );
+    key(&mut rt, Key::Delete);
+    assert_eq!(rt.state.editor.plan.project.levels[0].footings.len(), 1);
+}
+
+#[test]
+fn grid_footings_can_be_filtered_cancelled_and_placed_without_columns() {
+    let mut rt = workspace("examples/columns.json");
+    press(&mut rt, "tab-Levels");
+    pick(&mut rt, "active-level", 1);
+    let before = rt.state.editor.plan.project.clone();
+    press(&mut rt, "tab-Structure");
+    for cancel in [true, false] {
+        press(&mut rt, "cmd-footing");
+        press(&mut rt, "pads-at-grids");
+        let (x, y) = rt.find("drawing").unwrap();
+        tap(&mut rt, x, y);
+        assert_eq!(rt.state.pad_points().unwrap().len(), 4);
+        if cancel {
+            key(&mut rt, Key::Escape);
+            assert!(before == rt.state.editor.plan.project);
+        } else {
+            key(&mut rt, Key::Enter);
+            let p = &rt.state.editor.plan.project;
+            assert_eq!(p.levels[1].footings.len(), 4);
+            assert!(p.levels[1].footings.iter().all(|f| f.host.is_none()));
+            assert!(!p.can_remove(1));
+        }
+    }
+}
+
+#[test]
+fn pad_copy_preserves_dimensions_and_move_preserves_identity() {
+    let mut rt = workspace("examples/footings.json");
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x + 20., y - 80.);
+    let source = rt.state.selected_pad().unwrap();
+    key(&mut rt, Key::Text("m".into()));
+    assert!(rt.state.tool == Tool::Select);
+    key(&mut rt, Key::Text("c".into()));
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y);
+    let copy = rt.state.selected_pad().unwrap();
+    assert_eq!(copy.host, None);
+    assert_ne!(source.id, copy.id);
+    assert_eq!(copy.width, source.width);
+    key(&mut rt, Key::Text("m".into()));
+    tap(&mut rt, x, y - 96.);
+    assert_eq!(rt.state.selected_pad(), Some(copy));
+    tap(&mut rt, x + 160., y);
+    let moved = rt.state.selected_pad().unwrap();
+    assert_eq!(copy.id, moved.id);
+    assert_eq!(moved.center, [50, 0]);
+}
+
+#[test]
+fn global_controls_persist_and_direction_changes_the_active_view() {
+    let mut rt = workspace("examples/frame.json");
+    let before = rt.state.editor.plan.project.clone();
+    let y = rt.find("cmd-o").unwrap().1;
+    assert!(y > 760.);
+    press(&mut rt, "cmd-o");
+    press(&mut rt, "snaps");
+    for tab in TABS {
+        press(&mut rt, &format!("tab-{tab:?}"));
+        assert_eq!(rt.find("cmd-o").unwrap().1, y);
+        assert!(!rt.state.ortho && !rt.state.snaps);
+    }
+    pick(&mut rt, "direction", 1);
+    press(&mut rt, "tab-View");
+    press(&mut rt, "elevation");
+    assert_eq!(rt.state.direction, Some(Direction::East));
+    pick(&mut rt, "direction", 2);
+    assert_eq!(rt.state.direction, Some(Direction::South));
+    press(&mut rt, "plan");
+    press(&mut rt, "cut-section");
+    assert_eq!(rt.state.section_side(), Some(Direction::South));
+    pick(&mut rt, "direction", 3);
+    assert_eq!(rt.state.section_side(), Some(Direction::West));
+    assert!(before == rt.state.editor.plan.project);
+}
+#[test]
+fn annotation_picker_targets_only_the_chosen_grid() {
+    let mut rt = workspace("examples/frame.json");
+    press(&mut rt, "tab-Annotate");
+    let target = rt.state.editor.plan.project.grids[3];
+    pick(&mut rt, "annotation-picker", 3);
+    press(&mut rt, "remove-grid");
+    let axes = &rt.state.editor.plan.project.grids;
+    assert_eq!(axes.len(), 4);
+    assert!(!axes.contains(&target));
+    press(&mut rt, "cmd-z");
+    assert_eq!(rt.state.editor.plan.project.grids[3], target);
+}
+#[test]
+fn compact_window_keeps_status_and_presets_accessible() {
+    let mut spec = AppSpec::new("CivilCAD", (820., 400.), Viewport::new, view);
+    spec.on_key = Some(keyboard);
+    let mut rt = App::new(spec)
+        .on_key_capture(Viewport::cycle_key)
+        .with_state(Viewport::open("examples/columns.json".into()))
+        .headless_runtime((820., 400.), Env::default());
+    rt.frame(0.);
+    for id in ["cmd-o", "direction", "cmd-3", "snaps", "usage", "cmd-s"] {
+        let (x, y) = rt.find(id).unwrap();
+        assert!(x > 0. && x < 820. && y > 0. && y < 400., "{id}: {x}, {y}");
+    }
+    press(&mut rt, "tab-Structure");
+    pick(&mut rt, "column-size", 2);
+    press(&mut rt, "place-grid-columns");
+    assert_eq!(rt.state.column_defaults.depth, 600);
+    assert_eq!(rt.state.column_defaults.width, 300);
+    assert_eq!(rt.state.editor.plan.project.levels[0].columns.len(), 6);
+}
+
+#[test]
+fn orbit_keeps_selected_column_fixed_and_middle_drag_pans() {
+    let mut rt = workspace("examples/frame.json");
+    rt.state.editor.plan.column = Some(0);
+    let before = rt.state.editor.plan.project.clone();
+    press(&mut rt, "cmd-3");
+    let pivot = [-5., -3., 1.8];
+    let screen = |v: &Viewport| v.camera.offset + v.orientation.screen(pivot) * v.camera.scale;
+    let anchor = screen(&rt.state);
+    let scale = rt.state.camera.scale;
+    let (x, y) = rt.find("drawing").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 60., y + 20.);
+    rt.frame(0.02);
+    assert!(rt.state.orientation.preset().is_none());
+    assert!((screen(&rt.state) - anchor).length() < 0.001);
+    rt.pointer_up(x + 60., y + 20.);
+    rt.frame(0.02);
+    let rotated = rt.state.orientation;
+    for shift in [false, true] {
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods {
+            shift,
+            ..Default::default()
+        }));
+        rt.button_down(x, y, PointerButton::Middle);
+        rt.physical_input(rune::PhysicalInput::Modifiers(Default::default()));
+        rt.pointer_move(x + 30., y - 10.);
+        rt.button_up(x + 30., y - 10., PointerButton::Middle);
+        rt.frame(0.02);
+        assert_eq!(rotated != rt.state.orientation, shift);
+        assert!((screen(&rt.state) - anchor - point(30., -10.)).length() < 0.001);
+        assert_eq!(rt.state.camera.scale, scale);
+    }
+    pick(&mut rt, "orbit", 2);
+    assert_eq!(rt.state.orientation.preset(), Some(2));
+    key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.camera.scale, INITIAL_SCALE);
+    assert!(rt.state.editor.plan.project == before);
+}
+
+fn click_model(rt: &mut Runtime<Viewport>, xyz: [f32; 3]) {
+    let (x, y) = rt.find("drawing").unwrap();
+    let v = &rt.state;
+    let at = point(x, y) + v.camera.offset + v.orientation.screen(xyz) * v.camera.scale;
+    tap(rt, at.x, at.y);
+}
+
+#[test]
+fn select_in_3d_inspect_rotate_undo_and_locate_in_plan() {
+    let mut rt = workspace("examples/footings.json");
+    let before = rt.state.editor.plan.project.clone();
+    press(&mut rt, "cmd-3");
+    click_model(&mut rt, [-5., -3., 1.8]);
+    assert_eq!(rt.state.selected_id(), Some(1));
+    assert!(rt.find("properties").is_some());
+    key(&mut rt, Key::Text("r".into()));
+    assert_eq!(rt.state.selected_column().unwrap().width, 600);
+    assert!(rt.state.tool == Tool::Preview);
+    press(&mut rt, "cmd-z");
+    assert!(rt.state.editor.plan.project == before);
+    assert!(rt.find("properties").is_none());
+    click_model(&mut rt, [-2.5, -3., 3.6]);
+    assert_eq!(rt.state.selected_id(), Some(8));
+    press(&mut rt, "close-properties");
+    assert!(rt.state.tool == Tool::Preview);
+    assert!(rt.find("properties").is_none());
+    click_model(&mut rt, [-4.4, -3.5, 0.]);
+    assert_eq!(rt.state.selected_id(), Some(15));
+    key(&mut rt, Key::Escape);
+    assert!(rt.state.tool == Tool::Preview);
+    assert!(rt.state.selected_id().is_none());
+    click_model(&mut rt, [-5., -3., 1.8]);
+    press(&mut rt, "show-in-plan");
+    assert!(rt.state.tool == Tool::Select);
+    assert_eq!(rt.state.selected_id(), Some(1));
+    assert_eq!(rt.state.world(rt.state.bounds.get().center()), [-50., -30.]);
+}
+
+#[test]
+fn select_in_3d_drag_and_blank_click_are_distinct() {
+    let mut rt = workspace("examples/frame.json");
+    press(&mut rt, "cmd-3");
+    click_model(&mut rt, [-5., -3., 1.8]);
+    let (x, y) = rt.find("drawing").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 50., y - 10.);
+    rt.frame(0.02);
+    rt.pointer_move(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert_eq!(rt.state.selected_id(), Some(1));
+    tap(&mut rt, 10., y);
+    assert!(rt.state.selected_id().is_none());
+    assert!(rt.state.tool == Tool::Preview);
+}
+
+#[test]
+fn select_in_3d_slab_and_wall_obey_visibility_and_history() {
+    let mut rt = workspace("examples/slab.json");
+    press(&mut rt, "cmd-3");
+    // A wall hides this part of the slab in the default projection.
+    click_model(&mut rt, [-2.5, 2., 0.]);
+    assert_eq!(rt.state.selected_id(), Some(9));
+    click_model(&mut rt, [1.5, 4.5, 0.]);
+    assert_eq!(rt.state.selected_id(), Some(11));
+    assert!(rt.find("properties").is_some());
+    key(&mut rt, Key::Delete);
+    assert!(rt.state.editor.plan.project.levels[0].slab.is_none());
+    assert!(rt.state.tool == Tool::Preview);
+    press(&mut rt, "cmd-z");
+    assert!(rt.state.editor.plan.project.levels[0].slab.is_some());
+    click_model(&mut rt, [-7.5, 1., 3.]);
+    assert_eq!(rt.state.selected_id(), Some(1));
+    key(&mut rt, Key::Text("m".into()));
+    assert!(rt.state.tool == Tool::Move);
+    assert!(rt.state.plan_camera.is_none());
+}
+
+#[test]
+fn hover_cycle_exposes_hidden_slab_without_editing_or_opening_properties() {
+    let mut rt = workspace("examples/slab.json");
+    press(&mut rt, "cmd-3");
+    let before = rt.state.editor.plan.project.clone();
+    let geometry = rt.state.projection();
+    let (x, y) = rt.find("drawing").unwrap();
+    let at = point(x, y)
+        + rt.state.camera.offset
+        + rt.state.orientation.screen([-2.5, 2., 0.]) * rt.state.camera.scale;
+    rt.pointer_move(at.x, at.y);
+    rt.frame(0.02);
+    let hover = |rt: &Runtime<Viewport>| {
+        rt.state
+            .candidate_3d(&geometry, rt.state.cursor.unwrap(), 0)
+            .unwrap()
+    };
+    assert_eq!(hover(&rt).hit, (0, 9));
+    assert!(hover(&rt).hint(&before).contains("Tab"));
+    rt.key(KeyEvent {
+        key: Key::Tab,
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.02);
+    assert_eq!(hover(&rt).hit, (0, 11));
+    assert!(hover(&rt).label(&before).contains("Slab 11"));
+    key(&mut rt, Key::Tab);
+    assert_eq!(hover(&rt).hit, (0, 9));
+    assert!(rt.find("properties").is_none());
+    assert!(rt.state.selected_id().is_none());
+    assert!(Rc::ptr_eq(&geometry, &rt.state.projection()));
+    assert!(before == rt.state.editor.plan.project);
+    rt.key(KeyEvent {
+        key: Key::Tab,
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.02);
+    tap(&mut rt, at.x, at.y);
+    assert_eq!(rt.state.selected_id(), Some(11));
+    assert!(rt.find("properties").is_some());
+    key(&mut rt, Key::Delete);
+    assert!(!Rc::ptr_eq(&geometry, &rt.state.projection()));
+    assert!(rt.state.cycle.is_none());
+}
+
+#[test]
+fn hover_cycle_resets_after_motion_and_does_not_steal_tab_in_plan() {
+    let mut rt = workspace("examples/slab.json");
+    press(&mut rt, "cmd-3");
+    let (x, y) = rt.find("drawing").unwrap();
+    let at = point(x, y)
+        + rt.state.camera.offset
+        + rt.state.orientation.screen([-2.5, 2., 0.]) * rt.state.camera.scale;
+    rt.pointer_move(at.x, at.y);
+    rt.frame(0.02);
+    key(&mut rt, Key::Tab);
+    assert!(rt.state.cycle.is_some());
+    rt.pointer_move(at.x + 40., at.y);
+    rt.frame(0.02);
+    assert!(rt.state.cycle.is_none());
+    tap(&mut rt, at.x, at.y);
+    assert_eq!(rt.state.selected_id(), Some(9));
+    press(&mut rt, "plan");
+    rt.pointer_move(at.x, at.y);
+    rt.frame(0.02);
+    key(&mut rt, Key::Tab);
+    assert!(rt.state.cycle.is_none());
 }

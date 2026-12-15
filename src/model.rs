@@ -108,7 +108,7 @@ impl Wall {
         Ok([x * count as i32, y * count as i32])
     }
 
-    fn overlaps_parallel(&self, other: &Wall) -> bool {
+    pub(crate) fn overlaps_parallel(&self, other: &Wall) -> bool {
         let delta = |a: XY, b: XY| [0, 1].map(|i| i64::from(b[i] - a[i]));
         let [x, y] = delta(self.a, self.b);
         let [u, v] = delta(other.a, other.b);
@@ -434,6 +434,12 @@ impl Slab {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Level {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub footings: Vec<crate::footings::Footing>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beams: Vec<crate::beams::Beam>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<crate::columns::Column>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<crate::rooms::Tag>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -615,6 +621,9 @@ impl Level {
 
     fn empty(elevation_mm: i32) -> Self {
         Self {
+            columns: vec![],
+            beams: vec![],
+            footings: vec![],
             tags: vec![],
             name: None,
             elevation_mm,
@@ -664,7 +673,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 12,
+            version: 15,
             materials: vec![],
             wall_types: vec![],
             grids: vec![],
@@ -833,16 +842,20 @@ impl Project {
         if !(-MAX_Z..=MAX_Z).contains(&z) || z % 100 != 0 {
             return false;
         }
-        let fits = |level: &Level, base: i32, top: i32| {
-            top.checked_sub(base).is_some_and(|gap| {
-                gap > 0
-                    && level
-                        .walls
-                        .iter()
-                        .filter(|w| w.to_next)
-                        .all(|w| (w.minimum_height()..=20000).contains(&gap))
-            })
-        };
+        let fits =
+            |level: &Level, base: i32, top: i32| {
+                top.checked_sub(base).is_some_and(|gap| {
+                    gap > 0
+                        && level.columns.iter().filter(|c| c.to_next).all(|c| {
+                            (i32::from(level.min_column_height(c.id))..=20000).contains(&gap)
+                        })
+                        && level
+                            .walls
+                            .iter()
+                            .filter(|w| w.to_next)
+                            .all(|w| (w.minimum_height()..=20000).contains(&gap))
+                })
+            };
         (i == 0 || fits(&self.levels[i - 1], self.levels[i - 1].elevation_mm, z))
             && self
                 .levels
@@ -856,6 +869,9 @@ impl Project {
             self.levels[i].elevation_mm = z;
             for j in i.saturating_sub(1)..=i {
                 if let Some(gap) = self.gap(j) {
+                    for c in self.levels[j].columns.iter_mut().filter(|c| c.to_next) {
+                        c.height = gap as u16;
+                    }
                     for w in self.levels[j].walls.iter_mut().filter(|w| w.to_next) {
                         w.height = gap as u16;
                     }
@@ -865,6 +881,9 @@ impl Project {
     }
     pub fn can_remove(&self, i: usize) -> bool {
         self.levels.len() > 1
+            && self.levels[i].columns.is_empty()
+            && self.levels[i].footings.is_empty()
+            && (i == 0 || !self.levels[i - 1].columns.iter().any(|c| c.to_next))
             && self.levels[i].walls.is_empty()
             && self.levels[i].slab.is_none()
             && self.levels[i].dimensions.is_empty()
@@ -939,6 +958,37 @@ impl Project {
         dim.id = self.next_id;
         self.next_id += 1;
         floor.dimensions.push(dim);
+    }
+    pub fn place_footing(&mut self, level: usize, mut f: crate::footings::Footing) -> bool {
+        let l = &mut self.levels[level];
+        if !l.valid_footing(f, None) {
+            return false;
+        }
+        f.id = self.next_id;
+        self.next_id += 1;
+        l.footings.push(f);
+        true
+    }
+    pub fn place_beam(&mut self, level: usize, mut b: crate::beams::Beam) -> bool {
+        let l = &mut self.levels[level];
+        if b.span(l).is_none() || l.beams.iter().any(|old| old.pair() == b.pair()) {
+            return false;
+        }
+        b.id = self.next_id;
+        self.next_id += 1;
+        l.beams.push(b);
+        true
+    }
+    pub fn place_column(&mut self, level: usize, mut c: crate::columns::Column) -> bool {
+        if !self.levels[level].fits_column(c, None)
+            || (c.to_next && self.column_gap(level) != Some(c.height))
+        {
+            return false;
+        }
+        c.id = self.next_id;
+        self.next_id += 1;
+        self.levels[level].columns.push(c);
+        true
     }
     pub fn append_wall(&mut self, level: usize, mut wall: Wall) {
         wall.id = self.next_id;
@@ -1034,9 +1084,9 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3..=12 => {
+            3..=15 => {
                 let mut p: Self = serde_json::from_slice(bytes)?;
-                p.version = 12;
+                p.version = 15;
                 p
             }
             _ => return Err(invalid()),
@@ -1057,6 +1107,22 @@ impl Project {
             || project.levels.is_empty()
             || project.next_id == 0
             || project.next_id > i64::MAX as u64
+            || !project.levels.iter().enumerate().all(|(i, l)| {
+                let mut pairs = std::collections::HashSet::new();
+                l.footings
+                    .iter()
+                    .enumerate()
+                    .all(|(k, f)| unique(f.id) && l.valid_footing(*f, Some(k)))
+                    && l.beams
+                        .iter()
+                        .all(|b| unique(b.id) && pairs.insert(b.pair()) && b.span(l).is_some())
+                    && l.columns.iter().enumerate().all(|(k, c)| {
+                        unique(c.id)
+                            && c.valid()
+                            && (!c.to_next || project.column_gap(i) == Some(c.height))
+                            && l.fits_column(*c, Some(k))
+                    })
+            })
             || !project.levels.iter().flat_map(|l| &l.walls).all(|w| {
                 unique(w.id)
                     && w.wall_type.is_none_or(|i| {
@@ -1202,6 +1268,9 @@ pub struct Plan {
     pub project: Project,
     pub level: usize,
     pub selected: Option<usize>,
+    pub column: Option<usize>,
+    pub beam: Option<usize>,
+    pub footing: Option<usize>,
 }
 impl Plan {
     pub fn join_selected(&mut self, remove: usize) {
@@ -1257,7 +1326,24 @@ impl Plan {
         self.level = self.project.levels.len();
         self.project.levels.push(Level::empty(top + FLOOR_STEP));
         self.selected = None;
+        self.column = None;
+        self.beam = None;
+        self.footing = None;
         if copy {
+            let mut supports = std::collections::HashMap::new();
+            for mut c in self.project.levels[source].columns.clone() {
+                supports.insert(c.id, self.project.next_id);
+                c.to_next = false;
+                self.project.place_column(self.level, c);
+            }
+            for mut f in self.project.levels[source].footings.clone() {
+                f.host = f.host.map(|id| supports[&id]);
+                self.project.place_footing(self.level, f);
+            }
+            for mut b in self.project.levels[source].beams.clone() {
+                b.supports = b.supports.map(|id| supports[&id]);
+                self.project.place_beam(self.level, b);
+            }
             self.project.levels[self.level].tags = self.project.levels[source].tags.clone();
             if let Some(s) = &self.project.levels[source].slab {
                 self.project.add_slab(self.level, s.thickness_mm);
@@ -1342,7 +1428,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 12);
+        assert_eq!(p.version, 15);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -1469,7 +1555,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 12);
+        assert_eq!(p.version, 15);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -1793,7 +1879,7 @@ fn diagonal_walls_preserve_station_and_dimensions() {
 #[test]
 fn slab_follows_boundaries_and_level_copy() {
     let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
-    assert_eq!(project.version, 12);
+    assert_eq!(project.version, 15);
     assert!(
         project
             .slab_schedule()
@@ -1994,6 +2080,9 @@ mod split_tests {
         let mut plan = Plan {
             project: Project::load(Path::new("examples/dimensions.json")).unwrap(),
             selected: Some(5),
+            column: None,
+            beam: None,
+            footing: None,
             level: 0,
         };
         let points = plan.project.levels[0].dimensions[0].points(&plan.project.levels[0].walls);
@@ -2385,5 +2474,158 @@ mod wall_type_tests {
                 .new_wall([0, 0], [10, 0], Some(1))
                 .is_none()
         );
+    }
+}
+
+#[cfg(test)]
+mod column_tests {
+    use super::*;
+    #[test]
+    fn column_constraints_schedules_and_views_survive_round_trip() {
+        let mut p = Project::decode(include_bytes!("../examples/columns.json")).unwrap();
+        assert!(!p.can_remove(1));
+        assert!(!p.accepts_elevation(1, 20100));
+        p.shift(1, 100);
+        assert!(p.levels[0].columns.iter().all(|c| c.height == 3700));
+        assert!(
+            p.column_schedule()
+                .contains("1,1,-5000,-3000,0,3700,400,600,3700,Next level,0.8880")
+        );
+        let p = Project::decode(&serde_json::to_vec(&p).unwrap()).unwrap();
+        assert!(crate::axon::extents(&p, Default::default()).is_some());
+        let section = crate::elevation::Elevation::section(&p, p.sections[0].cut);
+        assert!(
+            section
+                .panels
+                .iter()
+                .any(|f| f.material == crate::elevation::Material::Cut)
+        );
+    }
+    #[test]
+    fn invalid_or_conflicting_columns_are_rejected() {
+        let p = Project::decode(include_bytes!("../examples/columns.json")).unwrap();
+        for (id, center, height) in [(1, [0, 0], 3600), (2, [-48, -30], 3600), (2, [0, 0], 3100)] {
+            let mut bad = p.clone();
+            let c = &mut bad.levels[0].columns[1];
+            c.id = id;
+            c.center = center;
+            c.height = height;
+            assert!(Project::decode(&serde_json::to_vec(&bad).unwrap()).is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+    fn frame() -> Project {
+        Project::decode(include_bytes!("../examples/frame.json")).unwrap()
+    }
+    #[test]
+    fn beams_follow_columns_and_copy_with_new_supports() {
+        let mut p = Plan {
+            project: frame(),
+            ..Default::default()
+        };
+        assert!(
+            p.project
+                .beam_schedule()
+                .contains("8,1,1,2,5.000,300,500,3100,3600,0.7500")
+        );
+        assert!(!p.project.accepts_elevation(1, 400));
+        p.project.shift(1, 100);
+        p.project.levels[0].columns[0].center[0] -= 10;
+        let span = p.project.levels[0].spans().next().unwrap().1;
+        assert_eq!(span.axis.length(), 6.);
+        assert_eq!(span.top, 3700);
+        p.add_level(true);
+        let l = &p.project.levels[2];
+        assert_eq!(l.spans().count(), 7);
+        assert!(
+            l.beams
+                .iter()
+                .all(|b| b.id >= 15 && b.supports.iter().all(|id| *id >= 15))
+        );
+        assert_eq!(
+            p.project,
+            Project::decode(&serde_json::to_vec(&p.project).unwrap()).unwrap()
+        );
+    }
+    #[test]
+    fn rejects_dangling_duplicate_or_invalid_beams() {
+        for supports in [[1, 1], [99, 2], [3, 2]] {
+            let mut p = frame();
+            p.levels[0].beams[0].supports = supports;
+            assert!(Project::decode(&serde_json::to_vec(&p).unwrap()).is_err());
+        }
+        let mut p = frame();
+        p.levels[0].beams[0].depth = 0;
+        assert!(Project::decode(&serde_json::to_vec(&p).unwrap()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod foundation_tests {
+    use super::*;
+    fn project() -> Project {
+        Project::decode(include_bytes!("../examples/footings.json")).unwrap()
+    }
+    #[test]
+    fn pads_follow_supports_reject_collisions_and_remap_on_floor_copy() {
+        let mut plan = Plan {
+            project: project(),
+            ..Default::default()
+        };
+        let l = &mut plan.project.levels[0];
+        l.move_column(0, [-10, -30]);
+        assert_eq!(l.columns[0].center, [-50, -30]);
+        l.move_column(0, [-70, -30]);
+        assert_eq!(l.footings[0].center, [-70, -30]);
+        plan.add_level(true);
+        let copied = &plan.project.levels[2];
+        assert_eq!(copied.footings.len(), 6);
+        assert_eq!(copied.footings[0].host, Some(copied.columns[0].id));
+        assert_ne!(copied.footings[0].host, Some(1));
+        plan.project.levels[0].remove_column(0);
+        assert!(plan.project.levels[0].footings[0].host.is_none());
+        let bytes = serde_json::to_vec(&plan.project).unwrap();
+        assert_eq!(Project::decode(&bytes).unwrap(), plan.project);
+    }
+    #[test]
+    fn rejects_misaligned_or_invalid_foundations() {
+        for field in ["id", "host", "center", "thickness", "width"] {
+            let mut p = project();
+            let f = &mut p.levels[0].footings[0];
+            match field {
+                "id" => f.id = 1,
+                "host" => f.host = Some(500),
+                "center" => f.center = [0, 0],
+                "thickness" => f.thickness = 0,
+                _ => f.width = 199,
+            }
+            assert!(
+                Project::decode(&serde_json::to_vec(&p).unwrap()).is_err(),
+                "{field}"
+            );
+        }
+    }
+    #[test]
+    fn pad_section_and_quantities_include_level_shift() {
+        let mut p = project();
+        p.shift(0, -200);
+        let scene = crate::elevation::Elevation::section(&p, p.sections[0].cut);
+        assert!(
+            scene
+                .panels
+                .iter()
+                .any(|panel| panel.material == crate::elevation::Material::Cut
+                    && (panel.bottom + 0.7).abs() < 0.001
+                    && (panel.top + 0.2).abs() < 0.001)
+        );
+        assert!(
+            p.footing_schedule()
+                .contains("15,1,1,-5000,-3000,1800,1500,500,-200,-700,1.3500")
+        );
+        assert!(crate::sheets::pdf(&p).starts_with(b"%PDF"));
     }
 }

@@ -10,6 +10,12 @@ pub(super) fn symbol(key: &str) -> Option<&'static Icon> {
         "y" => symbol!("redo", "M15 5L21 11L15 17M21 11H10Q3 11 3 19"),
         "s" => symbol!("save", "M4 3H17L21 7V21H3V3ZM7 3V9H16V3M7 21V14H17V21"),
         "v" => symbol!("select", "M4 3L20 13L13 14L10 21Z"),
+        "b" => symbol!("beam", "M2 4H22V9H2ZM4 9V20H7V9M17 9V20H20V9"),
+        "footing" => symbol!("footing", "M9 3H15V13H9ZM5 13H19V16H5ZM2 16H22V21H2Z"),
+        "k" => symbol!(
+            "column",
+            "M4 3H20V6H4ZM4 18H20V21H4ZM7 6V18M17 6V18M12 6V18"
+        ),
         "w" => symbol!("wall", "M3 20V4H21V9H8V20ZM3 9H8M8 4V9M14 4V9M3 15H8"),
         "door" => symbol!("door", "M2 20H22M5 20V4H18V20M5 4L14 7V22L5 20M11 13V14"),
         "window" => symbol!("window", "M3 4H21V20H3ZM12 4V20M3 12H21"),
