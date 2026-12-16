@@ -2,6 +2,7 @@ use super::*;
 use crate::{compound::Layer, model::Property, rooms::Tag};
 #[derive(Clone, Copy)]
 pub(super) enum Form {
+    BeamEnds(structure::Ends),
     NamedView(Option<u64>),
     Level,
     Type(usize, Option<usize>),
@@ -36,6 +37,7 @@ impl Form {
         let p = &v.editor.plan;
         let project = &p.project;
         match self {
+            Self::BeamEnds(target) => target.apply(v, [&a, &b])?,
             Self::NamedView(id) => v.save_named(id, a)?,
             Self::Level => {
                 if !a.is_empty() {
@@ -103,7 +105,31 @@ impl Form {
         }
     }
     pub(super) fn controls(self, v: &Viewport, r: El) -> El {
+        let mut labels = ["Start".to_owned(), "End".to_owned()];
+        let mut cutback_title = String::new();
+        if let Self::BeamEnds(target) = self {
+            let p = &v.editor.plan;
+            let scope = match target {
+                structure::Ends::Defaults => "New beams".to_owned(),
+                structure::Ends::Selection => {
+                    if let Some(i) = p.beam
+                        && v.multi.is_empty()
+                    {
+                        let beam = p.project.levels[p.level].beams[i];
+                        labels = [
+                            format!("Start · C{}", beam.supports[0]),
+                            format!("End · C{}", beam.supports[1]),
+                        ];
+                        format!("B{}", beam.id)
+                    } else {
+                        format!("{} beams", v.multi.len())
+                    }
+                }
+            };
+            cutback_title = format!("{scope} · cutback in mm   + gap   − extend");
+        }
         let (title, first, second) = match self {
+            Self::BeamEnds(_) => (cutback_title.as_str(), "Keep start", Some("Keep end")),
             Self::NamedView(_) => ("3D view", "Name this view", None),
             Self::Level => ("Level name", "Blank to reset", None),
             Self::Type(..) => ("Wall type", "Type name", None),
@@ -114,7 +140,11 @@ impl Form {
             ),
             Self::Room(..) => ("Room label", "Number", Some("Room name")),
         };
-        let mut a = line().child(
+        let mut a = line();
+        if matches!(self, Self::BeamEnds(_)) {
+            a = a.child(caption(&labels[0], 13., INK));
+        }
+        a = a.child(
             field(&v.ui.first, "first", first)
                 .on_edit(|s: &mut Viewport| &mut s.ui.first)
                 .on_submit(move |s: &mut Viewport, tx| {
@@ -128,12 +158,24 @@ impl Form {
         if let Self::NamedView(id) = self {
             a = named::options(v, id, a);
         }
+        if matches!(self, Self::BeamEnds(_)) {
+            a = a.child(caption(&labels[1], 13., INK));
+        }
         if let Some(name) = second {
             a = a.child(
                 field(&v.ui.second, "second", name)
                     .on_edit(|s: &mut Viewport| &mut s.ui.second)
                     .on_submit(move |s: &mut Viewport, _| self.submit(s, true)),
             )
+        }
+        if matches!(self, Self::BeamEnds(_)) {
+            a = a.child(
+                action("Flush", |v| {
+                    v.ui.first = TextEdit::new("0");
+                    v.ui.second = TextEdit::new("0");
+                })
+                .key("flush-ends"),
+            );
         }
         a = a.child(
             button(

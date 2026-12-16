@@ -197,8 +197,19 @@ impl Viewport {
         };
         if let Some(id) = start {
             let mut placed = false;
+            let beam = Beam {
+                cutback_tenths_mm: self.beam_cutbacks,
+                ..Beam::new(id, c.id)
+            };
+            if beam
+                .span(&self.editor.plan.project.levels[self.editor.plan.level])
+                .is_some_and(|s| s.cut_length.is_none())
+            {
+                self.message = "No clear span · check beam cutbacks or supports".into();
+                return;
+            }
             self.editor
-                .edit(|p| placed = p.project.place_beam(p.level, Beam::new(id, c.id)));
+                .edit(|p| placed = p.project.place_beam(p.level, beam));
             if !placed {
                 self.message = "Use distinct, unconnected columns at least 500 mm high".into();
                 return;
@@ -218,7 +229,15 @@ impl Viewport {
         let mut added = 0;
         self.editor.edit(|p| {
             for &[a, b] in &pairs {
-                if p.project.place_beam(p.level, Beam::new(a, b)) {
+                let beam = Beam {
+                    cutback_tenths_mm: self.beam_cutbacks,
+                    ..Beam::new(a, b)
+                };
+                if beam
+                    .span(&p.project.levels[p.level])
+                    .is_some_and(|s| s.cut_length.is_some())
+                    && p.project.place_beam(p.level, beam)
+                {
                     added += 1
                 }
             }

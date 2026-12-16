@@ -62,6 +62,16 @@ A new beam is 300 mm wide and 500 mm deep. Select its outline between supports a
 
 If touching columns or crossed cuts leave no usable beam, **View → Review model** flags the join. The beam keeps its centre-to-centre geometry in views and exports until the supports are corrected. Its cut quantities stay blank.
 
+### Adjust beam ends
+
+Choose **Structure → New beam cutbacks** to set the start and end gaps for subsequent beam chains and automatic framing in this session. Both default to 12.7 mm. Existing beams keep their settings. Beams from earlier files start flush.
+
+Select a beam and click **Join cutbacks** in Properties. The start and end labels identify the supporting columns. Positive values shorten the beam along its axis. Negative values extend it and can overlap a support. Values use 0.1 mm increments up to 20,000 mm in either direction. **Flush** sets both fields to zero. Choose **Apply** to commit.
+
+In 3D, select multiple beams to adjust them together. Leave a field blank to keep each beam’s current value. If any beam would collapse, the whole edit is rejected. Undo reverts a batch in one step.
+
+Try `examples/beam-ends.json`. B8 has a 12.7 mm start gap and a 25 mm end gap. B9 extends 50 mm into its first support.
+
 ## Place isolated footings
 
 Try `cargo run --locked -- examples/footings.json`. Choose **Structure → Footing** and select a width, depth and thickness preset. Click in the plan for a single pad. **At columns** or **At grids** previews a batch. Click columns or grid lines to toggle targets, then press Enter to place or Escape to cancel. Occupied positions are skipped. Undo reverses the whole batch.
@@ -248,7 +258,7 @@ Select a wall and choose **To next level**, or use **Extend all to next level** 
 
 Wall schedules report the base elevation in metres and the top level for linked walls. Opening schedules include both the host level elevation and the absolute bottom of each opening in metres. Sill height remains relative to the host level in millimetres.
 
-**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Version 8 files retain optional level names. Version 9 files retain room labels. Version 10 files retain shared wall types. Earlier projects open with independent wall widths. Version 11 files retain materials. Older files start with unassigned materials. Version 12 files retain compound layers. Earlier wall types open with a single core. Version 13 adds structural columns. Version 14 adds supported beams. Version 15 adds isolated footings. Saving writes version 16 with named 3D views and an optional Home view. Older projects start with empty collections for missing categories. Keep a separate copy if you need to open a project in an earlier build.
+**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Version 8 files retain optional level names. Version 9 files retain room labels. Version 10 files retain shared wall types. Earlier projects open with independent wall widths. Version 11 files retain materials. Older files start with unassigned materials. Version 12 files retain compound layers. Earlier wall types open with a single core. Version 13 adds structural columns. Version 14 adds supported beams. Version 15 adds isolated footings. Version 16 adds named 3D views and an optional Home view. Saving writes version 17 with signed beam end cutbacks. Older projects start with empty collections for missing categories. Keep a separate copy if you need to open a project in an earlier build.
 
 Undo (Z), redo (Y) and save (S) work while the drawing has focus. Undo retains up to 100 edits per session. Gross wall quantities count each segment independently, including overlaps. The orthographic 3D preview supports a full horizontal turn and a tilt of 1° to 89° above the horizon. Slabs and overlapping levels can still show incorrect occlusion. CivilCAD uses its own JSON format and cannot open RVT files.
 

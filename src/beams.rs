@@ -9,9 +9,18 @@ use std::fmt::Write;
 pub struct Beam {
     pub id: u64,
     pub supports: [u64; 2],
+    /// Signed distance along the beam from each support face in 0.1 mm.
+    #[serde(default, skip_serializing_if = "flush")]
+    pub cutback_tenths_mm: [i32; 2],
     pub width: u16,
     pub depth: u16,
 }
+
+fn flush(ends: &[i32; 2]) -> bool {
+    *ends == [0; 2]
+}
+
+pub const MAX_CUTBACK: i32 = 200_000;
 
 pub struct Span {
     pub axis: Wall,
@@ -50,24 +59,25 @@ impl Span {
 // The location line remains anchored to the centres. Intersect each long
 // edge with the support face crossed by that line. Work in metres in f64
 // until emitting vertices, including for unequal and skew supports.
-fn joined(a: Column, b: Column, width: u16) -> Option<([[f32; 2]; 4], f64)> {
+fn joined(a: Column, b: Column, width: u16, ends: [i32; 2]) -> Option<([[f32; 2]; 4], f64)> {
     let center = |c: Column| DVec2::from_array(c.center.map(f64::from)) / 10.;
     let delta = center(b) - center(a);
     let dir = delta.normalize();
     let half = dir.perp() * (f64::from(width) / 2000.);
-    let end = |c: Column, travel: DVec2| {
+    let end = |c: Column, travel: DVec2, offset: i32| {
+        let gap = f64::from(offset) / 10000.;
         let extent = DVec2::new(c.width.into(), c.depth.into()) / 2000.;
         let distance = extent / travel.abs();
         let k = usize::from(distance.y < distance.x);
         let face = center(c)[k] + travel[k].signum() * extent[k];
         let hit = |side: DVec2| {
             let pt = center(c) + side;
-            pt + travel * ((face - pt[k]) / travel[k])
+            pt + travel * ((face - pt[k]) / travel[k] + gap)
         };
-        (hit(-half), hit(half), distance[k])
+        (hit(-half), hit(half), distance[k] + gap)
     };
-    let (al, ar, start) = end(a, dir);
-    let (bl, br, finish) = end(b, -dir);
+    let (al, ar, start) = end(a, dir, ends[0]);
+    let (bl, br, finish) = end(b, -dir, ends[1]);
     // Touching supports or crossed end cuts cannot form a solid. Keep the
     // original editable member and surface the conflict in model review.
     if (bl - al).dot(dir) < 0.0005 || (br - ar).dot(dir) < 0.0005 {
@@ -84,6 +94,7 @@ impl Beam {
         Self {
             id: 0,
             supports: [a, b],
+            cutback_tenths_mm: [0; 2],
             width: 300,
             depth: 500,
         }
@@ -98,12 +109,18 @@ impl Beam {
             .map(|id| l.columns.iter().find(|c| c.id == id));
         let (a, b) = (a?, b?);
         let top = a.height.min(b.height);
-        if !(100..=2000).contains(&self.width) || !(100..=2000.min(top)).contains(&self.depth) {
+        if self
+            .cutback_tenths_mm
+            .iter()
+            .any(|v| !(-MAX_CUTBACK..=MAX_CUTBACK).contains(v))
+            || !(100..=2000).contains(&self.width)
+            || !(100..=2000.min(top)).contains(&self.depth)
+        {
             return None;
         }
         let mut axis = Wall::between(a.center, b.center)?;
         axis.width = self.width;
-        let (corners, cut_length) = match joined(*a, *b, self.width) {
+        let (corners, cut_length) = match joined(*a, *b, self.width, self.cutback_tenths_mm) {
             Some((points, m)) => (points, Some(m)),
             None => (axis.footprint(0., axis.length()), None),
         };
@@ -146,14 +163,14 @@ impl Level {
 impl Project {
     pub fn beam_schedule(&self) -> String {
         let mut out = String::from(
-            "BeamID,Level,StartColumnID,EndColumnID,Span_m,Width_mm,Depth_mm,Bottom_mm,Top_mm,GrossVolume_m3,CutLength_m,CutVolume_m3\n",
+            "BeamID,Level,StartColumnID,EndColumnID,Span_m,Width_mm,Depth_mm,Bottom_mm,Top_mm,GrossVolume_m3,CutLength_m,CutVolume_m3,StartCutback_mm,EndCutback_mm\n",
         );
         for (i, l, suffix) in self.schedule_levels(&mut out) {
             for (b, span) in l.spans() {
                 let top = l.elevation_mm + i32::from(span.top);
                 writeln!(
                     out,
-                    "{},{},{},{},{:.3},{},{},{},{},{:.4},{},{}{}",
+                    "{},{},{},{},{:.3},{},{},{},{},{:.4},{},{},{:.1},{:.1}{}",
                     b.id,
                     i + 1,
                     b.supports[0],
@@ -165,11 +182,13 @@ impl Project {
                     top,
                     span.volume(),
                     span.cut_length
-                        .map(|m| format!("{m:.3}"))
+                        .map(|m| format!("{m:.4}"))
                         .unwrap_or_default(),
                     span.cut_volume()
                         .map(|v| format!("{v:.4}"))
                         .unwrap_or_default(),
+                    f64::from(b.cutback_tenths_mm[0]) / 10.,
+                    f64::from(b.cutback_tenths_mm[1]) / 10.,
                     suffix
                 )
                 .unwrap();
@@ -214,6 +233,29 @@ mod tests {
     }
 
     #[test]
+    fn copied_beams_preserve_signed_offsets_and_invalid_values_are_rejected() {
+        let mut plan = crate::model::Plan {
+            project: Project::load("examples/beam-ends.json".as_ref()).unwrap(),
+            ..Default::default()
+        };
+        plan.add_level(true);
+        let base = &plan.project.levels[0];
+        let copy = &plan.project.levels[1];
+        assert_eq!(copy.beams.len(), 2);
+        for (a, b) in base.beams.iter().zip(&copy.beams) {
+            assert_ne!(a.supports, b.supports);
+            assert_eq!(a.cutback_tenths_mm, b.cutback_tenths_mm);
+            assert_eq!(
+                a.span(base).unwrap().footprint(),
+                b.span(copy).unwrap().footprint()
+            );
+        }
+        assert!(plan.project.valid());
+        plan.project.levels[1].beams[0].cutback_tenths_mm[1] = i32::MIN;
+        assert!(!plan.project.valid());
+    }
+
+    #[test]
     fn touching_supports_report_conflict_until_moved() {
         let mut p = Project::load("examples/frame.json".as_ref()).unwrap();
         p.levels[0].columns[0].center = [-4, -30];
@@ -227,7 +269,7 @@ mod tests {
         assert!(!p.review_csv().contains("B8 has no clear span"));
         assert!(
             p.beam_schedule()
-                .contains("8,1,1,2,0.500,300,500,3100,3600,0.0750,0.100,0.0150")
+                .contains("8,1,1,2,0.500,300,500,3100,3600,0.0750,0.1000,0.0150")
         );
     }
 }
