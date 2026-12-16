@@ -252,6 +252,29 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
     if v.viewing_rooms() {
         return v.room.map(|i| room_details(v, panel, i));
     }
+    let panel = if v.tool == Tool::Preview
+        && v.direction.is_none()
+        && v.cut.is_none()
+        && v.selected_id().is_some()
+    {
+        panel
+            .child(
+                action("Zoom to selection", Viewport::zoom_to_selection).key("zoom-to-selection"),
+            )
+            .child(
+                action(
+                    if v.isolated_id().is_some() {
+                        "End isolation"
+                    } else {
+                        "Isolate selection"
+                    },
+                    Viewport::toggle_element_isolation,
+                )
+                .key("isolate-element"),
+            )
+    } else {
+        panel
+    };
     if v.slab_selected
         && let Some(slab) = &p.project.levels[p.level].slab
     {

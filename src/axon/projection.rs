@@ -87,19 +87,41 @@ impl Face {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VisualStyle {
+    #[default]
+    Shaded,
+    HiddenLine,
+    Xray,
+}
+
+impl VisualStyle {
+    pub const CHOICES: [(Self, &'static str); 3] = [
+        (Self::Shaded, "Shaded"),
+        (Self::HiddenLine, "Hidden line"),
+        (Self::Xray, "X-ray"),
+    ];
+}
+
 pub struct Projection {
     faces: Vec<Face>,
 }
 impl Projection {
-    pub fn new(building: &Project, view: View) -> Self {
+    pub fn new(building: &Project, view: View, isolated: Option<u64>) -> Self {
         let mut faces = vec![];
+        let mut horizontal = vec![];
+        let bottom_view = view.orientation.is_bottom();
+        let vertical_view = bottom_view || view.orientation.is_top();
         let solids = solids(building, view);
         for group in solids.chunk_by(|a, b| a.0 == b.0) {
             let level = group[0].0;
             let floor = &building.levels[level];
-            if let Some(slab) = &floor.slab {
+            if let Some(slab) = &floor.slab
+                && isolated.is_none_or(|id| slab.id == id)
+            {
                 let z = floor.metres();
                 let bottom = z - slab.thickness_mm as f32 / 1000.;
+                let face_height = if bottom_view { bottom } else { z };
                 let at = |[x, y]: [f64; 2], h| {
                     view.orientation.screen([x as f32 / 10., y as f32 / 10., h])
                 };
@@ -107,7 +129,7 @@ impl Projection {
                 for room in crate::rooms::detect(&floor.walls) {
                     for ring in room.rings {
                         for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-                            if at(b, z).x > at(a, z).x {
+                            if !vertical_view && at(b, z).x > at(a, z).x {
                                 faces.push(Face {
                                     level,
                                     id: slab.id,
@@ -122,16 +144,53 @@ impl Projection {
                                 });
                             }
                         }
-                        surface.push(ring.into_iter().map(|p| at(p, z)).collect());
+                        surface.push(ring.into_iter().map(|p| at(p, face_height)).collect());
                     }
                 }
-                faces.push(Face {
+                let slab_face = Face {
                     level,
                     id: slab.id,
                     shade: 4,
                     rings: surface,
                     corners: None,
-                });
+                };
+                if vertical_view {
+                    horizontal.push((face_height, slab_face));
+                } else {
+                    faces.push(slab_face);
+                }
+            }
+            let isolated_solids;
+            let group = if let Some(id) = isolated {
+                isolated_solids = group
+                    .iter()
+                    .filter(|solid| solid.1 == id)
+                    .copied()
+                    .collect::<Vec<_>>();
+                isolated_solids.as_slice()
+            } else {
+                group
+            };
+            if vertical_view {
+                let indices = if bottom_view {
+                    [0, 1, 2, 7]
+                } else {
+                    visibility::FACES[2]
+                };
+                for &(_, id, solid) in group {
+                    let corners = indices.map(|i| Point::from(view.orientation.project(solid[i])));
+                    horizontal.push((
+                        solid[indices[0]][2],
+                        Face {
+                            level,
+                            id,
+                            shade: 2,
+                            rings: vec![corners.to_vec()],
+                            corners: Some(corners),
+                        },
+                    ));
+                }
+                continue;
             }
             for face in visibility::ordered(group) {
                 let points = face
@@ -151,7 +210,30 @@ impl Projection {
                 });
             }
         }
+        // Levels can overlap vertically. Sort horizontal surfaces across the whole model.
+        if vertical_view {
+            horizontal.sort_by(|a, b| {
+                if bottom_view {
+                    b.0.total_cmp(&a.0)
+                } else {
+                    a.0.total_cmp(&b.0)
+                }
+            });
+            faces.extend(horizontal.into_iter().map(|(_, face)| face));
+        }
         Self { faces }
+    }
+
+    pub fn element_bounds(&self, level: usize, id: u64) -> Option<(Point, Point)> {
+        let mut vertices = self
+            .faces
+            .iter()
+            .filter(|face| face.level == level && face.id == id)
+            .flat_map(|face| face.rings.iter().flatten().copied());
+        let first = vertices.next()?;
+        Some(vertices.fold((first, first), |(lo, hi), point| {
+            (lo.min(point), hi.max(point))
+        }))
     }
 
     /// Exact hits follow the paint order. Nearby edges come last, nearest
@@ -187,8 +269,8 @@ impl Projection {
         origin: Point,
         scale: f32,
         active: usize,
-        selected: Option<u64>,
-        hover: Option<u64>,
+        (selected, hover): (Option<u64>, Option<u64>),
+        style: VisualStyle,
     ) {
         let mut overlay = Vec::new();
         for face in &self.faces {
@@ -199,9 +281,29 @@ impl Projection {
             } else {
                 [0x707070, 0x494949, 0xaaaaaa, 0x777777, 0x989898]
             };
-            window.path(face.path(origin, scale), None, rgb(palette[face.shade]));
-            if Some(face.id) == selected {
-                window.path(face.outline(origin, scale), Some(1.5), rgb(0xffffff));
+            // Hidden-line fills mask earlier edges. X-ray fills reveal them.
+            let fill = match style {
+                VisualStyle::HiddenLine => rgb(0x090909),
+                VisualStyle::Shaded => rgb(palette[face.shade]),
+                VisualStyle::Xray => rgb(palette[face.shade]).alpha(0.24),
+            };
+            window.path(face.path(origin, scale), None, fill);
+            let is_selected = Some(face.id) == selected;
+            if style != VisualStyle::Shaded || is_selected {
+                let ink = if is_selected {
+                    rgb(0xffffff)
+                } else if face.level == active {
+                    rgb(0xb7b7b7)
+                } else {
+                    rgb(0x777777)
+                };
+                let ink = if style == VisualStyle::Xray && !is_selected {
+                    ink.alpha(0.65)
+                } else {
+                    ink
+                };
+                let width = if is_selected { 1.5 } else { 1. };
+                window.path(face.outline(origin, scale), Some(width), ink);
             }
             if Some(face.id) == hover {
                 overlay.push(face.outline(origin, scale));
@@ -248,4 +350,45 @@ fn overlapping_faces_cycle_once_per_element_before_nearby_edges() {
         [(0, 2), (0, 3), (0, 1), (0, 4), (0, 5)]
     );
     assert_eq!(scene.hits(at, 0.08).last(), Some(&(0, 4)));
+}
+
+#[test]
+fn isolated_slab_uses_room_boundaries_without_showing_the_walls() {
+    let project = Project::load(std::path::Path::new("examples/slab.json")).unwrap();
+    let floor = &project.levels[0];
+    let slab = floor.slab.as_ref().unwrap();
+    let view = View::default();
+    let projection = Projection::new(&project, view, Some(slab.id));
+    assert!(projection.element_bounds(0, slab.id).is_some());
+    assert!(projection.faces.iter().all(|face| face.id == slab.id));
+    let slab_point = view.orientation.screen([-2.5, 2., floor.metres()]);
+    assert_eq!(projection.hits(slab_point, 0.), vec![(0, slab.id)]);
+}
+
+#[test]
+fn top_view_picks_the_highest_surface_even_across_levels() {
+    let mut plan = crate::model::Plan::default();
+    let mut wall = crate::model::Wall::between([0, 0], [40, 0]).unwrap();
+    wall.height = 7000;
+    plan.project.append_wall(0, wall);
+    plan.add_level(true);
+    plan.project.levels[1].walls[0].height = 3000;
+    let first = plan.project.levels[0].walls[0].id;
+    let second = plan.project.levels[1].walls[0].id;
+    let view = View {
+        orientation: Orientation::TOP,
+        only: None,
+    };
+    let point = view.orientation.screen([2., 0., 0.]);
+    let projection = Projection::new(&plan.project, view, None);
+    assert_eq!(projection.hits(point, 0.), vec![(0, first), (1, second)]);
+    let projection = Projection::new(
+        &plan.project,
+        View {
+            only: Some(1),
+            ..view
+        },
+        None,
+    );
+    assert_eq!(projection.hits(point, 0.), vec![(1, second)]);
 }

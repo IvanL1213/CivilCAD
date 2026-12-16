@@ -88,6 +88,8 @@ pub struct Viewport {
     orientation: crate::axon::Orientation,
     orbit_target: Option<(usize, [f32; 3])>,
     isolate_floor: bool,
+    visual_style: crate::axon::VisualStyle,
+    isolate_element: bool,
     slab_selected: bool,
     pub direction: Option<Direction>,
     pub cut: Option<Section>,
@@ -174,6 +176,8 @@ impl Viewport {
             orientation: Default::default(),
             orbit_target: None,
             isolate_floor: false,
+            visual_style: Default::default(),
+            isolate_element: false,
             slab_selected: false,
             direction: None,
             cut: None,
@@ -373,7 +377,21 @@ impl Viewport {
             .or_else(|| p.selected.map(|i| l.walls[i].id))
             .or_else(|| l.slab.as_ref().filter(|_| self.slab_selected).map(|s| s.id))
     }
+    fn isolated_id(&self) -> Option<u64> {
+        if self.isolate_element {
+            self.selected_id()
+        } else {
+            None
+        }
+    }
+    fn toggle_element_isolation(&mut self) {
+        self.isolate_element = !self.isolate_element;
+        self.cycle = None;
+        self.fit_preview();
+    }
     fn clear_3d_selection(&mut self) {
+        let was_isolated = self.isolate_element;
+        self.isolate_element = false;
         self.cycle = None;
         self.slab_selected = false;
         self.orbit_target = None;
@@ -382,9 +400,15 @@ impl Viewport {
         p.column = None;
         p.beam = None;
         p.footing = None;
+        if was_isolated {
+            self.fit_preview();
+        }
     }
     fn pick_3d(&mut self, at: Point) {
         let hit = self.candidate_3d(&self.projection(), at, 0).map(|c| c.hit);
+        if hit.is_some_and(|(_, id)| self.isolated_id() == Some(id)) {
+            return;
+        }
         self.clear_3d_selection();
         if let Some((level, id)) = hit {
             let p = &mut self.editor.plan;
@@ -397,7 +421,30 @@ impl Viewport {
             p.selected = l.walls.iter().position(|w| w.id == id);
         }
     }
+    fn zoom_to_selection(&mut self) {
+        if self.tool != Tool::Preview || self.direction.is_some() || self.cut.is_some() {
+            return;
+        }
+        let Some(id) = self.selected_id() else { return };
+        let Some((lo, hi)) = self.projection().element_bounds(self.editor.plan.level, id) else {
+            self.message = "Selection has no visible geometry".into();
+            return;
+        };
+        let size = self.bounds.get().size;
+        let extent = hi - lo;
+        let scale = (0.72
+            * (size.width / extent.x.max(0.01)).min(size.height / extent.y.max(0.01)))
+        .clamp(0.01, 256.);
+        self.camera = Camera {
+            scale,
+            offset: (lo + hi) * (-scale / 2.),
+        };
+        self.cycle = None;
+        self.message.clear();
+    }
+
     fn show_in_plan(&mut self) {
+        self.isolate_element = false;
         if let Some(camera) = self.plan_camera.take() {
             self.camera = camera;
         }
@@ -411,6 +458,10 @@ impl Viewport {
     }
     fn begin_orbit(&mut self) {
         self.cycle = None;
+        if self.orientation.is_bottom() {
+            self.drag = Some(Navigation::Pan(self.camera.offset));
+            return;
+        }
         let view = self.axon_view();
         let pivot = crate::axon::selection_center(&self.editor.plan)
             .or_else(|| {
@@ -493,6 +544,10 @@ impl Viewport {
                     (z + top) * scale / 2.,
                 ),
             };
+            return;
+        }
+        if self.isolated_id().is_some() {
+            self.zoom_to_selection();
             return;
         }
         let Some((min, max)) = crate::axon::extents(&self.editor.plan.project, self.axon_view())
@@ -1390,7 +1445,9 @@ impl Viewport {
         };
         let column_preview = cursor.and_then(|at| self.candidate_column(self.snap(at)));
         let hint = if let Some(c) = &hover {
-            c.hint(&self.editor.plan.project)
+            c.hint(&self.editor.plan.project, self.orientation.is_bottom())
+        } else if building.is_some() && self.orientation.is_bottom() {
+            "Bottom view   ·   Click to select   ·   Drag to pan".into()
         } else if self.tool == Tool::Preview && self.selected_id().is_some() {
             "Drag to orbit selection   ·   Esc to deselect".into()
         } else if let Tool::PadBatch { grids } = self.tool {
@@ -1527,8 +1584,8 @@ impl Viewport {
                     camera.origin(area),
                     camera.scale,
                     level,
-                    self.selected_id(),
-                    hover.as_ref().map(|c| c.hit.1),
+                    (self.selected_id(), hover.as_ref().map(|c| c.hit.1)),
+                    self.visual_style,
                 );
                 if let (Some(c), Some(at)) = (hover, cursor) {
                     let label = c.label(&self.editor.plan.project);
