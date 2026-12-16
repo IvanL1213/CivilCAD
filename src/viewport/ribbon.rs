@@ -8,6 +8,7 @@ use controls::*;
 mod footings;
 mod icons;
 mod multi;
+mod named;
 mod project;
 mod properties;
 mod review;
@@ -39,6 +40,7 @@ pub(super) struct Ribbon {
     tab: Tab,
     opening: Option<u64>,
     form: Option<Form>,
+    view_options: named::Options,
     first: TextEdit,
     second: TextEdit,
     search: TextEdit,

@@ -1181,3 +1181,82 @@ fn temporary_visibility_spans_levels_and_never_changes_saved_geometry() {
     std::fs::remove_file(path).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn save_home_view_and_reopen_from_plan() {
+    let path = std::env::temp_dir().join(format!("civilcad-views-{}.json", std::process::id()));
+    std::fs::copy("examples/footings.json", &path).unwrap();
+    let mut rt = workspace(path.to_str().unwrap());
+    press(&mut rt, "tab-View");
+    press(&mut rt, "cmd-3");
+    click_model(&mut rt, [-5., -3., 1.8]);
+    press(&mut rt, "isolate-element");
+    pick(&mut rt, "visual-style", 2);
+    pick(&mut rt, "orbit", 5);
+    press(&mut rt, "isolate-level");
+    let (x, y) = rt.find("drawing").unwrap();
+    rt.wheel_event(rune::WheelEvent::new(0., 50.).at(x + 60., y));
+    rt.frame(0.02);
+    let camera = rt.state.camera;
+    press(&mut rt, "save-view");
+    press(&mut rt, "first");
+    key(&mut rt, Key::Text("  Base  ".into()));
+    press(&mut rt, "set-home");
+    press(&mut rt, "view-visibility");
+    press(&mut rt, "apply-form");
+    let project = rt.state.editor.plan.project.clone();
+    assert_eq!(project.views[0].name, "Base");
+    assert_eq!(project.views[0].hidden.len(), 18);
+    press(&mut rt, "cmd-s");
+    let mut rt = workspace(path.to_str().unwrap());
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(rt.state.editor.plan.project, project);
+    let plan = rt.state.camera;
+    press(&mut rt, "tab-View");
+    press(&mut rt, "home-view");
+    assert_eq!(rt.state.camera.offset, camera.offset);
+    assert_eq!(rt.state.camera.scale, camera.scale);
+    assert!(rt.state.orientation.is_bottom() && rt.state.isolate_floor);
+    assert_eq!(rt.state.visual_style, crate::axon::VisualStyle::Xray);
+    assert_eq!(rt.state.projection().all_ids(), selection::Ids::from([1]));
+    press(&mut rt, "plan");
+    assert_eq!(rt.state.camera.offset, plan.offset);
+    assert_eq!(rt.state.camera.scale, plan.scale);
+}
+
+#[test]
+fn named_views_rename_update_delete_and_history() {
+    let mut rt = workspace("examples/views.json");
+    press(&mut rt, "tab-View");
+    pick(&mut rt, "named-views", 1);
+    assert_eq!(rt.state.projection().all_ids().len(), 6);
+    press(&mut rt, "save-view");
+    press(&mut rt, "first");
+    key(&mut rt, Key::Text("FRAME OVERVIEW".into()));
+    key(&mut rt, Key::Enter);
+    assert!(rt.state.message.contains("already"));
+    rt.state.ui.first = TextEdit::new("Copy");
+    press(&mut rt, "apply-form");
+    assert!(rt.state.editor.plan.project.views[2].hidden.is_empty());
+    press(&mut rt, "home-view");
+    assert_eq!(rt.state.projection().all_ids().len(), 19);
+    pick(&mut rt, "orbit", 4);
+    press(&mut rt, "edit-view");
+    rt.state.ui.first = TextEdit::new("Structure");
+    press(&mut rt, "apply-form");
+    let view = &rt.state.editor.plan.project.views[0];
+    assert_eq!(view.name, "Structure");
+    assert!(!view.orientation.is_top());
+    press(&mut rt, "edit-view");
+    press(&mut rt, "update-view");
+    press(&mut rt, "apply-form");
+    assert!(rt.state.editor.plan.project.views[0].orientation.is_top());
+    press(&mut rt, "edit-view");
+    press(&mut rt, "delete-view");
+    assert!(rt.state.editor.plan.project.home_view.is_none());
+    press(&mut rt, "cmd-z");
+    assert_eq!(rt.state.editor.plan.project.home_view, Some(21));
+    press(&mut rt, "cmd-y");
+    assert_eq!(rt.state.editor.plan.project.views.len(), 2);
+    assert!(rt.state.editor.plan.project.home_view.is_none());
+}

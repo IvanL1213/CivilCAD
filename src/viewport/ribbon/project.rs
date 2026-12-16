@@ -208,7 +208,8 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
     }
     r
 }
-pub(super) fn views(v: &Viewport, mut r: El) -> El {
+pub(super) fn views(v: &Viewport, r: El) -> El {
+    let mut r = named::tools(v, r);
     let side = side(v);
     r = r.child(group(
         "Vertical views",

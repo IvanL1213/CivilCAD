@@ -18,6 +18,7 @@ mod schedule;
 mod sheets;
 mod usage;
 mod viewport;
+mod views;
 
 use rune::{App, AppSpec, CloseResponse, QuitResponse};
 fn main() {
