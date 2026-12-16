@@ -34,9 +34,13 @@ pub(super) fn tools(v: &Viewport, r: El) -> El {
     ))
     .child(group(
         format!("{} beams", floor.beams.len()),
-        button("Frame columns", false, floor.columns.len() > 1)
-            .key("frame-columns")
-            .on_press(Viewport::frame_columns),
+        line()
+            .child(
+                button("Frame columns", false, floor.columns.len() > 1)
+                    .key("frame-columns")
+                    .on_press(Viewport::frame_columns),
+            )
+            .child(Ends::Defaults.control(v)),
     ))
     .child(group(
         format!("{} columns · {volume:.3} m³", floor.columns.len()),
@@ -305,6 +309,7 @@ pub(super) fn beam_details(v: &Viewport, i: usize, mut r: El) -> El {
             INK,
         ),
     ));
+    r = r.child(Ends::Selection.control(v));
     for (name, value, max) in [
         ("Width", b.width, 2000),
         ("Depth", b.depth, 2000.min(span.top)),
@@ -341,7 +346,7 @@ pub(super) fn beam_details(v: &Viewport, i: usize, mut r: El) -> El {
         "Cut length · volume",
         caption(
             match (span.cut_length, span.cut_volume()) {
-                (Some(m), Some(v)) => format!("{m:.3} m · {v:.4} m³"),
+                (Some(m), Some(v)) => format!("{m:.4} m · {v:.4} m³"),
                 _ => "Check supports".into(),
             },
             14.,
@@ -349,4 +354,124 @@ pub(super) fn beam_details(v: &Viewport, i: usize, mut r: El) -> El {
         ),
     ))
     .child(action("Delete beam", |s| s.command("delete")))
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Ends {
+    Defaults,
+    Selection,
+}
+
+impl Ends {
+    pub(super) fn control(self, v: &Viewport) -> El {
+        let (key, title, values) = match self {
+            Self::Defaults => (
+                "beam-defaults",
+                "New beam cutbacks",
+                v.beam_cutbacks.map(Some),
+            ),
+            Self::Selection => {
+                let ids = v.selected_ids();
+                let mut selected = v
+                    .editor
+                    .plan
+                    .project
+                    .levels
+                    .iter()
+                    .flat_map(|l| &l.beams)
+                    .filter(|b| ids.contains(&b.id));
+                let Some(first) = selected.next() else {
+                    return el();
+                };
+                let mut values = first.cutback_tenths_mm.map(Some);
+                for beam in selected {
+                    for (slot, n) in values.iter_mut().zip(beam.cutback_tenths_mm) {
+                        if *slot != Some(n) {
+                            *slot = None;
+                        }
+                    }
+                }
+                ("beam-ends", "Join cutbacks", values)
+            }
+        };
+        let [start, end] = values.map(|value| {
+            value
+                .map(|n| format!("{:.1}", f64::from(n) / 10.))
+                .unwrap_or_default()
+        });
+        let show = |s: &str| {
+            if s.is_empty() {
+                "Varies".to_owned()
+            } else {
+                s.to_owned()
+            }
+        };
+        let label = format!("{} / {} mm", show(&start), show(&end));
+        let b = action(
+            if matches!(self, Self::Defaults) {
+                title.to_owned()
+            } else {
+                label.clone()
+            },
+            move |s| Form::BeamEnds(self).open(s, &start, &end),
+        )
+        .key(key)
+        .help(format!(
+            "Start / end · {label} · positive shortens, negative extends"
+        ));
+        match self {
+            Self::Defaults => b,
+            Self::Selection => detail("Join cutbacks · start / end", b),
+        }
+    }
+    pub(super) fn apply(self, v: &mut Viewport, input: [&str; 2]) -> Result<(), &'static str> {
+        let parse = |s: &str| {
+            if s.is_empty() {
+                return Ok(None);
+            }
+            let n = s
+                .parse::<f64>()
+                .map_err(|_| "Enter millimetres, e.g. 12.7 or -5")?
+                * 10.;
+            if !n.is_finite()
+                || n.abs() > f64::from(crate::beams::MAX_CUTBACK)
+                || (n - n.round()).abs() > 1e-7
+            {
+                return Err("Use −20000 to 20000 mm in 0.1 mm steps");
+            }
+            Ok(Some(n.round() as i32))
+        };
+        let changes = [parse(input[0])?, parse(input[1])?];
+        let update = |ends: &mut [i32; 2]| {
+            for (end, value) in ends.iter_mut().zip(changes) {
+                if let Some(value) = value {
+                    *end = value;
+                }
+            }
+        };
+        match self {
+            Self::Defaults => update(&mut v.beam_cutbacks),
+            Self::Selection => {
+                let ids = v.selected_ids();
+                for floor in &v.editor.plan.project.levels {
+                    for mut b in floor.beams.iter().copied().filter(|b| ids.contains(&b.id)) {
+                        update(&mut b.cutback_tenths_mm);
+                        if b.span(floor).and_then(|s| s.cut_length).is_none() {
+                            return Err("No clear span · reduce cutbacks or move supports");
+                        }
+                    }
+                }
+                v.editor.edit(|p| {
+                    for floor in &mut p.project.levels {
+                        for beam in &mut floor.beams {
+                            if ids.contains(&beam.id) {
+                                update(&mut beam.cutback_tenths_mm);
+                            }
+                        }
+                    }
+                });
+            }
+        }
+        Ok(())
+    }
 }

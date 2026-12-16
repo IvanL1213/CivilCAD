@@ -1,0 +1,74 @@
+{
+  "version": 17,
+  "next_id": 10,
+  "levels": [
+    {
+      "name": "Ground",
+      "elevation_mm": 0,
+      "walls": [],
+      "columns": [
+        {
+          "id": 1,
+          "center": [
+            -50,
+            0
+          ],
+          "width": 400,
+          "depth": 600,
+          "height": 3600,
+          "to_next": false
+        },
+        {
+          "id": 2,
+          "center": [
+            0,
+            0
+          ],
+          "width": 400,
+          "depth": 600,
+          "height": 3600,
+          "to_next": false
+        },
+        {
+          "id": 3,
+          "center": [
+            50,
+            0
+          ],
+          "width": 400,
+          "depth": 600,
+          "height": 3600,
+          "to_next": false
+        }
+      ],
+      "beams": [
+        {
+          "id": 8,
+          "supports": [
+            1,
+            2
+          ],
+          "width": 300,
+          "depth": 500,
+          "cutback_tenths_mm": [
+            127,
+            250
+          ]
+        },
+        {
+          "id": 9,
+          "supports": [
+            2,
+            3
+          ],
+          "width": 300,
+          "depth": 500,
+          "cutback_tenths_mm": [
+            -500,
+            0
+          ]
+        }
+      ]
+    }
+  ]
+}

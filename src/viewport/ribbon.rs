@@ -696,6 +696,17 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
     } else {
         format!("{}   {}", l.title(p.level), l.label())
     };
+    let hint = match v.ui.form {
+        Some(Form::BeamEnds(_)) if !v.message.is_empty() => v.message.clone(),
+        Some(Form::BeamEnds(structure::Ends::Defaults)) => {
+            "Applies to new beams in this session · Enter values in mm · Esc to cancel".into()
+        }
+        Some(Form::BeamEnds(structure::Ends::Selection)) => {
+            "Leave blank to keep existing values · Flush sets both ends to zero · Esc to cancel"
+                .into()
+        }
+        _ => hint,
+    };
     let info = line()
         .h(STATUS)
         .px(14.)

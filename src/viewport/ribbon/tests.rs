@@ -356,7 +356,7 @@ fn manual_beam_chain_select_and_export() {
     press(&mut rt, "cmd-beams");
     let csv = std::fs::read_to_string(dir.join("columns.beams.csv")).unwrap();
     assert_eq!(csv.lines().count(), 3);
-    assert!(csv.contains("8,1,4,5,5.000,300,500,3100,3600,0.7500,4.600,0.6900"));
+    assert!(csv.contains("8,1,4,5,5.000,300,500,3100,3600,0.7500,4.5746,0.6862,12.7,12.7"));
     std::fs::remove_file(dir.join("columns.beams.csv")).unwrap();
     std::fs::remove_dir(dir).unwrap();
     key(&mut rt, Key::Delete);
@@ -1273,4 +1273,78 @@ fn named_views_rename_update_delete_and_history() {
     press(&mut rt, "cmd-y");
     assert_eq!(rt.state.editor.plan.project.views.len(), 2);
     assert!(rt.state.editor.plan.project.home_view.is_none());
+}
+
+#[test]
+fn beam_defaults_and_selection_cutbacks_are_independent() {
+    let mut rt = workspace("examples/columns.json");
+    press(&mut rt, "tab-Structure");
+    press(&mut rt, "beam-defaults");
+    assert_eq!(rt.state.ui.first.text, "12.7");
+    press(&mut rt, "flush-ends");
+    press(&mut rt, "apply-form");
+    press(&mut rt, "frame-columns");
+    assert!(
+        rt.state.editor.plan.project.levels[0]
+            .beams
+            .iter()
+            .all(|b| b.cutback_tenths_mm == [0; 2])
+    );
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x - 80., y + 96.);
+    press(&mut rt, "beam-ends");
+    rt.state.ui.first = TextEdit::new("12.7");
+    rt.state.ui.second = TextEdit::new("-25");
+    press(&mut rt, "apply-form");
+    let floor = &rt.state.editor.plan.project.levels[0];
+    let index = rt.state.editor.plan.beam.unwrap();
+    assert_eq!(floor.beams[index].supports, [1, 2]);
+    let span = floor.beams[index].span(floor).unwrap();
+    let [a, b, _, _] = span.footprint();
+    assert!((a[0] + 4.7873).abs() < 1e-6 && (b[0] + 0.175).abs() < 1e-6);
+    assert!((span.cut_length.unwrap() - 4.6123).abs() < 1e-8);
+    assert_eq!(rt.state.beam_cutbacks, [0; 2]);
+    assert_eq!(floor.beams[1].cutback_tenths_mm, [0; 2]);
+    press(&mut rt, "cmd-z");
+    assert_eq!(
+        rt.state.editor.plan.project.levels[0].beams[index].cutback_tenths_mm,
+        [0; 2]
+    );
+}
+
+#[test]
+fn batch_cutbacks_preserve_mixed_ends_and_reject_collapsed_spans_atomically() {
+    let mut rt = workspace("examples/beam-ends.json");
+    let before = rt.state.editor.plan.project.clone();
+    press(&mut rt, "cmd-3");
+    key(&mut rt, Key::Command('a'));
+    press(&mut rt, "only-Beam");
+    press(&mut rt, "beam-ends");
+    assert!(rt.state.ui.first.text.is_empty() && rt.state.ui.second.text.is_empty());
+    for input in ["NaN", "0.01", "4600"] {
+        rt.state.ui.second = TextEdit::new(input);
+        press(&mut rt, "apply-form");
+        assert!(rt.state.ui.form.is_some() && !rt.state.message.is_empty());
+        assert_eq!(rt.state.editor.plan.project, before);
+    }
+    rt.state.ui.second = TextEdit::new("7.5");
+    press(&mut rt, "apply-form");
+    let project = &rt.state.editor.plan.project;
+    let ends = |p: &crate::model::Project| {
+        p.levels[0]
+            .beams
+            .iter()
+            .map(|b| b.cutback_tenths_mm)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ends(project), [[127, 75], [-500, 75]]);
+    let path = std::env::temp_dir().join(format!("civilcad-cutback-{}.json", std::process::id()));
+    project.save(&path).unwrap();
+    let loaded = crate::model::Project::load(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(loaded, *project);
+    press(&mut rt, "cmd-z");
+    assert_eq!(rt.state.editor.plan.project, before);
+    press(&mut rt, "cmd-y");
+    assert_eq!(rt.state.editor.plan.project, loaded);
 }

@@ -37,6 +37,16 @@ def check(path):
             shape = ifcopenshell.geom.create_shape(settings, pad)
             elevations = shape.geometry.verts[2::3]
             assert math.isclose(min(elevations), -0.5) and max(elevations) == 0
+    if path.stem == "beam-ends":
+        expected = {"8": (-4.8 + 0.0127, -0.2 - 0.025), "9": (0.2 - 0.05, 4.8)}
+        for beam in model.by_type("IfcBeam"):
+            left, right = expected.pop(beam.Tag)
+            shape = ifcopenshell.geom.create_shape(settings, beam)
+            x = ifcopenshell.util.shape.get_vertices(shape.geometry)[:, 0]
+            assert math.isclose(min(x), left, abs_tol=1e-6)
+            assert math.isclose(max(x), right, abs_tol=1e-6)
+            assert math.isclose(volumes[beam.id()], (right - left) * 0.15, abs_tol=1e-6)
+        assert not expected
     if path.stem == "frame":
         assert len(model.by_type("IfcRelConnectsElements")) == 14
         # Four 5 m bays meet the 400 mm faces, three 6 m bays the 600 mm faces.

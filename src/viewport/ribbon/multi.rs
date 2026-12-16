@@ -30,6 +30,9 @@ pub(super) fn inspector(v: &Viewport, mut panel: El) -> El {
         groups = groups.child(row.key(format!("category-{category:?}")));
     }
     panel = panel.child(detail("Categories", groups).key("multi-categories"));
+    if count > 0 && selected.iter().all(|i| i.kind == Category::Beam) {
+        panel = panel.child(structure::Ends::Selection.control(v));
+    }
     let mut editable = false;
     for field in Field::ALL {
         let Some(values) = selected
