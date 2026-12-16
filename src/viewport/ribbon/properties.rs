@@ -257,9 +257,21 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
         && v.cut.is_none()
         && v.selected_id().is_some()
     {
-        panel.child(
-            action("Zoom to selection", Viewport::zoom_to_selection).key("zoom-to-selection"),
-        )
+        panel
+            .child(
+                action("Zoom to selection", Viewport::zoom_to_selection).key("zoom-to-selection"),
+            )
+            .child(
+                action(
+                    if v.isolated_id().is_some() {
+                        "End isolation"
+                    } else {
+                        "Isolate selection"
+                    },
+                    Viewport::toggle_element_isolation,
+                )
+                .key("isolate-element"),
+            )
     } else {
         panel
     };

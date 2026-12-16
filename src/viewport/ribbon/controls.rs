@@ -89,11 +89,18 @@ pub(super) fn status_controls(v: &Viewport) -> El {
             .child(
                 picker(
                     "orbit",
-                    ["SE", "SW", "NW", "NE"].map(String::from).to_vec(),
+                    ["SE", "SW", "NW", "NE", "Top", "Bottom"]
+                        .map(String::from)
+                        .to_vec(),
                     v.orientation.preset(),
                     "Custom",
                     |s, i| {
-                        s.orientation = crate::axon::Orientation::corner(i);
+                        s.orientation = match i {
+                            4 => crate::axon::Orientation::TOP,
+                            5 => crate::axon::Orientation::BOTTOM,
+                            _ => crate::axon::Orientation::corner(i),
+                        };
+                        s.cycle = None;
                         s.fit_preview()
                     },
                 )
