@@ -224,6 +224,24 @@ pub(super) fn views(v: &Viewport, mut r: El) -> El {
                     .on_press(move |s: &mut Viewport| s.start_section(side)),
             ),
     ));
+    if v.tool == Tool::Preview && v.direction.is_none() && v.cut.is_none() {
+        let choices = crate::axon::VisualStyle::CHOICES;
+        r = r.child(group(
+            "Visual style",
+            picker(
+                "visual-style",
+                choices
+                    .iter()
+                    .map(|(_, label)| (*label).to_owned())
+                    .collect(),
+                choices
+                    .iter()
+                    .position(|(style, _)| *style == v.visual_style),
+                "Visual style",
+                move |s, i| s.visual_style = choices[i].0,
+            ),
+        ));
+    }
     let project = &v.editor.plan.project;
     if let Some(cut) = v.cut
         && project.section_id(cut).is_none()

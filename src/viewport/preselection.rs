@@ -38,7 +38,7 @@ impl Candidate {
         };
         format!("{name}  ·  {}", floor.title(level))
     }
-    pub fn hint(&self, project: &Project) -> String {
+    pub fn hint(&self, project: &Project, pan: bool) -> String {
         let name = self.label(project);
         if self.count > 1 {
             format!(
@@ -47,7 +47,10 @@ impl Candidate {
                 self.count
             )
         } else {
-            format!("{name}   ·   Click to select   ·   Drag to orbit")
+            format!(
+                "{name}   ·   Click to select   ·   Drag to {}",
+                if pan { "pan" } else { "orbit" }
+            )
         }
     }
 }
