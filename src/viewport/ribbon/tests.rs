@@ -898,3 +898,111 @@ fn hover_cycle_resets_after_motion_and_does_not_steal_tab_in_plan() {
     key(&mut rt, Key::Tab);
     assert!(rt.state.cycle.is_none());
 }
+
+fn modified_pick(rt: &mut Runtime<Viewport>, xyz: [f32; 3], mods: rune::Mods) {
+    rt.physical_input(rune::PhysicalInput::Modifiers(mods));
+    click_model(rt, xyz);
+    rt.physical_input(rune::PhysicalInput::Modifiers(Default::default()));
+}
+
+#[test]
+fn multi_select_add_remove_reselect_and_edit_in_one_step() {
+    let mut rt = workspace("examples/footings.json");
+    press(&mut rt, "cmd-3");
+    let before = rt.state.editor.plan.project.clone();
+    click_model(&mut rt, [-5., -3., 1.8]);
+    let add = rune::Mods {
+        ctrl: true,
+        ..Default::default()
+    };
+    modified_pick(&mut rt, [0., -3., 1.8], add);
+    assert_eq!(rt.state.multi, selection::Ids::from([1, 2]));
+    modified_pick(&mut rt, [0., -3., 1.8], add);
+    assert_eq!(rt.state.multi.len(), 2);
+    modified_pick(
+        &mut rt,
+        [-2.5, -3., 3.6],
+        rune::Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(rt.state.multi.len(), 3);
+    press(&mut rt, "only-Column");
+    assert_eq!(rt.state.multi, selection::Ids::from([1, 2]));
+    assert!(rt.find("adjust-Height-100").is_none());
+    modified_pick(
+        &mut rt,
+        [0., -3., 1.8],
+        rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(rt.state.selected_id(), Some(1));
+    rt.key(KeyEvent {
+        key: Key::Left,
+        mods: add,
+    });
+    rt.frame(0.02);
+    assert_eq!(rt.state.multi.len(), 2);
+    assert!(rt.state.editor.plan.project == before);
+    press(&mut rt, "adjust-Width-50");
+    let l = &rt.state.editor.plan.project.levels[0];
+    assert_eq!(
+        [l.columns[0].width, l.columns[1].width, l.columns[2].width],
+        [450, 450, 400]
+    );
+    assert!(rt.state.editor.plan.project.valid());
+    press(&mut rt, "cmd-z");
+    assert!(rt.state.editor.plan.project == before);
+    assert!(rt.state.multi.is_empty());
+    assert!(rt.find("properties").is_none());
+}
+
+#[test]
+fn multi_select_box_filter_and_delete_retains_detached_footings() {
+    let mut rt = workspace("examples/footings.json");
+    press(&mut rt, "cmd-3");
+    let before = rt.state.editor.plan.project.clone();
+    let (x, y) = rt.find("drawing").unwrap();
+    rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods {
+        ctrl: true,
+        ..Default::default()
+    }));
+    rt.pointer_down(x - 590., y - 295.);
+    rt.pointer_move(x + 590., y + 295.);
+    rt.frame(0.02);
+    rt.pointer_up(x + 590., y + 295.);
+    rt.physical_input(rune::PhysicalInput::Modifiers(Default::default()));
+    rt.frame(0.02);
+    assert_eq!(rt.state.multi.len(), 19);
+    assert_eq!(rt.state.orientation.preset(), Some(0));
+    press(&mut rt, "omit-Beam");
+    assert_eq!(rt.state.multi.len(), 12);
+    press(&mut rt, "only-Column");
+    assert_eq!(rt.state.multi.len(), 6);
+    press(&mut rt, "delete-selection");
+    let l = &rt.state.editor.plan.project.levels[0];
+    assert!(l.columns.is_empty() && l.beams.is_empty());
+    assert_eq!(l.footings.len(), 6);
+    assert!(l.footings.iter().all(|f| f.host.is_none()));
+    press(&mut rt, "cmd-z");
+    assert!(rt.state.editor.plan.project == before);
+}
+
+#[test]
+fn multi_select_invalid_resize_keeps_every_member_and_history_unchanged() {
+    let mut rt = workspace("examples/columns.json");
+    rt.state.editor.plan.project.levels[0].columns[0].width = 2000;
+    press(&mut rt, "cmd-3");
+    key(&mut rt, Key::Command('a'));
+    assert_eq!(rt.state.multi.len(), 6);
+    let before = rt.state.editor.plan.project.clone();
+    press(&mut rt, "adjust-Width-50");
+    assert!(rt.state.message.contains("No changes"));
+    assert!(rt.state.editor.plan.project == before);
+    key(&mut rt, Key::Escape);
+    assert!(rt.state.multi.is_empty());
+    assert!(rt.state.tool == Tool::Preview);
+}

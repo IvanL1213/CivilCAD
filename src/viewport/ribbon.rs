@@ -7,6 +7,7 @@ mod controls;
 use controls::*;
 mod footings;
 mod icons;
+mod multi;
 mod project;
 mod properties;
 mod review;
@@ -170,7 +171,11 @@ fn cmd(v: &Viewport, key: &'static str, label: &'static str) -> El {
         || column_action
         || v.selected_pad()
             .is_some_and(|f| key == "c" || key == "m" && f.host.is_none())
-        || key == "delete" && (v.editor.plan.beam.is_some() || v.editor.plan.footing.is_some()))
+        || key == "delete"
+            && (!v.multi.is_empty()
+                || v.slab_selected
+                || v.editor.plan.beam.is_some()
+                || v.editor.plan.footing.is_some()))
         && match key {
             "section" => v.cut.is_some(),
             "sections" => !v.editor.plan.project.sections.is_empty(),
@@ -514,7 +519,10 @@ fn interactive(canvas: El) -> El {
                         if middle {
                             v.begin_orbit()
                         } else {
-                            v.drag = Some(Navigation::PendingPick(at))
+                            v.drag = Some(Navigation::PendingPick(
+                                at,
+                                selection::Mode::from_mods(d.press_mods()),
+                            ))
                         }
                     } else if v.space_held || middle {
                         v.cycle = None;
@@ -528,9 +536,14 @@ fn interactive(canvas: El) -> El {
                 Phase::Move | Phase::Up => {
                     v.navigate(d.dx, d.dy);
                     if d.phase == Phase::Up {
-                        if let Some(Navigation::PendingPick(start)) = v.drag {
+                        if let Some(Navigation::PendingPick(start, mode)) = v.drag {
                             tx.instant();
-                            v.pick_3d(start);
+                            v.pick_3d(start, mode);
+                        } else if let Some(Navigation::BoxPick(a, b, mode)) = v.drag {
+                            tx.instant();
+                            let local = |p| (p - v.camera.origin(v.bounds.get())) / v.camera.scale;
+                            let ids = v.projection().boxed(local(a), local(b));
+                            v.combine_selection(mode, ids);
                         }
                         v.drag = None
                     }
@@ -696,6 +709,16 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
         workspace = workspace.child(sidebar)
     }
     let path = v.path.display().to_string();
+    let count = if v.tool == Tool::Preview {
+        v.selected_ids().len()
+    } else {
+        0
+    };
+    let coords = if count > 0 {
+        format!("{count} selected")
+    } else {
+        coords
+    };
     let footer = line()
         .h(FOOTER)
         .px(12.)

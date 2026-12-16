@@ -1,7 +1,5 @@
 # CivilCAD
 
-[Revit 2027 workflow coverage and verification](REVIT-2027.md)
-
 ## Run the desktop app
 
 Install Rust with [rustup](https://rustup.rs/). On Ubuntu, install the graphics development libraries before building.

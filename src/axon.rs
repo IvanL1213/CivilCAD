@@ -185,29 +185,46 @@ fn solids(building: &Project, view: View) -> Vec<Solid> {
 }
 
 pub fn model_center(building: &Project, only: Option<usize>) -> [f32; 3] {
+    center(building, only, |_| true)
+}
+pub fn set_center(building: &Project, ids: &std::collections::BTreeSet<u64>) -> [f32; 3] {
+    center(building, None, |id| ids.contains(&id))
+}
+fn center(building: &Project, only: Option<usize>, include: impl Fn(u64) -> bool) -> [f32; 3] {
     let mut lo = glam::Vec3::splat(f32::INFINITY);
     let mut hi = -lo;
-    for (_, _, vertices) in solids(
+    for (_, id, vertices) in solids(
         building,
         View {
             only,
             ..View::default()
         },
     ) {
+        if !include(id) {
+            continue;
+        }
         for v in vertices {
             lo = lo.min(v.into());
             hi = hi.max(v.into());
         }
     }
-    if !lo.is_finite() {
-        return [0.; 3];
-    }
     for (i, l) in building.levels.iter().enumerate() {
         if only.is_none_or(|level| level == i)
             && let Some(s) = &l.slab
+            && include(s.id)
         {
+            for room in crate::rooms::detect(&l.walls) {
+                for [x, y] in room.rings.into_iter().flatten() {
+                    let p = glam::Vec3::new(x as f32 / 10., y as f32 / 10., l.metres());
+                    lo = lo.min(p);
+                    hi = hi.max(p);
+                }
+            }
             lo.z = lo.z.min(l.metres() - s.thickness_mm as f32 / 1000.);
         }
+    }
+    if !hi.is_finite() {
+        return [0.; 3];
     }
     ((lo + hi) * 0.5).to_array()
 }

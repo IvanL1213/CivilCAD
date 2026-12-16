@@ -113,6 +113,9 @@ pub(super) fn status_controls(v: &Viewport) -> El {
                 "Show only the current level",
                 |s| {
                     s.isolate_floor = !s.isolate_floor;
+                    if s.isolate_floor && !s.multi.is_empty() {
+                        s.set_selection(s.multi.clone());
+                    }
                     s.fit_preview()
                 },
             ));

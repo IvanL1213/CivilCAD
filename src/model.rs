@@ -1091,10 +1091,17 @@ impl Project {
             }
             _ => return Err(invalid()),
         };
+        if !project.valid() {
+            return Err(invalid());
+        }
+        Ok(project)
+    }
+    pub fn valid(&self) -> bool {
+        let project = self;
         let mut ids = std::collections::HashSet::new();
         let mut unique = |id| id > 0 && id < project.next_id && ids.insert(id);
         let mut positions = std::collections::HashSet::new();
-        if !project.valid_materials()
+        !(!project.valid_materials()
             || !project.wall_types.iter().enumerate().all(|(i, t)| {
                 t.valid_layers(project.materials.len())
                     && (50..=1000).contains(&t.width)
@@ -1156,11 +1163,7 @@ impl Project {
                     && l.walls
                         .iter()
                         .all(|w| !w.to_next || project.gap(i) == Some(w.height as i32))
-            })
-        {
-            return Err(invalid());
-        }
-        Ok(project)
+            }))
     }
     pub fn load(path: &Path) -> io::Result<Self> {
         Self::decode(&fs::read(path)?)

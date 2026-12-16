@@ -8,6 +8,7 @@ use std::{cell::Cell, rc::Rc};
 
 mod footings;
 mod preselection;
+mod selection;
 mod structure;
 mod underlay;
 use structure::Placement;
@@ -71,7 +72,8 @@ enum Tool {
 }
 #[derive(Clone, Copy)]
 enum Navigation {
-    PendingPick(Point),
+    PendingPick(Point, selection::Mode),
+    BoxPick(Point, Point, selection::Mode),
     Pan(Point),
     Orbit {
         start: crate::axon::Orientation,
@@ -90,6 +92,8 @@ pub struct Viewport {
     isolate_floor: bool,
     visual_style: crate::axon::VisualStyle,
     isolate_element: bool,
+    multi: selection::Ids,
+    previous: selection::Ids,
     slab_selected: bool,
     pub direction: Option<Direction>,
     pub cut: Option<Section>,
@@ -178,6 +182,8 @@ impl Viewport {
             isolate_floor: false,
             visual_style: Default::default(),
             isolate_element: false,
+            multi: Default::default(),
+            previous: Default::default(),
             slab_selected: false,
             direction: None,
             cut: None,
@@ -392,6 +398,13 @@ impl Viewport {
     fn clear_3d_selection(&mut self) {
         let was_isolated = self.isolate_element;
         self.isolate_element = false;
+        if self.tool == Tool::Preview {
+            let ids = self.selected_ids();
+            if !ids.is_empty() {
+                self.previous = ids;
+            }
+        }
+        self.multi.clear();
         self.cycle = None;
         self.slab_selected = false;
         self.orbit_target = None;
@@ -404,22 +417,20 @@ impl Viewport {
             self.fit_preview();
         }
     }
-    fn pick_3d(&mut self, at: Point) {
+    fn pick_3d(&mut self, at: Point, mode: selection::Mode) {
         let hit = self.candidate_3d(&self.projection(), at, 0).map(|c| c.hit);
-        if hit.is_some_and(|(_, id)| self.isolated_id() == Some(id)) {
-            return;
-        }
-        self.clear_3d_selection();
-        if let Some((level, id)) = hit {
-            let p = &mut self.editor.plan;
-            p.level = level;
-            let l = &p.project.levels[level];
-            self.slab_selected = l.slab.as_ref().is_some_and(|s| s.id == id);
-            p.column = l.columns.iter().position(|c| c.id == id);
-            p.beam = l.beams.iter().position(|b| b.id == id);
-            p.footing = l.footings.iter().position(|f| f.id == id);
-            p.selected = l.walls.iter().position(|w| w.id == id);
-        }
+        self.combine_selection(mode, hit.into_iter().map(|(_, id)| id).collect());
+        self.cycle = None;
+    }
+    fn select_instance(&mut self, level: usize, id: u64) {
+        let p = &mut self.editor.plan;
+        p.level = level;
+        let l = &p.project.levels[level];
+        self.slab_selected = l.slab.as_ref().is_some_and(|s| s.id == id);
+        p.column = l.columns.iter().position(|c| c.id == id);
+        p.beam = l.beams.iter().position(|b| b.id == id);
+        p.footing = l.footings.iter().position(|f| f.id == id);
+        p.selected = l.walls.iter().position(|w| w.id == id);
     }
     fn zoom_to_selection(&mut self) {
         if self.tool != Tool::Preview || self.direction.is_some() || self.cut.is_some() {
@@ -465,24 +476,9 @@ impl Viewport {
         let view = self.axon_view();
         let pivot = crate::axon::selection_center(&self.editor.plan)
             .or_else(|| {
-                if !self.slab_selected {
-                    return None;
-                }
-                let p = &self.editor.plan;
-                let l = &p.project.levels[p.level];
-                let slab = l.slab.as_ref()?;
-                let mut lo = Point::splat(f32::INFINITY);
-                let mut hi = -lo;
-                for room in self.rooms().iter() {
-                    for xy in room.rings.iter().flatten() {
-                        let pt = Point::from(xy.map(|v| v as f32 / 10.));
-                        lo = lo.min(pt);
-                        hi = hi.max(pt);
-                    }
-                }
-                let c = (lo + hi) * 0.5;
-                c.is_finite()
-                    .then_some([c.x, c.y, l.metres() - slab.thickness_mm as f32 / 2000.])
+                (!self.multi.is_empty() || self.slab_selected).then(|| {
+                    crate::axon::set_center(&self.editor.plan.project, &self.selected_ids())
+                })
             })
             .map(|c| (self.editor.plan.level, c))
             .or(self.orbit_target)
@@ -496,11 +492,20 @@ impl Viewport {
         });
     }
     fn navigate(&mut self, dx: f32, dy: f32) {
-        if matches!(self.drag, Some(Navigation::PendingPick(_))) && dx.hypot(dy) > PICK_RADIUS {
-            self.begin_orbit();
+        if let Some(Navigation::PendingPick(start, mode)) = self.drag
+            && dx.hypot(dy) > PICK_RADIUS
+        {
+            if matches!(mode, selection::Mode::Replace) {
+                self.begin_orbit();
+            } else {
+                self.drag = Some(Navigation::BoxPick(start, start, mode));
+            }
         }
         match self.drag {
-            Some(Navigation::PendingPick(_)) => {}
+            Some(Navigation::PendingPick(..)) => {}
+            Some(Navigation::BoxPick(start, _, mode)) => {
+                self.drag = Some(Navigation::BoxPick(start, start + point(dx, dy), mode))
+            }
             Some(Navigation::Pan(start)) => self.camera.offset = start + point(dx, dy),
             Some(Navigation::Orbit {
                 start,
@@ -914,6 +919,20 @@ impl Viewport {
         }
     }
     pub fn command(&mut self, key: &str) {
+        if !self.multi.is_empty() {
+            match key {
+                "escape" => {
+                    self.drag = None;
+                    self.clear_3d_selection();
+                    return;
+                }
+                "delete" | "backspace" => {
+                    self.delete_selection();
+                    return;
+                }
+                _ => {}
+            }
+        }
         if self.tool == Tool::Preview && self.selected_id().is_some() {
             if self.slab_selected && matches!(key, "delete" | "backspace") {
                 self.editor.edit(|p| p.project.levels[p.level].slab = None);
@@ -1448,8 +1467,10 @@ impl Viewport {
             c.hint(&self.editor.plan.project, self.orientation.is_bottom())
         } else if building.is_some() && self.orientation.is_bottom() {
             "Bottom view   ·   Click to select   ·   Drag to pan".into()
-        } else if self.tool == Tool::Preview && self.selected_id().is_some() {
-            "Drag to orbit selection   ·   Esc to deselect".into()
+        } else if self.tool == Tool::Preview
+            && (!self.multi.is_empty() || self.selected_id().is_some())
+        {
+            "Ctrl / ⌘ to add   ·   Shift to remove   ·   Esc to deselect".into()
         } else if let Tool::PadBatch { grids } = self.tool {
             match self.pad_points() {
                 Ok(points) => format!(
@@ -1584,9 +1605,38 @@ impl Viewport {
                     camera.origin(area),
                     camera.scale,
                     level,
-                    (self.selected_id(), hover.as_ref().map(|c| c.hit.1)),
+                    &self.selected_ids(),
+                    hover.as_ref().map(|c| c.hit.1),
                     self.visual_style,
                 );
+                if let Some(Navigation::BoxPick(start, end, mode)) = self.drag {
+                    let a = start.min(end);
+                    let b = start.max(end);
+                    let path = rune::shape::Path::new().polygon([
+                        a.to_array(),
+                        [b.x, a.y],
+                        b.to_array(),
+                        [a.x, b.y],
+                    ]);
+                    window.path(path.clone(), Some(3.), rgb(0x090909));
+                    window.path(path, Some(1.5), rgb(0xffffff));
+                    let action = if matches!(mode, selection::Mode::Add) {
+                        "Add"
+                    } else {
+                        "Remove"
+                    };
+                    let kind = if start.x <= end.x {
+                        "inside"
+                    } else {
+                        "crossing"
+                    };
+                    window.label(
+                        format!("{action} · {kind}"),
+                        a + point(5., 5.),
+                        12.,
+                        rgb(0xffffff),
+                    );
+                }
                 if let (Some(c), Some(at)) = (hover, cursor) {
                     let label = c.label(&self.editor.plan.project);
                     let w = Drawing::label_width(&label, 12.) + 16.;
