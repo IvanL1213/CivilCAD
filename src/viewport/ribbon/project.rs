@@ -211,21 +211,38 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
 pub(super) fn views(v: &Viewport, r: El) -> El {
     let mut r = named::tools(v, r);
     if let Some(section) = v.section_box {
+        let angle = v.member_angle();
+        let mut options = ["X limits", "Y limits", "Z limits", "Rotate…"]
+            .map(String::from)
+            .to_vec();
+        if angle.is_some() {
+            options.push("Align and fit to selection".into());
+        }
+        if section.angle != 0. {
+            options.push("Reset rotation".into());
+        }
         r = r.child(group(
             "Section box",
             picker(
                 "box-limits",
-                ["X limits", "Y limits", "Z limits"]
-                    .map(String::from)
-                    .to_vec(),
+                options,
                 None,
-                "Edit limits",
-                move |s, i| {
-                    Form::BoxLimits(i).open(
+                &format!("Edit · {:.1}°", section.angle),
+                move |s, i| match i {
+                    0..=2 => Form::BoxLimits(i).open(
                         s,
                         &format!("{:.3}", section.min[i]),
                         &format!("{:.3}", section.max[i]),
-                    );
+                    ),
+                    3 => Form::BoxAngle.open(s, &section.angle.to_string(), ""),
+                    4 if let Some(angle) = angle => s.fit_box_at(angle),
+                    _ => {
+                        if let Some(reset) = section.rotated(0.) {
+                            s.apply_box(reset);
+                        } else {
+                            s.message = "Rotated box exceeds project limits".into();
+                        }
+                    }
                 },
             ),
         ));

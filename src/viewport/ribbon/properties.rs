@@ -4,6 +4,7 @@ use crate::{compound::Layer, model::Property, rooms::Tag};
 pub(super) enum Form {
     BeamEnds(structure::Ends),
     BoxLimits(usize),
+    BoxAngle,
     NamedView(Option<u64>),
     Level,
     Type(usize, Option<usize>),
@@ -38,6 +39,14 @@ impl Form {
         let p = &v.editor.plan;
         let project = &p.project;
         match self {
+            Self::BoxAngle => {
+                let angle = a.parse::<f32>().map_err(|_| "Enter an angle in degrees")?;
+                let section = v
+                    .section_box
+                    .and_then(|s| s.rotated(angle))
+                    .ok_or("Invalid angle or box outside the supported range")?;
+                v.apply_box(section);
+            }
             Self::BoxLimits(axis) => {
                 let mut section = v.section_box.ok_or("Section box is closed")?;
                 let parse = |value: &str| {
@@ -51,10 +60,7 @@ impl Form {
                 if !section.valid() {
                     return Err("Use increasing limits between −20000 and 20000 m");
                 }
-                v.section_box = Some(section);
-                v.cycle = None;
-                v.finish_box();
-                v.fit_preview();
+                v.apply_box(section);
             }
             Self::BeamEnds(target) => target.apply(v, [&a, &b])?,
             Self::NamedView(id) => v.save_named(id, a)?,
@@ -115,7 +121,7 @@ impl Form {
             }
         }
         v.ui.form = None;
-        if !matches!(self, Self::BoxLimits(_)) {
+        if !matches!(self, Self::BoxLimits(_) | Self::BoxAngle) {
             v.message.clear();
         }
         Ok(())
@@ -150,6 +156,7 @@ impl Form {
             cutback_title = format!("{scope} · cutback in mm   + gap   − extend");
         }
         let (title, first, second) = match self {
+            Self::BoxAngle => ("Section box · rotation about Z", "Degrees", None),
             Self::BoxLimits(axis) => {
                 labels = ["Minimum".into(), "Maximum".into()];
                 (

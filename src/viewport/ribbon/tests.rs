@@ -1449,3 +1449,106 @@ fn numeric_section_box_limits_in_top_view_validate_and_discard_clipped_selection
     assert_eq!(rt.state.projection().all_ids(), selection::Ids::from([1]));
     assert_eq!(rt.state.editor.plan.project.views[2].section_box, initial);
 }
+
+#[test]
+fn rotated_box_clips_two_beams_and_aligns_to_selected_member() {
+    let mut rt = workspace("examples/angled-box.json");
+    press(&mut rt, "tab-View");
+    press(&mut rt, "home-view");
+    pick(&mut rt, "orbit", 4);
+    let v = &rt.state;
+    let proj = v.projection();
+    let hit = |x, y| proj.hits(v.orientation.screen([x, y, 3.]), 0.);
+    assert_eq!(hit(1.44, 1.08), vec![(0, 5)]);
+    assert!(hit(1.68, 1.26).is_empty());
+    assert_eq!(hit(-0.42, 0.56), vec![(0, 6)]);
+    assert!(hit(-0.54, 0.72).is_empty());
+    click_model(&mut rt, [-0.42, 0.56, 2.85]);
+    assert_eq!(rt.state.selected_id(), Some(6));
+    pick(&mut rt, "box-limits", 4);
+    let aligned = rt.state.section_box.unwrap();
+    assert!((aligned.angle + 53.1301).abs() < 0.001);
+    assert!((aligned.max[1] - aligned.min[1] - 0.5).abs() < 0.001);
+    assert!(aligned.max[0] - aligned.min[0] > 9.);
+    assert_eq!(
+        rt.state.projection().all_ids(),
+        selection::Ids::from([6, 3, 4])
+    );
+    assert!(rt.state.box_handles);
+}
+
+#[test]
+fn rotated_box_tracks_wall_and_round_trips_angle_without_moving_centre() {
+    let mut rt = workspace("examples/slab.json");
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x - 160., y - 150.);
+    assert_eq!(rt.state.selected_id(), Some(2));
+    press(&mut rt, "selection-box");
+    press(&mut rt, "tab-View");
+    pick(&mut rt, "box-limits", 4);
+    let aligned = rt.state.section_box.unwrap();
+    assert!((aligned.angle - 37.23483).abs() < 0.001);
+    assert!((aligned.max[1] - aligned.min[1] - 0.4).abs() < 0.001);
+    pick(&mut rt, "box-limits", 3);
+    rt.state.ui.first = TextEdit::new("NaN");
+    press(&mut rt, "apply-form");
+    assert!(rt.state.ui.form.is_some());
+    assert_eq!(rt.state.section_box, Some(aligned));
+    rt.state.ui.first = TextEdit::new("-315");
+    press(&mut rt, "apply-form");
+    let turn = rt.state.section_box.unwrap();
+    assert_eq!(turn.angle, 45.);
+    for i in 0..3 {
+        assert!((aligned.center()[i] - turn.center()[i]).abs() < 1e-5);
+        assert!((aligned.max[i] - aligned.min[i] - turn.max[i] + turn.min[i]).abs() < 1e-5);
+    }
+    press(&mut rt, "save-view");
+    press(&mut rt, "first");
+    key(&mut rt, Key::Text("Diagonal".into()));
+    key(&mut rt, Key::Enter);
+    let path = std::env::temp_dir().join(format!("cc-rotation-{}.json", std::process::id()));
+    rt.state.editor.plan.project.save(&path).unwrap();
+    let mut rt = workspace(path.to_str().unwrap());
+    std::fs::remove_file(path).unwrap();
+    press(&mut rt, "tab-View");
+    pick(&mut rt, "named-views", 0);
+    assert_eq!(rt.state.section_box, Some(turn));
+    pick(&mut rt, "box-limits", 4);
+    assert_eq!(rt.state.section_box.unwrap().angle, 0.);
+}
+
+#[test]
+fn rotate_and_resize_box_handles_follow_local_axes_above_and_below() {
+    for preset in [4, 5] {
+        let mut rt = workspace("examples/views.json");
+        press(&mut rt, "tab-View");
+        pick(&mut rt, "named-views", 2);
+        pick(&mut rt, "orbit", preset);
+        press(&mut rt, "box-handles");
+        let v = &rt.state;
+        let original = v.section_box.unwrap();
+        let (x, y) = rt.find("drawing").unwrap();
+        let center = point(x, y)
+            + v.camera.offset
+            + v.orientation.screen(original.center()) * v.camera.scale;
+        let x_axis = v.orientation.screen([1., 0., 0.]) * v.camera.scale;
+        let y_axis = v.orientation.screen([0., 1., 0.]) * v.camera.scale;
+        let start = center + x_axis + x_axis.normalize() * 30.;
+        let end = center + y_axis + y_axis.normalize() * 30.;
+        let drag = |rt: &mut Runtime<Viewport>, a: Point, b: Point| {
+            rt.pointer_move(a.x, a.y);
+            rt.pointer_down(a.x, a.y);
+            rt.pointer_move(b.x, b.y);
+            rt.pointer_up(b.x, b.y);
+            rt.frame(0.02);
+        };
+        drag(&mut rt, start, end);
+        let rotated = rt.state.section_box.unwrap();
+        assert!((rotated.angle - 90.).abs() < 0.001, "{rotated:?}");
+        drag(&mut rt, center + y_axis, center + y_axis * 0.75);
+        let resized = rt.state.section_box.unwrap();
+        assert!((resized.max[0] - rotated.max[0] + 0.25).abs() < 0.001);
+        assert_eq!(resized.min, rotated.min);
+        assert_eq!(rt.state.orientation.preset(), Some(preset));
+    }
+}

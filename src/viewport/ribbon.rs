@@ -541,7 +541,10 @@ fn interactive(canvas: El) -> El {
                 Phase::Move | Phase::Up => {
                     v.navigate(d.dx, d.dy);
                     if d.phase == Phase::Up {
-                        if matches!(v.drag, Some(Navigation::ResizeBox(..))) {
+                        if matches!(
+                            v.drag,
+                            Some(Navigation::ResizeBox(..) | Navigation::RotateBox(..))
+                        ) {
                             v.finish_box();
                         } else if let Some(Navigation::PendingPick(start, mode)) = v.drag {
                             tx.instant();
@@ -702,7 +705,16 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
         format!("{}   {}", l.title(p.level), l.label())
     };
     let hint = match v.ui.form {
-        Some(Form::BeamEnds(_) | Form::BoxLimits(_)) if !v.message.is_empty() => v.message.clone(),
+        Some(Form::BeamEnds(_) | Form::BoxLimits(_) | Form::BoxAngle) if !v.message.is_empty() => {
+            v.message.clone()
+        }
+        Some(Form::BoxAngle) => {
+            "Counterclockwise from project X · Enter 0 to reset · Esc to cancel".into()
+        }
+        Some(Form::BoxLimits(0 | 1)) if v.section_box.is_some_and(|b| b.angle != 0.) => format!(
+            "Box axes at {:.2}° from project X · Distances from project origin · Rounded to 1 mm",
+            v.section_box.unwrap().angle
+        ),
         Some(Form::BoxLimits(_)) => {
             "World coordinates in metres · Rounded to 1 mm · Esc to cancel".into()
         }

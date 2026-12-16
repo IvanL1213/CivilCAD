@@ -37,6 +37,15 @@ def check(path):
             shape = ifcopenshell.geom.create_shape(settings, pad)
             elevations = shape.geometry.verts[2::3]
             assert math.isclose(min(elevations), -0.5) and max(elevations) == 0
+    if path.stem == "angled-box":
+        # The saved box shows just the crossing. The exchange model must
+        # include both 10 m spans cut at the support faces and all columns.
+        assert len(model.by_type("IfcColumn")) == 4
+        expected = {"5": 10 - 0.4 / 0.8, "6": 10 - 0.4 / 0.6}
+        for beam in model.by_type("IfcBeam"):
+            length = expected.pop(beam.Tag)
+            assert math.isclose(volumes[beam.id()], length * 0.3 * 0.5, abs_tol=1e-5)
+        assert not expected
     if path.stem == "beam-ends":
         expected = {"8": (-4.8 + 0.0127, -0.2 - 0.025), "9": (0.2 - 0.05, 4.8)}
         for beam in model.by_type("IfcBeam"):

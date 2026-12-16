@@ -75,6 +75,7 @@ enum Tool {
 #[derive(Clone, Copy)]
 enum Navigation {
     ResizeBox(crate::axon::SectionBox, usize, Point),
+    RotateBox(crate::axon::SectionBox, Point),
     PendingPick(Point, selection::Mode),
     BoxPick(Point, Point, selection::Mode),
     Pan(Point),
@@ -501,6 +502,9 @@ impl Viewport {
             }
         }
         match self.drag {
+            Some(Navigation::RotateBox(section, start)) => {
+                self.rotate_box(section, start, point(dx, dy))
+            }
             Some(Navigation::ResizeBox(section, i, axis)) => {
                 self.resize_box(section, i, axis, point(dx, dy))
             }
