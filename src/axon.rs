@@ -276,7 +276,7 @@ pub fn extents(building: &Project, view: View) -> Option<([f32; 2], [f32; 2])> {
 }
 
 mod projection;
-pub use projection::Projection;
+pub use projection::{Projection, VisualStyle};
 
 #[cfg(test)]
 fn pick(building: &Project, view: View, at: Point) -> Option<(usize, u64)> {
