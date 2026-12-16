@@ -1,5 +1,7 @@
 //! Horizontal beams reference their supports by persistent column ID.
+use crate::columns::Column;
 use crate::model::{Level, Project, Wall};
+use glam::DVec2;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
@@ -13,12 +15,26 @@ pub struct Beam {
 
 pub struct Span {
     pub axis: Wall,
+    corners: [[f32; 2]; 4],
+    pub cut_length: Option<f64>,
     pub top: u16,
     pub depth: u16,
 }
 impl Span {
     pub fn footprint(&self) -> [[f32; 2]; 4] {
-        self.axis.footprint(0., self.axis.length())
+        self.corners
+    }
+    pub fn cut_volume(&self) -> Option<f64> {
+        self.cut_length
+            .map(|m| m * f64::from(self.axis.width) * f64::from(self.depth) / 1e6)
+    }
+    pub fn contains(&self, grid: [f32; 2], pad: f32) -> bool {
+        let point = glam::Vec2::from_array(grid);
+        let corners = self.corners.map(|p| glam::Vec2::from_array(p) * 10.);
+        corners
+            .iter()
+            .zip(corners.iter().cycle().skip(1))
+            .all(|(&a, &b)| (b - a).perp_dot(point - a) >= -pad * (b - a).length())
     }
     pub fn heights(&self) -> [f32; 2] {
         [
@@ -29,6 +45,38 @@ impl Span {
     pub fn volume(&self) -> f64 {
         f64::from(self.axis.length()) * f64::from(self.axis.width) * f64::from(self.depth) / 1e6
     }
+}
+
+// The location line remains anchored to the centres. Intersect each long
+// edge with the support face crossed by that line. Work in metres in f64
+// until emitting vertices, including for unequal and skew supports.
+fn joined(a: Column, b: Column, width: u16) -> Option<([[f32; 2]; 4], f64)> {
+    let center = |c: Column| DVec2::from_array(c.center.map(f64::from)) / 10.;
+    let delta = center(b) - center(a);
+    let dir = delta.normalize();
+    let half = dir.perp() * (f64::from(width) / 2000.);
+    let end = |c: Column, travel: DVec2| {
+        let extent = DVec2::new(c.width.into(), c.depth.into()) / 2000.;
+        let distance = extent / travel.abs();
+        let k = usize::from(distance.y < distance.x);
+        let face = center(c)[k] + travel[k].signum() * extent[k];
+        let hit = |side: DVec2| {
+            let pt = center(c) + side;
+            pt + travel * ((face - pt[k]) / travel[k])
+        };
+        (hit(-half), hit(half), distance[k])
+    };
+    let (al, ar, start) = end(a, dir);
+    let (bl, br, finish) = end(b, -dir);
+    // Touching supports or crossed end cuts cannot form a solid. Keep the
+    // original editable member and surface the conflict in model review.
+    if (bl - al).dot(dir) < 0.0005 || (br - ar).dot(dir) < 0.0005 {
+        return None;
+    }
+    Some((
+        [al, bl, br, ar].map(|v| v.as_vec2().to_array()),
+        delta.length() - start - finish,
+    ))
 }
 
 impl Beam {
@@ -55,7 +103,13 @@ impl Beam {
         }
         let mut axis = Wall::between(a.center, b.center)?;
         axis.width = self.width;
+        let (corners, cut_length) = match joined(*a, *b, self.width) {
+            Some((points, m)) => (points, Some(m)),
+            None => (axis.footprint(0., axis.length()), None),
+        };
         Some(Span {
+            corners,
+            cut_length,
             axis,
             top,
             depth: self.depth,
@@ -92,14 +146,14 @@ impl Level {
 impl Project {
     pub fn beam_schedule(&self) -> String {
         let mut out = String::from(
-            "BeamID,Level,StartColumnID,EndColumnID,Span_m,Width_mm,Depth_mm,Bottom_mm,Top_mm,GrossVolume_m3\n",
+            "BeamID,Level,StartColumnID,EndColumnID,Span_m,Width_mm,Depth_mm,Bottom_mm,Top_mm,GrossVolume_m3,CutLength_m,CutVolume_m3\n",
         );
         for (i, l, suffix) in self.schedule_levels(&mut out) {
             for (b, span) in l.spans() {
                 let top = l.elevation_mm + i32::from(span.top);
                 writeln!(
                     out,
-                    "{},{},{},{},{:.3},{},{},{},{},{:.4}{}",
+                    "{},{},{},{},{:.3},{},{},{},{},{:.4},{},{}{}",
                     b.id,
                     i + 1,
                     b.supports[0],
@@ -110,11 +164,70 @@ impl Project {
                     top - i32::from(b.depth),
                     top,
                     span.volume(),
+                    span.cut_length
+                        .map(|m| format!("{m:.3}"))
+                        .unwrap_or_default(),
+                    span.cut_volume()
+                        .map(|v| format!("{v:.4}"))
+                        .unwrap_or_default(),
                     suffix
                 )
                 .unwrap();
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skew_cuts_follow_different_faces_and_reversed_supports() {
+        let mut project = Project::load("examples/frame.json".as_ref()).unwrap();
+        let l = &mut project.levels[0];
+        l.columns[0].center = [-40, -40];
+        l.columns[1].center = [0, 0];
+        l.columns[1].width = 600;
+        l.columns[1].depth = 400;
+        let s = Beam::new(1, 2).span(l).unwrap();
+        let reversed = Beam::new(2, 1).span(l).unwrap();
+        let [a, b, c, d] = s.footprint();
+        assert_eq!(reversed.footprint(), [c, d, a, b]);
+        assert_eq!([a[0], d[0]], [-3.8; 2]);
+        assert_eq!([b[1], c[1]], [-0.2; 2]);
+        assert!(s.contains([-20., -20.], 0.));
+        assert!(!s.contains([-39., -39.], 0.));
+        assert!(!s.contains([0., 0.], 0.));
+        let area: f64 = s
+            .footprint()
+            .windows(2)
+            .map(|p| {
+                let u = DVec2::from(p[0].map(f64::from)) - DVec2::from(a.map(f64::from));
+                let v = DVec2::from(p[1].map(f64::from)) - DVec2::from(a.map(f64::from));
+                u.perp_dot(v) / 2.
+            })
+            .sum();
+        assert!((area * 0.5 - s.cut_volume().unwrap()).abs() < 1e-6);
+        assert!((s.cut_length.unwrap() - 3.6 * std::f64::consts::SQRT_2).abs() < 1e-10);
+    }
+
+    #[test]
+    fn touching_supports_report_conflict_until_moved() {
+        let mut p = Project::load("examples/frame.json".as_ref()).unwrap();
+        p.levels[0].columns[0].center = [-4, -30];
+        assert!(p.valid());
+        assert!(p.review_csv().contains("B8 has no clear span"));
+        assert!(
+            p.beam_schedule()
+                .contains("8,1,1,2,0.400,300,500,3100,3600,0.0600,,")
+        );
+        p.levels[0].columns[0].center = [-5, -30];
+        assert!(!p.review_csv().contains("B8 has no clear span"));
+        assert!(
+            p.beam_schedule()
+                .contains("8,1,1,2,0.500,300,500,3100,3600,0.0750,0.100,0.0150")
+        );
     }
 }

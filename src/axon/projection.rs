@@ -206,7 +206,7 @@ impl Projection {
                     .map(|v| Point::from(view.orientation.project(v.as_vec3().to_array())))
                     .collect();
                 let solid = &group[face.source];
-                let corners = visibility::FACES[face.shade]
+                let corners = visibility::FACES[face.face_index]
                     .map(|i| Point::from(view.orientation.project(solid.2[i])));
                 faces.push(Face {
                     level,

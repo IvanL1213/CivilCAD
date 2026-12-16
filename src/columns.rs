@@ -27,14 +27,15 @@ impl Default for Column {
 }
 impl Column {
     pub fn footprint(self) -> [[f32; 2]; 4] {
-        let [x, y] = self.center.map(|n| n as f32 / 10.);
-        let (u, v) = (self.width as f32 / 2000., self.depth as f32 / 2000.);
+        let [x, y] = self.center.map(|n| f64::from(n) / 10.);
+        let (u, v) = (f64::from(self.width) / 2000., f64::from(self.depth) / 2000.);
         [
             [x - u, y - v],
             [x + u, y - v],
             [x + u, y + v],
             [x - u, y + v],
         ]
+        .map(|p| p.map(|x| x as f32))
     }
     pub fn volume(self) -> f64 {
         self.width as f64 * self.depth as f64 * self.height as f64 / 1e9

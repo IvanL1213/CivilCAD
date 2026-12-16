@@ -795,9 +795,8 @@ impl Viewport {
                 }
                 let l = &p.project.levels[p.level];
                 p.beam = l.beams.iter().rposition(|b| {
-                    b.span(l).is_some_and(|s| {
-                        s.axis.distance(pos) <= b.width as f32 / 200. + 30. / self.camera.scale
-                    })
+                    b.span(l)
+                        .is_some_and(|s| s.contains(pos, 30. / self.camera.scale))
                 });
                 if p.beam.is_some() {
                     p.selected = None;
