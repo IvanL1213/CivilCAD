@@ -578,6 +578,88 @@ fn top_preset_keeps_3d_selection_and_can_return_to_isometric() {
 }
 
 #[test]
+fn hidden_line_style_keeps_camera_and_selection_without_editing_project() {
+    let mut rt = workspace("examples/footings.json");
+    let before = rt.state.editor.plan.project.clone();
+    press(&mut rt, "tab-View");
+    assert!(rt.find("visual-style").is_none());
+    press(&mut rt, "cmd-3");
+    click_model(&mut rt, [-5., -3., 1.8]);
+    assert_eq!(rt.state.selected_id(), Some(1));
+    let orientation = rt.state.orientation;
+    let camera = rt.state.camera;
+    pick(&mut rt, "visual-style", 1);
+    assert_eq!(rt.state.visual_style, crate::axon::VisualStyle::HiddenLine);
+    assert_eq!(rt.state.orientation, orientation);
+    assert_eq!(rt.state.camera.scale, camera.scale);
+    assert_eq!(rt.state.camera.offset, camera.offset);
+    assert_eq!(rt.state.selected_id(), Some(1));
+    click_model(&mut rt, [-2.5, -3., 3.6]);
+    assert_eq!(rt.state.selected_id(), Some(8));
+    pick(&mut rt, "visual-style", 0);
+    assert_eq!(rt.state.visual_style, crate::axon::VisualStyle::Shaded);
+    assert_eq!(rt.state.editor.plan.project, before);
+}
+
+#[test]
+fn xray_cycles_to_a_slab_behind_a_wall_and_reuses_the_projection() {
+    let mut rt = workspace("examples/slab.json");
+    press(&mut rt, "tab-View");
+    press(&mut rt, "cmd-3");
+    let geometry = rt.state.projection();
+    let camera = rt.state.camera;
+    pick(&mut rt, "visual-style", 2);
+    assert_eq!(rt.state.visual_style, crate::axon::VisualStyle::Xray);
+    assert!(Rc::ptr_eq(&geometry, &rt.state.projection()));
+    assert_eq!(rt.state.camera.offset, camera.offset);
+    assert_eq!(rt.state.camera.scale, camera.scale);
+
+    let (x, y) = rt.find("drawing").unwrap();
+    let at =
+        point(x, y) + camera.offset + rt.state.orientation.screen([-2.5, 2., 0.]) * camera.scale;
+    rt.pointer_move(at.x, at.y);
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state
+            .candidate_3d(&geometry, rt.state.cursor.unwrap(), 0)
+            .unwrap()
+            .hit,
+        (0, 9)
+    );
+    rt.key(KeyEvent {
+        key: Key::Tab,
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.02);
+    tap(&mut rt, at.x, at.y);
+    assert_eq!(rt.state.selected_id(), Some(11));
+    assert!(rt.state.slab_selected);
+}
+
+#[test]
+fn bottom_preset_picks_footing_and_pans_without_changing_angle() {
+    let mut rt = workspace("examples/footings.json");
+    press(&mut rt, "cmd-3");
+    pick(&mut rt, "orbit", 5);
+    assert!(rt.state.orientation.is_bottom());
+    click_model(&mut rt, [-5., -3., 0.]);
+    assert_eq!(rt.state.selected_id(), Some(15));
+    let (x, y) = rt.find("drawing").unwrap();
+    let offset = rt.state.camera.offset;
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 40., y - 20.);
+    rt.pointer_up(x + 40., y - 20.);
+    rt.frame(0.02);
+    assert_eq!(rt.state.camera.offset, offset + point(40., -20.));
+    assert!(rt.state.orientation.is_bottom());
+    assert_eq!(rt.state.selected_id(), Some(15));
+}
+
+#[test]
 fn orbit_keeps_selected_column_fixed_and_middle_drag_pans() {
     let mut rt = workspace("examples/frame.json");
     rt.state.editor.plan.column = Some(0);
@@ -760,7 +842,7 @@ fn hover_cycle_exposes_hidden_slab_without_editing_or_opening_properties() {
             .unwrap()
     };
     assert_eq!(hover(&rt).hit, (0, 9));
-    assert!(hover(&rt).hint(&before).contains("Tab"));
+    assert!(hover(&rt).hint(&before, false).contains("Tab"));
     rt.key(KeyEvent {
         key: Key::Tab,
         mods: rune::Mods {

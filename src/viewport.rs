@@ -88,6 +88,7 @@ pub struct Viewport {
     orientation: crate::axon::Orientation,
     orbit_target: Option<(usize, [f32; 3])>,
     isolate_floor: bool,
+    visual_style: crate::axon::VisualStyle,
     isolate_element: bool,
     slab_selected: bool,
     pub direction: Option<Direction>,
@@ -175,6 +176,7 @@ impl Viewport {
             orientation: Default::default(),
             orbit_target: None,
             isolate_floor: false,
+            visual_style: Default::default(),
             isolate_element: false,
             slab_selected: false,
             direction: None,
@@ -456,6 +458,10 @@ impl Viewport {
     }
     fn begin_orbit(&mut self) {
         self.cycle = None;
+        if self.orientation.is_bottom() {
+            self.drag = Some(Navigation::Pan(self.camera.offset));
+            return;
+        }
         let view = self.axon_view();
         let pivot = crate::axon::selection_center(&self.editor.plan)
             .or_else(|| {
@@ -1439,7 +1445,9 @@ impl Viewport {
         };
         let column_preview = cursor.and_then(|at| self.candidate_column(self.snap(at)));
         let hint = if let Some(c) = &hover {
-            c.hint(&self.editor.plan.project)
+            c.hint(&self.editor.plan.project, self.orientation.is_bottom())
+        } else if building.is_some() && self.orientation.is_bottom() {
+            "Bottom view   ·   Click to select   ·   Drag to pan".into()
         } else if self.tool == Tool::Preview && self.selected_id().is_some() {
             "Drag to orbit selection   ·   Esc to deselect".into()
         } else if let Tool::PadBatch { grids } = self.tool {
@@ -1576,8 +1584,8 @@ impl Viewport {
                     camera.origin(area),
                     camera.scale,
                     level,
-                    self.selected_id(),
-                    hover.as_ref().map(|c| c.hit.1),
+                    (self.selected_id(), hover.as_ref().map(|c| c.hit.1)),
+                    self.visual_style,
                 );
                 if let (Some(c), Some(at)) = (hover, cursor) {
                     let label = c.label(&self.editor.plan.project);
