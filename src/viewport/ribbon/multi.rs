@@ -5,9 +5,7 @@ pub(super) fn inspector(v: &Viewport, mut panel: El) -> El {
     let project = &v.editor.plan.project;
     let selected = selection::items(project, &v.multi);
     let count = selected.len();
-    panel = panel
-        .child(caption(format!("{count} selected"), 15., WHITE))
-        .child(caption("Ctrl / ⌘ adds   ·   Shift removes", 12., INK));
+    panel = panel.child(caption(format!("{count} selected"), 15., WHITE));
     let mut groups = col().w_full().gap(5.);
     for category in Category::ALL {
         let n = selected.iter().filter(|i| i.kind == category).count();
@@ -29,9 +27,9 @@ pub(super) fn inspector(v: &Viewport, mut panel: El) -> El {
                         .help(format!("Deselect {}", category.name())),
                 );
         }
-        groups = groups.child(row);
+        groups = groups.child(row.key(format!("category-{category:?}")));
     }
-    panel = panel.child(detail("Categories", groups));
+    panel = panel.child(detail("Categories", groups).key("multi-categories"));
     let mut editable = false;
     for field in Field::ALL {
         let Some(values) = selected
@@ -66,10 +64,12 @@ pub(super) fn inspector(v: &Viewport, mut panel: El) -> El {
             );
         }
         editable = true;
-        panel = panel.child(detail(format!("{field:?}  ·  mm"), controls));
+        panel = panel
+            .child(detail(format!("{field:?}  ·  mm"), controls).key(format!("multi-{field:?}")));
     }
     if !editable {
-        panel = panel.child(caption("No shared editable dimensions", 12., MUTED));
+        panel =
+            panel.child(caption("No shared editable dimensions", 12., MUTED).key("no-dimensions"));
     }
     let ids = &v.multi;
     let mut beams = 0;
@@ -115,7 +115,7 @@ pub(super) fn inspector(v: &Viewport, mut panel: El) -> El {
         }
     }
     if beams + pads + openings + dimensions > 0 {
-        panel = panel.child(detail("If deleted", effects));
+        panel = panel.child(detail("If deleted", effects).key("deletion-effects"));
     }
     panel.child(
         button(format!("Delete {count} elements"), false, true)

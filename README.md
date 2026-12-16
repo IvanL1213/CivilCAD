@@ -89,7 +89,15 @@ Doors start at 900 × 2100 mm. Windows start at 1200 × 1200 mm with a 900 mm si
 
 In **3D**, open **View → Visual style** and choose **Hidden line** for monochrome edges with surfaces behind the model concealed. Choose **X-ray** for translucent surfaces and visible edges behind them, or **Shaded** for opaque surfaces. Your current selection and view angle carry between styles.
 
-In **3D**, hover over a wall, column, beam, footing or slab to see its outline, ID and level. When several elements overlap, keep the pointer still and press Tab to preview the next element or Shift+Tab to go back. The status bar shows your position in the list. A click selects the previewed element and opens **Properties**. Drag to orbit around the selection. Property edits update the model in place. **Zoom to selection** frames the selected element at the current viewing angle. **Isolate selection** temporarily shows only that element. Choose **End isolation**, click empty space or press Escape to restore the other elements. **Fit** frames the visible geometry. **Show in plan** centres the selected wall or structural member for plan editing. Commands that need a plan point, such as Move, switch to plan automatically. Click empty space or press Escape to deselect. A second Escape returns to plan.
+In **3D**, hover over a wall, column, beam, footing or slab to see its outline, ID and level. When several elements overlap, keep the pointer still and press Tab to preview the next element or Shift+Tab to go back. The status bar shows your position in the list. A click selects the previewed element and opens **Properties**. Drag to orbit around the selection. Property edits update the model in place. **Show in plan** centres the selected wall or structural member for plan editing. Commands that need a plan point, such as Move, switch to plan automatically. Click empty space or press Escape to deselect. A second Escape returns to plan.
+
+### Inspect a group in 3D
+
+1. Ctrl-click or Command-click to add elements. Shift-click removes them. Use Ctrl+A or Command+A to select all elements in the 3D view. In **Properties**, choose **Only** beside a category to narrow the selection.
+2. **Zoom to selection** fits the whole selection at the current angle. Under **Temporary visibility**, leave **Selection** active to target those instances, or choose **Categories** to include all currently displayed instances of the same categories.
+3. **Isolate** keeps the targets visible while you inspect individual members. Choose **End isolation**, click empty space or press Escape to leave isolation. **Hide** removes the targets from the view until you use **Show hidden** in the bottom bar or leave 3D. **Fit** frames the remaining geometry.
+
+These filters affect 3D display and picking only. Project files, schedules and exports keep the complete model.
 
 ## Share wall widths across levels
 

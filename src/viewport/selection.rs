@@ -142,11 +142,18 @@ impl Viewport {
     pub(super) fn set_selection(&mut self, ids: Ids) {
         let visible = items(&self.editor.plan.project, &ids)
             .into_iter()
-            .filter(|i| !self.isolate_floor || self.editor.plan.level == i.level)
+            .filter(|i| {
+                self.visibility.includes(i.id)
+                    && (!self.isolate_floor || self.editor.plan.level == i.level)
+            })
             .collect::<Vec<_>>();
-        self.clear_3d_selection();
+        if visible.is_empty() {
+            self.clear_3d_selection();
+            return;
+        }
+        self.category_scope = false;
+        self.clear_instances();
         match visible.as_slice() {
-            [] => {}
             [item] => self.select_instance(item.level, item.id),
             _ => self.multi = visible.into_iter().map(|i| i.id).collect(),
         }
