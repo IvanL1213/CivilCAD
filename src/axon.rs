@@ -293,11 +293,11 @@ pub fn extents(building: &Project, view: View) -> Option<([f32; 2], [f32; 2])> {
 }
 
 mod projection;
-pub use projection::{Projection, VisualStyle};
+pub use projection::{Display, Projection, VisualStyle};
 
 #[cfg(test)]
 fn pick(building: &Project, view: View, at: Point) -> Option<(usize, u64)> {
-    Projection::new(building, view, None)
+    Projection::new(building, view, |_| true)
         .hits(at, 0.)
         .first()
         .copied()

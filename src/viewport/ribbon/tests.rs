@@ -557,6 +557,23 @@ fn compact_window_keeps_status_and_presets_accessible() {
     assert_eq!(rt.state.column_defaults.depth, 600);
     assert_eq!(rt.state.column_defaults.width, 300);
     assert_eq!(rt.state.editor.plan.project.levels[0].columns.len(), 6);
+    press(&mut rt, "cmd-3");
+    key(&mut rt, Key::Command('a'));
+    pick(&mut rt, "visibility-scope", 1);
+    for id in [
+        "visibility-scope",
+        "hide-elements",
+        "isolate-element",
+        "zoom-to-selection",
+    ] {
+        let (x, y) = rt.find(id).unwrap();
+        assert!(x > 550. && x < 820. && y > 0. && y < 400., "{id}: {x}, {y}");
+    }
+    press(&mut rt, "hide-elements");
+    for id in ["show-hidden", "usage", "fit-plan"] {
+        let (x, y) = rt.find(id).unwrap();
+        assert!(x > 0. && x < 820. && y > 0. && y < 400., "{id}: {x}, {y}");
+    }
 }
 
 #[test]
@@ -571,10 +588,16 @@ fn top_preset_keeps_3d_selection_and_can_return_to_isometric() {
     click_model(&mut rt, [-5., -3., 0.]);
     assert_eq!(rt.state.selected_id(), Some(1));
     press(&mut rt, "isolate-element");
-    assert_eq!(rt.state.isolated_id(), Some(1));
+    assert_eq!(
+        rt.state.visibility.isolated,
+        Some(selection::Ids::from([1]))
+    );
     pick(&mut rt, "orbit", 0);
     assert_eq!(rt.state.orientation.preset(), Some(0));
-    assert_eq!(rt.state.isolated_id(), Some(1));
+    assert_eq!(
+        rt.state.visibility.isolated,
+        Some(selection::Ids::from([1]))
+    );
 }
 
 #[test]
@@ -769,17 +792,20 @@ fn isolate_3d_selection_filters_picking_and_restores_the_full_model() {
     let projection = rt.state.projection();
     assert!(projection.element_bounds(0, 8).is_some());
     press(&mut rt, "isolate-element");
-    assert_eq!(rt.state.isolated_id(), Some(1));
+    assert_eq!(
+        rt.state.visibility.isolated,
+        Some(selection::Ids::from([1]))
+    );
     let projection = rt.state.projection();
     assert!(projection.element_bounds(0, 8).is_none());
     let (lo, hi) = projection.element_bounds(0, 1).unwrap();
     assert_eq!(projection.hits((lo + hi) * 0.5, 0.), vec![(0, 1)]);
     press(&mut rt, "isolate-element");
-    assert!(rt.state.isolated_id().is_none());
+    assert!(rt.state.visibility.isolated.is_none());
     assert!(rt.state.projection().element_bounds(0, 8).is_some());
     press(&mut rt, "isolate-element");
     key(&mut rt, Key::Escape);
-    assert!(rt.state.isolated_id().is_none());
+    assert!(rt.state.visibility.isolated.is_none());
     assert!(rt.state.selected_id().is_none());
     assert_eq!(rt.state.editor.plan.project, before);
 }
@@ -1005,4 +1031,153 @@ fn multi_select_invalid_resize_keeps_every_member_and_history_unchanged() {
     key(&mut rt, Key::Escape);
     assert!(rt.state.multi.is_empty());
     assert!(rt.state.tool == Tool::Preview);
+}
+
+#[test]
+fn temporary_visibility_zoom_and_isolate_multiple_members_in_every_orientation() {
+    let mut rt = workspace("examples/footings.json");
+    let before = rt.state.editor.plan.project.clone();
+    press(&mut rt, "tab-View");
+    press(&mut rt, "cmd-3");
+    click_model(&mut rt, [-5., -3., 1.8]);
+    modified_pick(
+        &mut rt,
+        [0., -3., 1.8],
+        rune::Mods {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    let ids = selection::Ids::from([1, 2]);
+    let original = rt.state.projection();
+    let (a, b) = original.element_bounds(0, 1).unwrap();
+    let (c, d) = original.element_bounds(0, 2).unwrap();
+    press(&mut rt, "zoom-to-selection");
+    let center = (a.min(c) + b.max(d)) * 0.5;
+    assert!((rt.state.camera.offset + center * rt.state.camera.scale).length() < 0.001);
+    press(&mut rt, "isolate-element");
+    for i in [4, 5, 2, 1, 0, 3] {
+        pick(&mut rt, "orbit", i);
+        pick(&mut rt, "visual-style", i % 3);
+        assert_eq!(rt.state.projection().all_ids(), ids);
+        assert_eq!(rt.state.selected_ids(), ids);
+        let (lo, hi) = rt.state.projection().bounds_for(&ids).unwrap();
+        let bounds = rt.state.bounds.get();
+        for p in [lo, hi] {
+            assert!(bounds.contains(&(rt.state.camera.origin(bounds) + p * rt.state.camera.scale)));
+        }
+    }
+    press(&mut rt, "isolate-element");
+    assert_eq!(rt.state.projection().all_ids(), original.all_ids());
+    assert_eq!(rt.state.editor.plan.project, before);
+}
+
+#[test]
+fn temporary_visibility_category_preserves_projection_when_picking_subset() {
+    let mut rt = workspace("examples/footings.json");
+    press(&mut rt, "cmd-3");
+    click_model(&mut rt, [-5., -3., 1.8]);
+    pick(&mut rt, "visibility-scope", 1);
+    press(&mut rt, "isolate-element");
+    let columns = (1..=6).collect::<selection::Ids>();
+    assert_eq!(rt.state.projection().all_ids(), columns);
+    click_model(&mut rt, [0., -3., 1.8]);
+    assert_eq!(rt.state.selected_id(), Some(2));
+    assert_eq!(rt.state.projection().all_ids(), columns);
+    key(&mut rt, Key::Command('a'));
+    assert_eq!(rt.state.multi, columns);
+    key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.projection().all_ids().len(), 19);
+    assert!(!rt.state.visibility.active());
+}
+
+#[test]
+fn temporary_visibility_hide_categories_excludes_hidden_ids_from_reselection() {
+    let mut rt = workspace("examples/footings.json");
+    let before = rt.state.editor.plan.project.clone();
+    press(&mut rt, "cmd-3");
+    click_model(&mut rt, [-5., -3., 1.8]);
+    modified_pick(
+        &mut rt,
+        [-2.5, -3., 3.6],
+        rune::Mods {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    pick(&mut rt, "visibility-scope", 1);
+    press(&mut rt, "hide-elements");
+    assert!(rt.find("properties").is_none());
+    let pads = (15..=20).collect::<selection::Ids>();
+    assert_eq!(rt.state.projection().all_ids(), pads);
+    rt.key(KeyEvent {
+        key: Key::Left,
+        mods: rune::Mods {
+            ctrl: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.02);
+    assert!(rt.state.selected_ids().is_empty());
+    key(&mut rt, Key::Command('a'));
+    assert_eq!(rt.state.multi, pads);
+    press(&mut rt, "hide-elements");
+    assert!(rt.state.projection().all_ids().is_empty());
+    press(&mut rt, "show-hidden");
+    assert_eq!(rt.state.projection().all_ids().len(), 19);
+    assert_eq!(rt.state.editor.plan.project, before);
+}
+
+#[test]
+fn temporary_visibility_hiding_walls_preserves_slab_then_resets_on_plan() {
+    let mut rt = workspace("examples/slab.json");
+    press(&mut rt, "cmd-3");
+    key(&mut rt, Key::Command('a'));
+    press(&mut rt, "only-Wall");
+    press(&mut rt, "hide-elements");
+    assert_eq!(rt.state.projection().all_ids(), selection::Ids::from([11]));
+    press(&mut rt, "fit-plan");
+    click_model(&mut rt, [-2.5, 2., 0.]);
+    assert_eq!(rt.state.selected_id(), Some(11));
+    press(&mut rt, "plan");
+    press(&mut rt, "cmd-3");
+    assert!(!rt.state.visibility.active());
+    assert!(rt.state.projection().all_ids().len() > 1);
+}
+
+#[test]
+fn temporary_visibility_spans_levels_and_never_changes_saved_geometry() {
+    let mut rt = workspace("examples/slab.json");
+    rt.state.editor.plan.add_level(true);
+    let before = rt.state.editor.plan.project.clone();
+    let upper = before.levels[1].slab.as_ref().unwrap().id;
+    press(&mut rt, "cmd-3");
+    key(&mut rt, Key::Command('a'));
+    press(&mut rt, "only-Slab");
+    press(&mut rt, "isolate-element");
+    assert_eq!(
+        rt.state.projection().all_ids(),
+        selection::Ids::from([11, upper])
+    );
+    press(&mut rt, "isolate-level");
+    assert!(
+        rt.state.isolate_floor,
+        "level button, actual level {} selected {:?}",
+        rt.state.editor.plan.level,
+        rt.state.selected_ids()
+    );
+    assert_eq!(
+        rt.state.projection().all_ids(),
+        selection::Ids::from([upper])
+    );
+    assert_eq!(rt.state.selected_id(), Some(upper));
+    press(&mut rt, "isolate-element");
+    press(&mut rt, "hide-elements");
+    let dir = std::env::temp_dir().join(format!("civilcad-visibility-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("check.json");
+    rt.state.editor.plan.project.save(&path).unwrap();
+    assert_eq!(Project::load(&path).unwrap(), before);
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }

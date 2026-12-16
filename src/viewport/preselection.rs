@@ -6,7 +6,7 @@ use std::rc::Weak;
 pub(super) struct CachedView {
     project: Project,
     view: View,
-    isolated: Option<u64>,
+    visibility: visibility::Visibility,
     geometry: Rc<Projection>,
 }
 
@@ -59,20 +59,22 @@ impl Viewport {
     pub(super) fn projection(&self) -> Rc<Projection> {
         let project = &self.editor.plan.project;
         let view = self.axon_view();
-        let isolated = self.isolated_id();
+
         let mut cache = self.projection_cache.borrow_mut();
         if let Some(c) = cache.as_ref()
             && c.view == view
-            && c.isolated == isolated
+            && c.visibility == self.visibility
             && &c.project == project
         {
             return c.geometry.clone();
         }
-        let geometry = Rc::new(Projection::new(project, view, isolated));
+        let geometry = Rc::new(Projection::new(project, view, |id| {
+            self.visibility.includes(id)
+        }));
         *cache = Some(CachedView {
             project: project.clone(),
             view,
-            isolated,
+            visibility: self.visibility.clone(),
             geometry: geometry.clone(),
         });
         geometry
@@ -120,7 +122,14 @@ impl Viewport {
         }
         if e.key == rune::Key::Left && e.mods.ctrl && !e.mods.shift && !self.previous.is_empty() {
             tx.instant();
-            self.set_selection(self.previous.clone());
+            let previous = self
+                .previous
+                .intersection(&self.projection().all_ids())
+                .copied()
+                .collect::<selection::Ids>();
+            if !previous.is_empty() {
+                self.set_selection(previous);
+            }
             return true;
         }
         if e.is_command('a') && !e.mods.shift {

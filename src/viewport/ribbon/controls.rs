@@ -58,7 +58,10 @@ fn toggle(
         .px(7.)
         .key(key)
         .help(help.to_owned())
-        .on_press(f)
+        .on_press(move |s: &mut Viewport, tx: &mut Tx| {
+            tx.instant();
+            f(s)
+        })
 }
 
 pub(super) fn status_controls(v: &Viewport) -> El {
@@ -119,6 +122,15 @@ pub(super) fn status_controls(v: &Viewport) -> El {
                     s.fit_preview()
                 },
             ));
+        if !v.visibility.hidden.is_empty() {
+            row = row.child(toggle(
+                "show-hidden",
+                &format!("Show hidden ({})", v.visibility.hidden.len()),
+                true,
+                "Restore temporarily hidden elements",
+                Viewport::reset_visibility,
+            ));
+        }
     } else if v.cut.is_none() {
         let directions = crate::elevation::DIRECTIONS;
         let index = directions.iter().position(|&d| d == side(v));

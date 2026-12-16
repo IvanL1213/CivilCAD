@@ -103,11 +103,17 @@ impl VisualStyle {
     ];
 }
 
+pub struct Display<'a> {
+    pub active: usize,
+    pub selected: &'a std::collections::BTreeSet<u64>,
+    pub hover: Option<u64>,
+    pub style: VisualStyle,
+}
 pub struct Projection {
     faces: Vec<Face>,
 }
 impl Projection {
-    pub fn new(building: &Project, view: View, isolated: Option<u64>) -> Self {
+    pub fn new(building: &Project, view: View, include: impl Fn(u64) -> bool) -> Self {
         let mut faces = vec![];
         let mut horizontal = vec![];
         let bottom_view = view.orientation.is_bottom();
@@ -117,7 +123,7 @@ impl Projection {
             let level = group[0].0;
             let floor = &building.levels[level];
             if let Some(slab) = &floor.slab
-                && isolated.is_none_or(|id| slab.id == id)
+                && include(slab.id)
             {
                 let z = floor.metres();
                 let bottom = z - slab.thickness_mm as f32 / 1000.;
@@ -160,16 +166,17 @@ impl Projection {
                     faces.push(slab_face);
                 }
             }
-            let isolated_solids;
-            let group = if let Some(id) = isolated {
-                isolated_solids = group
+            // Slab boundaries depend on the original level even if all its walls are hidden.
+            let members;
+            let group = if group.iter().all(|s| include(s.1)) {
+                group
+            } else {
+                members = group
                     .iter()
-                    .filter(|solid| solid.1 == id)
+                    .filter(|s| include(s.1))
                     .copied()
                     .collect::<Vec<_>>();
-                isolated_solids.as_slice()
-            } else {
-                group
+                members.as_slice()
             };
             if vertical_view {
                 let indices = if bottom_view {
@@ -224,11 +231,18 @@ impl Projection {
         Self { faces }
     }
 
+    #[cfg(test)]
     pub fn element_bounds(&self, level: usize, id: u64) -> Option<(Point, Point)> {
+        self.bounds_matching(|face| face.level == level && face.id == id)
+    }
+    pub fn bounds_for(&self, ids: &std::collections::BTreeSet<u64>) -> Option<(Point, Point)> {
+        self.bounds_matching(|face| ids.contains(&face.id))
+    }
+    fn bounds_matching(&self, include: impl Fn(&Face) -> bool) -> Option<(Point, Point)> {
         let mut vertices = self
             .faces
             .iter()
-            .filter(|face| face.level == level && face.id == id)
+            .filter(|face| include(face))
             .flat_map(|face| face.rings.iter().flatten().copied());
         let first = vertices.next()?;
         Some(vertices.fold((first, first), |(lo, hi), point| {
@@ -263,16 +277,13 @@ impl Projection {
         }
         hits
     }
-    pub fn paint(
-        &self,
-        window: &mut Drawing,
-        origin: Point,
-        scale: f32,
-        active: usize,
-        selected: &std::collections::BTreeSet<u64>,
-        hover: Option<u64>,
-        style: VisualStyle,
-    ) {
+    pub fn paint(&self, window: &mut Drawing, origin: Point, scale: f32, display: Display<'_>) {
+        let Display {
+            active,
+            selected,
+            hover,
+            style,
+        } = display;
         let mut overlay = Vec::new();
         for face in &self.faces {
             let palette = if selected.contains(&face.id) {
@@ -419,7 +430,7 @@ fn isolated_slab_uses_room_boundaries_without_showing_the_walls() {
     let floor = &project.levels[0];
     let slab = floor.slab.as_ref().unwrap();
     let view = View::default();
-    let projection = Projection::new(&project, view, Some(slab.id));
+    let projection = Projection::new(&project, view, |id| id == slab.id);
     assert!(projection.element_bounds(0, slab.id).is_some());
     assert!(projection.faces.iter().all(|face| face.id == slab.id));
     let slab_point = view.orientation.screen([-2.5, 2., floor.metres()]);
@@ -441,7 +452,7 @@ fn top_view_picks_the_highest_surface_even_across_levels() {
         only: None,
     };
     let point = view.orientation.screen([2., 0., 0.]);
-    let projection = Projection::new(&plan.project, view, None);
+    let projection = Projection::new(&plan.project, view, |_| true);
     assert_eq!(projection.hits(point, 0.), vec![(0, first), (1, second)]);
     let projection = Projection::new(
         &plan.project,
@@ -449,7 +460,7 @@ fn top_view_picks_the_highest_surface_even_across_levels() {
             only: Some(1),
             ..view
         },
-        None,
+        |_| true,
     );
     assert_eq!(projection.hits(point, 0.), vec![(1, second)]);
 }

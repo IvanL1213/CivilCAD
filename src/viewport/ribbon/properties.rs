@@ -252,32 +252,44 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
     if v.viewing_rooms() {
         return v.room.map(|i| room_details(v, panel, i));
     }
-    if !v.multi.is_empty() {
-        return Some(multi::inspector(v, panel));
-    }
     let panel = if v.tool == Tool::Preview
         && v.direction.is_none()
         && v.cut.is_none()
-        && v.selected_id().is_some()
+        && (!v.multi.is_empty() || v.selected_id().is_some())
     {
+        let mut controls = line();
+        if v.visibility.isolated.is_some() {
+            controls = controls.child(
+                action("End isolation", Viewport::toggle_element_isolation).key("isolate-element"),
+            );
+        } else {
+            controls = controls
+                .child(picker(
+                    "visibility-scope",
+                    vec!["Selection".into(), "Categories".into()],
+                    Some(v.category_scope as usize),
+                    "Scope",
+                    |s, i| s.category_scope = i == 1,
+                ))
+                .child(action("Isolate", Viewport::toggle_element_isolation).key("isolate-element"))
+                .child(button("Hide", false, true).key("hide-elements").on_press(
+                    |s: &mut Viewport, tx: &mut Tx| {
+                        tx.instant();
+                        s.hide_selected()
+                    },
+                ));
+        }
         panel
             .child(
                 action("Zoom to selection", Viewport::zoom_to_selection).key("zoom-to-selection"),
             )
-            .child(
-                action(
-                    if v.isolated_id().is_some() {
-                        "End isolation"
-                    } else {
-                        "Isolate selection"
-                    },
-                    Viewport::toggle_element_isolation,
-                )
-                .key("isolate-element"),
-            )
+            .child(detail("Temporary visibility", controls).key("temporary-visibility"))
     } else {
         panel
     };
+    if !v.multi.is_empty() {
+        return Some(multi::inspector(v, panel));
+    }
     if v.slab_selected
         && let Some(slab) = &p.project.levels[p.level].slab
     {

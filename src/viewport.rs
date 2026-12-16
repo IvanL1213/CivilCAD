@@ -11,6 +11,7 @@ mod preselection;
 mod selection;
 mod structure;
 mod underlay;
+mod visibility;
 use structure::Placement;
 use underlay::Underlay;
 const INITIAL_SCALE: f32 = 32.0;
@@ -91,7 +92,8 @@ pub struct Viewport {
     orbit_target: Option<(usize, [f32; 3])>,
     isolate_floor: bool,
     visual_style: crate::axon::VisualStyle,
-    isolate_element: bool,
+    visibility: visibility::Visibility,
+    category_scope: bool,
     multi: selection::Ids,
     previous: selection::Ids,
     slab_selected: bool,
@@ -181,7 +183,8 @@ impl Viewport {
             orbit_target: None,
             isolate_floor: false,
             visual_style: Default::default(),
-            isolate_element: false,
+            visibility: Default::default(),
+            category_scope: false,
             multi: Default::default(),
             previous: Default::default(),
             slab_selected: false,
@@ -383,21 +386,15 @@ impl Viewport {
             .or_else(|| p.selected.map(|i| l.walls[i].id))
             .or_else(|| l.slab.as_ref().filter(|_| self.slab_selected).map(|s| s.id))
     }
-    fn isolated_id(&self) -> Option<u64> {
-        if self.isolate_element {
-            self.selected_id()
-        } else {
-            None
+    fn clear_3d_selection(&mut self) {
+        let was_isolated = self.visibility.isolated.take().is_some();
+        self.category_scope = false;
+        self.clear_instances();
+        if was_isolated {
+            self.fit_preview();
         }
     }
-    fn toggle_element_isolation(&mut self) {
-        self.isolate_element = !self.isolate_element;
-        self.cycle = None;
-        self.fit_preview();
-    }
-    fn clear_3d_selection(&mut self) {
-        let was_isolated = self.isolate_element;
-        self.isolate_element = false;
+    fn clear_instances(&mut self) {
         if self.tool == Tool::Preview {
             let ids = self.selected_ids();
             if !ids.is_empty() {
@@ -413,9 +410,6 @@ impl Viewport {
         p.column = None;
         p.beam = None;
         p.footing = None;
-        if was_isolated {
-            self.fit_preview();
-        }
     }
     fn pick_3d(&mut self, at: Point, mode: selection::Mode) {
         let hit = self.candidate_3d(&self.projection(), at, 0).map(|c| c.hit);
@@ -436,26 +430,12 @@ impl Viewport {
         if self.tool != Tool::Preview || self.direction.is_some() || self.cut.is_some() {
             return;
         }
-        let Some(id) = self.selected_id() else { return };
-        let Some((lo, hi)) = self.projection().element_bounds(self.editor.plan.level, id) else {
-            self.message = "Selection has no visible geometry".into();
-            return;
-        };
-        let size = self.bounds.get().size;
-        let extent = hi - lo;
-        let scale = (0.72
-            * (size.width / extent.x.max(0.01)).min(size.height / extent.y.max(0.01)))
-        .clamp(0.01, 256.);
-        self.camera = Camera {
-            scale,
-            offset: (lo + hi) * (-scale / 2.),
-        };
-        self.cycle = None;
-        self.message.clear();
+        self.frame_ids(&self.selected_ids());
     }
 
     fn show_in_plan(&mut self) {
-        self.isolate_element = false;
+        self.visibility = Default::default();
+        self.category_scope = false;
         if let Some(camera) = self.plan_camera.take() {
             self.camera = camera;
         }
@@ -484,7 +464,13 @@ impl Viewport {
             .or(self.orbit_target)
             .filter(|(level, _)| view.only.is_none_or(|i| i == *level))
             .map(|(_, p)| p)
-            .unwrap_or_else(|| crate::axon::model_center(&self.editor.plan.project, view.only));
+            .unwrap_or_else(|| {
+                if self.visibility.active() {
+                    crate::axon::set_center(&self.editor.plan.project, &self.projection().all_ids())
+                } else {
+                    crate::axon::model_center(&self.editor.plan.project, view.only)
+                }
+            });
         self.drag = Some(Navigation::Orbit {
             start: self.orientation,
             pivot,
@@ -551,8 +537,13 @@ impl Viewport {
             };
             return;
         }
-        if self.isolated_id().is_some() {
-            self.zoom_to_selection();
+        if self.visibility.active() {
+            let ids = self.projection().all_ids();
+            if !ids.is_empty() {
+                self.frame_ids(&ids);
+            } else {
+                self.camera = Camera::default();
+            }
             return;
         }
         let Some((min, max)) = crate::axon::extents(&self.editor.plan.project, self.axon_view())
@@ -569,6 +560,7 @@ impl Viewport {
         };
     }
     pub fn cancel(&mut self) {
+        self.visibility = Default::default();
         self.drag = None;
         self.clear_3d_selection();
         self.direction = None;
@@ -919,6 +911,20 @@ impl Viewport {
         }
     }
     pub fn command(&mut self, key: &str) {
+        if self.tool == Tool::Preview
+            && key == "escape"
+            && self.visibility.active()
+            && self.selected_ids().is_empty()
+        {
+            self.reset_visibility();
+            return;
+        }
+        if self.tool == Tool::Preview
+            && matches!(key, "delete" | "backspace")
+            && self.visibility.isolated.take().is_some()
+        {
+            self.fit_preview();
+        }
         if !self.multi.is_empty() {
             match key {
                 "escape" => {
@@ -1604,10 +1610,12 @@ impl Viewport {
                     window,
                     camera.origin(area),
                     camera.scale,
-                    level,
-                    &self.selected_ids(),
-                    hover.as_ref().map(|c| c.hit.1),
-                    self.visual_style,
+                    crate::axon::Display {
+                        active: level,
+                        selected: &self.selected_ids(),
+                        hover: hover.as_ref().map(|c| c.hit.1),
+                        style: self.visual_style,
+                    },
                 );
                 if let Some(Navigation::BoxPick(start, end, mode)) = self.drag {
                     let a = start.min(end);

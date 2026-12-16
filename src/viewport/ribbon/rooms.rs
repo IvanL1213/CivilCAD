@@ -296,6 +296,8 @@ pub(super) fn slab_controls(t: i32) -> El {
         ))
         .child(action("Remove slab", |s| {
             s.editor.edit(|p| p.project.levels[p.level].slab = None);
-            s.slab_selected = false;
+            if s.slab_selected {
+                s.clear_3d_selection();
+            }
         }))
 }
