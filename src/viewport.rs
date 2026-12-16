@@ -8,6 +8,7 @@ use std::{cell::Cell, rc::Rc};
 
 mod footings;
 mod preselection;
+mod section_box;
 mod selection;
 mod structure;
 mod underlay;
@@ -73,6 +74,7 @@ enum Tool {
 }
 #[derive(Clone, Copy)]
 enum Navigation {
+    ResizeBox(crate::axon::SectionBox, usize, Point),
     PendingPick(Point, selection::Mode),
     BoxPick(Point, Point, selection::Mode),
     Pan(Point),
@@ -87,6 +89,8 @@ pub struct Viewport {
     camera: Camera,
     plan_camera: Option<Camera>,
     named_view: Option<u64>,
+    section_box: Option<crate::axon::SectionBox>,
+    box_handles: bool,
     projection_cache: std::cell::RefCell<Option<preselection::CachedView>>,
     cycle: Option<preselection::Cycle>,
     orientation: crate::axon::Orientation,
@@ -181,6 +185,8 @@ impl Viewport {
             camera: Camera::default(),
             plan_camera: None,
             named_view: None,
+            section_box: None,
+            box_handles: false,
             projection_cache: Default::default(),
             cycle: None,
             orientation: Default::default(),
@@ -439,6 +445,7 @@ impl Viewport {
 
     fn show_in_plan(&mut self) {
         self.named_view = None;
+        self.section_box = None;
         self.visibility = Default::default();
         self.category_scope = false;
         if let Some(camera) = self.plan_camera.take() {
@@ -476,6 +483,7 @@ impl Viewport {
                     crate::axon::model_center(&self.editor.plan.project, view.only)
                 }
             });
+        let pivot = self.section_box.map_or(pivot, |b| b.center());
         self.drag = Some(Navigation::Orbit {
             start: self.orientation,
             pivot,
@@ -493,6 +501,9 @@ impl Viewport {
             }
         }
         match self.drag {
+            Some(Navigation::ResizeBox(section, i, axis)) => {
+                self.resize_box(section, i, axis, point(dx, dy))
+            }
             Some(Navigation::PendingPick(..)) => {}
             Some(Navigation::BoxPick(start, _, mode)) => {
                 self.drag = Some(Navigation::BoxPick(start, start + point(dx, dy), mode))
@@ -512,6 +523,7 @@ impl Viewport {
     fn axon_view(&self) -> crate::axon::View {
         crate::axon::View {
             orientation: self.orientation,
+            section: self.section_box,
             only: self.isolate_floor.then_some(self.editor.plan.level),
         }
     }
@@ -542,7 +554,7 @@ impl Viewport {
             };
             return;
         }
-        if self.visibility.active() {
+        if self.visibility.active() && self.section_box.is_none() {
             let ids = self.projection().all_ids();
             if !ids.is_empty() {
                 self.frame_ids(&ids);
@@ -551,7 +563,10 @@ impl Viewport {
             }
             return;
         }
-        let Some((min, max)) = crate::axon::extents(&self.editor.plan.project, self.axon_view())
+        let Some((min, max)) = self
+            .section_box
+            .map(|s| self.box_bounds(s))
+            .or_else(|| crate::axon::extents(&self.editor.plan.project, self.axon_view()))
         else {
             self.camera = Camera::default();
             return;
@@ -566,6 +581,7 @@ impl Viewport {
     }
     pub fn cancel(&mut self) {
         self.named_view = None;
+        self.section_box = None;
         self.visibility = Default::default();
         self.drag = None;
         self.clear_3d_selection();
@@ -1249,6 +1265,9 @@ impl Viewport {
             if self.drag.is_some() || self.ui.form_open() || self.closing {
                 return None;
             }
+            if self.box_handle(cursor?).is_some() {
+                return None;
+            }
             self.candidate_3d(g, cursor?, 0)
         });
         let level = self.editor.plan.level;
@@ -1627,6 +1646,7 @@ impl Viewport {
                         style: self.visual_style,
                     },
                 );
+                self.paint_box(window);
                 if let Some(Navigation::BoxPick(start, end, mode)) = self.drag {
                     let a = start.min(end);
                     let b = start.max(end);

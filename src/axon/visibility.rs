@@ -11,14 +11,18 @@ pub(super) struct Face {
     pub vertices: Vec<DVec3>,
     normal: DVec3,
     pub shade: usize,
-    pub face_index: usize,
+    pub side: Option<usize>,
     pub source: usize,
 }
 impl Face {
-    fn new(source: usize, vertices: Vec<DVec3>, face_index: usize) -> Option<Self> {
-        let normal = (vertices[1] - vertices[0])
-            .cross(vertices[2] - vertices[0])
-            .normalize_or_zero();
+    fn new(source: usize, vertices: Vec<DVec3>, side: Option<usize>) -> Option<Self> {
+        let normal = if side.is_none() {
+            DVec3::Z
+        } else {
+            (vertices[1] - vertices[0])
+                .cross(vertices[2] - vertices[0])
+                .normalize_or_zero()
+        };
         let dot = normal.dot(EYE);
         if dot <= 1e-10 {
             return None;
@@ -27,8 +31,8 @@ impl Face {
             vertices,
             source,
             normal,
-            face_index,
-            shade: [0, 1, 2, 0, 1][face_index],
+            side,
+            shade: side.map_or(2, |i| i % 2),
         })
     }
     fn split(
@@ -78,22 +82,25 @@ impl Face {
     }
 }
 
-pub(super) const FACES: [[usize; 4]; 5] = [
-    [0, 1, 4, 3],
-    [1, 2, 5, 4],
-    [3, 4, 5, 6],
-    [2, 7, 6, 5],
-    [7, 0, 3, 6],
-];
+pub(super) fn surface(vertices: &[[f32; 3]], side: Option<usize>) -> Vec<[f32; 3]> {
+    let n = vertices.len() / 2;
+    if let Some(i) = side {
+        let j = (i + 1) % n;
+        vec![vertices[i], vertices[j], vertices[j + n], vertices[i + n]]
+    } else {
+        vertices[n..].to_vec()
+    }
+}
 pub(super) fn ordered(solids: &[Solid]) -> Vec<Face> {
     let mut faces = Vec::with_capacity(3 * solids.len());
     for (source, (_, _, corners)) in solids.iter().enumerate() {
-        for (face_index, indices) in FACES.into_iter().enumerate() {
-            let vertices = indices
-                .map(|i| DVec3::from(corners[i].map(f64::from)))
-                .to_vec();
-            if let Some(face) = Face::new(source, vertices, face_index) {
-                faces.push(face)
+        for side in (0..corners.len() / 2).map(Some).chain([None]) {
+            let vertices = surface(corners, side)
+                .into_iter()
+                .map(|v| DVec3::from(v.map(f64::from)))
+                .collect();
+            if let Some(face) = Face::new(source, vertices, side) {
+                faces.push(face);
             }
         }
     }
@@ -148,6 +155,7 @@ mod tests {
             &mut solids,
             0,
             1,
+            super::super::View::default(),
             [[0., 0.], [5., 0.], [7., 1.], [-2., 1.]],
             0.,
             1.,
@@ -164,6 +172,7 @@ mod tests {
                 let view = View {
                     orientation: crate::axon::Orientation::corner(turns).orbit(dx, dy),
                     only: None,
+                    section: None,
                 };
                 let eye = DVec3::new(
                     1.,

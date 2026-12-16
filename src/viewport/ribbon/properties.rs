@@ -3,6 +3,7 @@ use crate::{compound::Layer, model::Property, rooms::Tag};
 #[derive(Clone, Copy)]
 pub(super) enum Form {
     BeamEnds(structure::Ends),
+    BoxLimits(usize),
     NamedView(Option<u64>),
     Level,
     Type(usize, Option<usize>),
@@ -37,6 +38,24 @@ impl Form {
         let p = &v.editor.plan;
         let project = &p.project;
         match self {
+            Self::BoxLimits(axis) => {
+                let mut section = v.section_box.ok_or("Section box is closed")?;
+                let parse = |value: &str| {
+                    value
+                        .parse::<f32>()
+                        .map(|n| (n * 1000.).round() / 1000.)
+                        .map_err(|_| "Enter coordinates in metres")
+                };
+                section.min[axis] = parse(&a)?;
+                section.max[axis] = parse(&b)?;
+                if !section.valid() {
+                    return Err("Use increasing limits between −20000 and 20000 m");
+                }
+                v.section_box = Some(section);
+                v.cycle = None;
+                v.finish_box();
+                v.fit_preview();
+            }
             Self::BeamEnds(target) => target.apply(v, [&a, &b])?,
             Self::NamedView(id) => v.save_named(id, a)?,
             Self::Level => {
@@ -96,7 +115,9 @@ impl Form {
             }
         }
         v.ui.form = None;
-        v.message.clear();
+        if !matches!(self, Self::BoxLimits(_)) {
+            v.message.clear();
+        }
         Ok(())
     }
     fn submit(self, v: &mut Viewport, assign: bool) {
@@ -129,6 +150,18 @@ impl Form {
             cutback_title = format!("{scope} · cutback in mm   + gap   − extend");
         }
         let (title, first, second) = match self {
+            Self::BoxLimits(axis) => {
+                labels = ["Minimum".into(), "Maximum".into()];
+                (
+                    [
+                        "X limits · metres",
+                        "Y limits · metres",
+                        "Z limits · metres",
+                    ][axis],
+                    "Minimum",
+                    Some("Maximum"),
+                )
+            }
             Self::BeamEnds(_) => (cutback_title.as_str(), "Keep start", Some("Keep end")),
             Self::NamedView(_) => ("3D view", "Name this view", None),
             Self::Level => ("Level name", "Blank to reset", None),
@@ -141,7 +174,7 @@ impl Form {
             Self::Room(..) => ("Room label", "Number", Some("Room name")),
         };
         let mut a = line();
-        if matches!(self, Self::BeamEnds(_)) {
+        if matches!(self, Self::BeamEnds(_) | Self::BoxLimits(_)) {
             a = a.child(caption(&labels[0], 13., INK));
         }
         a = a.child(
@@ -158,7 +191,7 @@ impl Form {
         if let Self::NamedView(id) = self {
             a = named::options(v, id, a);
         }
-        if matches!(self, Self::BeamEnds(_)) {
+        if matches!(self, Self::BeamEnds(_) | Self::BoxLimits(_)) {
             a = a.child(caption(&labels[1], 13., INK));
         }
         if let Some(name) = second {
@@ -304,6 +337,19 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
     if v.viewing_rooms() {
         return v.room.map(|i| room_details(v, panel, i));
     }
+    let panel = if matches!(v.tool, Tool::Select | Tool::Preview)
+        && v.direction.is_none()
+        && v.cut.is_none()
+        && (!v.multi.is_empty() || v.selected_id().is_some())
+    {
+        panel.child(
+            action("Selection box", Viewport::box_selection)
+                .key("selection-box")
+                .help("Clip 3D around these elements · drag the square handles to resize"),
+        )
+    } else {
+        panel
+    };
     let panel = if v.tool == Tool::Preview
         && v.direction.is_none()
         && v.cut.is_none()

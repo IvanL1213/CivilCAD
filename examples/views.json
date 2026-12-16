@@ -1,6 +1,6 @@
 {
-  "version": 16,
-  "next_id": 23,
+  "version": 18,
+  "next_id": 24,
   "sections": [
     {
       "id": 7,
@@ -298,6 +298,34 @@
         13,
         14
       ]
+    },
+    {
+      "id": 23,
+      "name": "Corner joint",
+      "orientation": {
+        "yaw": 0,
+        "pitch": 35.26439
+      },
+      "style": "Shaded",
+      "level": 0,
+      "level_only": false,
+      "scale": 165,
+      "offset": [
+        1000,
+        664
+      ],
+      "section_box": {
+        "min": [
+          -5.5,
+          -3.5,
+          2.6
+        ],
+        "max": [
+          -3.5,
+          -1.5,
+          3.45
+        ]
+      }
     }
   ]
 }

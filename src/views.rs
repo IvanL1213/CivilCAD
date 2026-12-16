@@ -15,6 +15,8 @@ pub struct SavedView {
     pub style: VisualStyle,
     pub level: usize,
     pub level_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_box: Option<crate::axon::SectionBox>,
     pub scale: f32,
     pub offset: [f32; 2],
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -68,6 +70,7 @@ impl Project {
             self.check_view_name(Some(v.id), &v.name).is_ok()
                 && v.level < self.levels.len()
                 && v.orientation.valid()
+                && v.section_box.is_none_or(|b| b.valid())
                 && (0.01..=4096.).contains(&v.scale)
                 && v.offset.iter().all(|a| a.abs() <= 1e10)
                 && v.hidden.is_subset(&ids)
@@ -85,6 +88,8 @@ mod tests {
         let source: serde_json::Value =
             serde_json::from_str(include_str!("../examples/views.json")).unwrap();
         for (path, value) in [
+            ("/views/2/section_box/min/1", serde_json::json!(1)),
+            ("/views/2/section_box/max/2", serde_json::json!(90000)),
             ("/home_view", serde_json::json!(99)),
             ("/views/0/id", serde_json::json!(1)),
             ("/views/1/id", serde_json::json!(21)),
@@ -118,7 +123,7 @@ mod tests {
         let removed = e.plan.level;
         e.plan.add_level(false);
         for (i, v) in e.plan.project.views.iter_mut().enumerate() {
-            v.level = removed + i;
+            v.level = removed + i.min(1);
             v.level_only = true;
         }
         e.plan.level = removed;

@@ -50,6 +50,7 @@ impl Viewport {
                 name: String::new(),
                 level: p.level,
                 level_only: self.isolate_floor,
+                section_box: self.section_box,
                 orientation: self.orientation,
                 style: self.visual_style,
                 scale: self.camera.scale,
@@ -97,6 +98,8 @@ impl Viewport {
         self.orientation = view.orientation;
         self.visual_style = view.style;
         self.isolate_floor = view.level_only;
+        self.section_box = view.section_box;
+        self.box_handles = false;
         self.camera = Camera {
             scale: view.scale,
             offset: view.offset.into(),

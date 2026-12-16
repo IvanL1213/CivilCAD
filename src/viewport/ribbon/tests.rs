@@ -1251,7 +1251,7 @@ fn named_views_rename_update_delete_and_history() {
     assert!(rt.state.message.contains("already"));
     rt.state.ui.first = TextEdit::new("Copy");
     press(&mut rt, "apply-form");
-    assert!(rt.state.editor.plan.project.views[2].hidden.is_empty());
+    assert!(rt.state.editor.plan.project.views[3].hidden.is_empty());
     press(&mut rt, "home-view");
     assert_eq!(rt.state.projection().all_ids().len(), 19);
     pick(&mut rt, "orbit", 4);
@@ -1271,7 +1271,7 @@ fn named_views_rename_update_delete_and_history() {
     press(&mut rt, "cmd-z");
     assert_eq!(rt.state.editor.plan.project.home_view, Some(21));
     press(&mut rt, "cmd-y");
-    assert_eq!(rt.state.editor.plan.project.views.len(), 2);
+    assert_eq!(rt.state.editor.plan.project.views.len(), 3);
     assert!(rt.state.editor.plan.project.home_view.is_none());
 }
 
@@ -1347,4 +1347,105 @@ fn batch_cutbacks_preserve_mixed_ends_and_reject_collapsed_spans_atomically() {
     assert_eq!(rt.state.editor.plan.project, before);
     press(&mut rt, "cmd-y");
     assert_eq!(rt.state.editor.plan.project, loaded);
+}
+
+#[test]
+fn plan_selection_box_cuts_neighbours_and_drag_updates_hits_without_model_edits() {
+    let mut rt = workspace("examples/footings.json");
+    let before = rt.state.editor.plan.project.clone();
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x - 160., y + 96.);
+    assert_eq!(rt.state.selected_id(), Some(1));
+    press(&mut rt, "selection-box");
+    assert!(rt.state.tool == Tool::Preview);
+    assert_eq!(
+        rt.state.projection().all_ids(),
+        selection::Ids::from([1, 8, 12, 15])
+    );
+    let v = &rt.state;
+    let section = v.section_box.unwrap();
+    let mut top = section.center();
+    top[2] = section.max[2];
+    let (x, y) = rt.find("drawing").unwrap();
+    let at = point(x, y) + v.camera.offset + v.orientation.screen(top) * v.camera.scale;
+    let end = at + point(0., v.camera.scale);
+    rt.pointer_move(at.x, at.y);
+    rt.pointer_down(at.x, at.y);
+    rt.pointer_move(end.x, end.y);
+    rt.pointer_up(end.x, end.y);
+    rt.frame(0.02);
+    assert!((rt.state.section_box.unwrap().max[2] - 2.7).abs() < 0.001);
+    assert_eq!(
+        rt.state.projection().all_ids(),
+        selection::Ids::from([1, 15])
+    );
+    press(&mut rt, "box-handles");
+    assert!(!rt.state.box_handles);
+    pick(&mut rt, "orbit", 4);
+    click_model(&mut rt, [-5., -3., 2.7]);
+    assert_eq!(rt.state.selected_id(), Some(1));
+    press(&mut rt, "clear-box");
+    assert_eq!(rt.state.projection().all_ids().len(), 19);
+    assert_eq!(rt.state.editor.plan.project, before);
+    press(&mut rt, "plan");
+    assert!(rt.state.section_box.is_none());
+    assert_eq!(rt.state.camera.scale, INITIAL_SCALE);
+}
+
+#[test]
+fn saved_joint_box_survives_orbit_and_can_be_replaced_from_a_multi_selection() {
+    let mut rt = workspace("examples/views.json");
+    press(&mut rt, "tab-View");
+    pick(&mut rt, "named-views", 2);
+    let joint = rt.state.section_box.unwrap();
+    let ids = selection::Ids::from([1, 8, 12]);
+    for i in 0..6 {
+        pick(&mut rt, "orbit", i);
+        assert_eq!(rt.state.projection().all_ids(), ids);
+    }
+    key(&mut rt, Key::Command('a'));
+    press(&mut rt, "only-Beam");
+    press(&mut rt, "selection-box");
+    let larger = rt.state.section_box.unwrap();
+    assert_ne!(larger, joint);
+    assert_eq!(rt.state.multi, selection::Ids::from([8, 12]));
+    press(&mut rt, "save-view");
+    press(&mut rt, "first");
+    key(&mut rt, Key::Text("Framing".into()));
+    key(&mut rt, Key::Enter);
+    press(&mut rt, "clear-box");
+    let path =
+        std::env::temp_dir().join(format!("civilcad-section-box-{}.json", std::process::id()));
+    rt.state.editor.plan.project.save(&path).unwrap();
+    let mut rt = workspace(path.to_str().unwrap());
+    std::fs::remove_file(path).unwrap();
+    press(&mut rt, "tab-View");
+    pick(&mut rt, "named-views", 3);
+    assert_eq!(rt.state.section_box, Some(larger));
+    assert!(!rt.state.box_handles);
+    press(&mut rt, "home-view");
+    assert!(rt.state.section_box.is_none());
+}
+
+#[test]
+fn numeric_section_box_limits_in_top_view_validate_and_discard_clipped_selection() {
+    let mut rt = workspace("examples/views.json");
+    press(&mut rt, "tab-View");
+    pick(&mut rt, "named-views", 2);
+    pick(&mut rt, "orbit", 4);
+    key(&mut rt, Key::Command('a'));
+    let initial = rt.state.section_box;
+    pick(&mut rt, "box-limits", 2);
+    for invalid in ["NaN", "-1", "99999"] {
+        rt.state.ui.second = TextEdit::new(invalid);
+        press(&mut rt, "apply-form");
+        assert_eq!(rt.state.section_box, initial);
+        assert!(rt.state.ui.form.is_some());
+    }
+    rt.state.ui.second = TextEdit::new("3.0001");
+    press(&mut rt, "apply-form");
+    assert_eq!(rt.state.section_box.unwrap().max[2], 3.);
+    assert_eq!(rt.state.selected_ids(), selection::Ids::from([1]));
+    assert_eq!(rt.state.projection().all_ids(), selection::Ids::from([1]));
+    assert_eq!(rt.state.editor.plan.project.views[2].section_box, initial);
 }

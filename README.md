@@ -111,6 +111,14 @@ In **3D**, hover over a wall, column, beam, footing or slab to see its outline, 
 
 These filters affect 3D display and picking only. Project files, schedules and exports keep the complete model.
 
+### Cut a 3D section box
+
+Select an element in plan or a group in 3D and choose **Selection box** in Properties. The box includes 100 mm of space around the selection. Nearby elements are cut at the box faces. Only visible portions can be picked.
+
+Drag a square handle to move one face. Hover to read its world coordinate. For exact cuts use **View → Edit limits** and choose X, Y or Z. Coordinates are in metres, rounded to 1 mm. Top and Bottom views show only X and Y handles. **Fit** brings all faces back into view.
+
+Toggle **Box handles** in the bottom bar for an unobstructed view. **Clear box** restores full extents and keeps temporary visibility settings. Saving a 3D view remembers the box and reopens it with handles hidden. Try **View → Corner joint** from the saved view menu in `examples/views.json`. The box affects the 3D view only. Schedules and exports retain the full model.
+
 ### Save and reopen a 3D view
 
 Open `examples/views.json` and choose **View → Home** for the whole frame. Use the view menu to switch to **Footings below**. The same menu opens saved views from plan.
@@ -258,7 +266,7 @@ Select a wall and choose **To next level**, or use **Extend all to next level** 
 
 Wall schedules report the base elevation in metres and the top level for linked walls. Opening schedules include both the host level elevation and the absolute bottom of each opening in metres. Sill height remains relative to the host level in millimetres.
 
-**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Version 8 files retain optional level names. Version 9 files retain room labels. Version 10 files retain shared wall types. Earlier projects open with independent wall widths. Version 11 files retain materials. Older files start with unassigned materials. Version 12 files retain compound layers. Earlier wall types open with a single core. Version 13 adds structural columns. Version 14 adds supported beams. Version 15 adds isolated footings. Version 16 adds named 3D views and an optional Home view. Saving writes version 17 with signed beam end cutbacks. Older projects start with empty collections for missing categories. Keep a separate copy if you need to open a project in an earlier build.
+**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Version 8 files retain optional level names. Version 9 files retain room labels. Version 10 files retain shared wall types. Earlier projects open with independent wall widths. Version 11 files retain materials. Older files start with unassigned materials. Version 12 files retain compound layers. Earlier wall types open with a single core. Version 13 adds structural columns. Version 14 adds supported beams. Version 15 adds isolated footings. Version 16 adds named 3D views and an optional Home view. Version 17 adds signed beam end cutbacks. Saving writes version 18 with optional section boxes in saved 3D views. Older projects start with empty collections for missing categories. Keep a separate copy if you need to open a project in an earlier build.
 
 Undo (Z), redo (Y) and save (S) work while the drawing has focus. Undo retains up to 100 edits per session. Gross wall quantities count each segment independently, including overlaps. The orthographic 3D preview supports a full horizontal turn and a tilt of 1° to 89° above the horizon. Slabs and overlapping levels can still show incorrect occlusion. CivilCAD uses its own JSON format and cannot open RVT files.
 
