@@ -269,12 +269,13 @@ impl Projection {
         origin: Point,
         scale: f32,
         active: usize,
-        (selected, hover): (Option<u64>, Option<u64>),
+        selected: &std::collections::BTreeSet<u64>,
+        hover: Option<u64>,
         style: VisualStyle,
     ) {
         let mut overlay = Vec::new();
         for face in &self.faces {
-            let palette = if Some(face.id) == selected {
+            let palette = if selected.contains(&face.id) {
                 [0x454545, 0x252525, 0x646464, 0x252525, 0x454545]
             } else if face.level == active {
                 [0xbbbbbb, 0x888888, 0xffffff, 0x777777, 0xc1c1c1]
@@ -288,7 +289,7 @@ impl Projection {
                 VisualStyle::Xray => rgb(palette[face.shade]).alpha(0.24),
             };
             window.path(face.path(origin, scale), None, fill);
-            let is_selected = Some(face.id) == selected;
+            let is_selected = selected.contains(&face.id);
             if style != VisualStyle::Shaded || is_selected {
                 let ink = if is_selected {
                     rgb(0xffffff)
@@ -319,6 +320,66 @@ impl Projection {
     }
 }
 
+impl Projection {
+    pub fn all_ids(&self) -> std::collections::BTreeSet<u64> {
+        self.faces
+            .iter()
+            .filter(|f| !f.rings.is_empty())
+            .map(|f| f.id)
+            .collect()
+    }
+    /// Left-to-right requires the complete projected element. A right-to-left
+    /// crossing also includes outlines intersecting the box and faces covering it.
+    pub fn boxed(&self, start: Point, end: Point) -> std::collections::BTreeSet<u64> {
+        let lo = start.min(end);
+        let hi = start.max(end);
+        let inside = |p: Point| p.cmpge(lo).all() && p.cmple(hi).all();
+        let mut ids = std::collections::BTreeSet::new();
+        let mut outside = std::collections::BTreeSet::new();
+        for f in &self.faces {
+            if f.rings.is_empty() {
+                continue;
+            }
+            if start.x <= end.x {
+                if f.rings.iter().flatten().all(|&p| inside(p)) {
+                    ids.insert(f.id);
+                } else {
+                    outside.insert(f.id);
+                }
+            } else if f.contains(lo)
+                || f.rings.iter().any(|ring| {
+                    ring.iter()
+                        .zip(ring.iter().cycle().skip(1))
+                        .any(|(&a, &b)| {
+                            if inside(a) {
+                                return true;
+                            }
+                            // Clip the segment parameter to the two axis intervals.
+                            let (mut first, mut last) = (0_f32, 1_f32);
+                            for axis in 0..2 {
+                                let d = b[axis] - a[axis];
+                                if d == 0. {
+                                    if a[axis] < lo[axis] || a[axis] > hi[axis] {
+                                        return false;
+                                    }
+                                } else {
+                                    let t = (lo[axis] - a[axis]) / d;
+                                    let u = (hi[axis] - a[axis]) / d;
+                                    first = first.max(t.min(u));
+                                    last = last.min(t.max(u));
+                                }
+                            }
+                            first <= last
+                        })
+                })
+            {
+                ids.insert(f.id);
+            }
+        }
+        ids.retain(|id| !outside.contains(id));
+        ids
+    }
+}
 #[test]
 fn overlapping_faces_cycle_once_per_element_before_nearby_edges() {
     let face = |id, x| Face {

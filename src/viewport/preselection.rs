@@ -107,19 +107,28 @@ impl Viewport {
         })
     }
 
-    pub fn cycle_key(&mut self, e: &rune::KeyEvent, _: &mut rune::Tx) -> bool {
-        if e.key != rune::Key::Tab
-            || e.mods.cmd
-            || e.mods.ctrl
-            || e.mods.alt
-            || e.mods.logo
-            || self.tool != Tool::Preview
+    pub fn cycle_key(&mut self, e: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+        if self.tool != Tool::Preview
             || self.direction.is_some()
             || self.cut.is_some()
             || self.closing
             || self.ui.form_open()
             || self.drag.is_some()
+            || e.mods.alt
         {
+            return false;
+        }
+        if e.key == rune::Key::Left && e.mods.ctrl && !e.mods.shift && !self.previous.is_empty() {
+            tx.instant();
+            self.set_selection(self.previous.clone());
+            return true;
+        }
+        if e.is_command('a') && !e.mods.shift {
+            tx.instant();
+            self.set_selection(self.projection().all_ids());
+            return true;
+        }
+        if e.key != rune::Key::Tab || e.mods.cmd || e.mods.ctrl || e.mods.logo {
             return false;
         }
         let Some(at) = self.cursor.filter(|p| self.bounds.get().contains(p)) else {

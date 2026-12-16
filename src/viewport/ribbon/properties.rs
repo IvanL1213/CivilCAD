@@ -252,6 +252,9 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
     if v.viewing_rooms() {
         return v.room.map(|i| room_details(v, panel, i));
     }
+    if !v.multi.is_empty() {
+        return Some(multi::inspector(v, panel));
+    }
     let panel = if v.tool == Tool::Preview
         && v.direction.is_none()
         && v.cut.is_none()
