@@ -1,7 +1,9 @@
 //! Orthographic preview with continuous orbit and four isometric presets.
+mod section_box;
 mod visibility;
 use crate::drawing::*;
 use crate::model::Project;
+pub use section_box::SectionBox;
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Orientation {
@@ -91,47 +93,59 @@ impl Orientation {
     }
 }
 
-type Solid = (usize, u64, [[f32; 3]; 8]);
+// Matching counterclockwise rings, bottom followed by top. Clipping can
+// create triangle, pentagon and other non-rectangular cut surfaces.
+type Solid = (usize, u64, Vec<[f32; 3]>);
 
 fn push_solid(
     solids: &mut Vec<Solid>,
     level: usize,
     id: u64,
+    view: View,
     corners: [[f32; 2]; 4],
     z: f32,
     top: f32,
 ) {
-    // Anchor shading at the nearest corner. Skew cuts can expose a third side.
-    let depth = |[x, y]: [f32; 2]| x - y;
-    let near = (0..4)
-        .max_by(|&i, &j| depth(corners[i]).total_cmp(&depth(corners[j])))
-        .unwrap();
-    let vertex = |i: usize, h: f32| {
-        let [x, y] = corners[(near + i) % 4];
-        [x, y, h]
+    let Some((z, top)) = view.vertical_range(z, top) else {
+        return;
     };
-    solids.push((
-        level,
-        id,
-        [
-            vertex(3, z),
-            vertex(0, z),
-            vertex(1, z),
-            vertex(3, top),
-            vertex(0, top),
-            vertex(1, top),
-            vertex(2, top),
-            vertex(2, z),
-        ],
-    ));
+    let mut ring = corners.to_vec();
+    if let Some(section) = view.section {
+        ring = section.ring(ring);
+        if ring.is_empty() {
+            return;
+        }
+    }
+    for pt in &mut ring {
+        *pt = view.rotate(*pt);
+    }
+    let depth = |[x, y]: [f32; 2]| x - y;
+    let near = (0..ring.len())
+        .max_by(|&i, &j| depth(ring[i]).total_cmp(&depth(ring[j])))
+        .unwrap();
+    let first = (near + ring.len() - 1) % ring.len();
+    ring.rotate_left(first);
+    let vertices = [z, top]
+        .into_iter()
+        .flat_map(|h| ring.iter().map(move |&[x, y]| [x, y, h]))
+        .collect();
+    solids.push((level, id, vertices));
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
 pub struct View {
+    pub section: Option<SectionBox>,
     pub orientation: Orientation,
     pub only: Option<usize>,
 }
 impl View {
+    fn vertical_range(self, mut bottom: f32, mut top: f32) -> Option<(f32, f32)> {
+        if let Some(section) = self.section {
+            top = top.min(section.max[2]);
+            bottom = bottom.max(section.min[2]);
+        }
+        (top > bottom).then_some((bottom, top))
+    }
     fn rotate(self, p: [f32; 2]) -> [f32; 2] {
         self.orientation.rotate(p)
     }
@@ -151,7 +165,8 @@ fn solids(building: &Project, view: View) -> Vec<Solid> {
                 &mut solids,
                 level,
                 f.id,
-                f.footprint().map(|p| view.rotate(p)),
+                view,
+                f.footprint(),
                 floor.metres() + f.bottom(),
                 floor.metres(),
             );
@@ -162,7 +177,8 @@ fn solids(building: &Project, view: View) -> Vec<Solid> {
                 &mut solids,
                 level,
                 beam.id,
-                span.footprint().map(|p| view.rotate(p)),
+                view,
+                span.footprint(),
                 floor.metres() + bottom,
                 floor.metres() + top,
             );
@@ -172,7 +188,8 @@ fn solids(building: &Project, view: View) -> Vec<Solid> {
                 &mut solids,
                 level,
                 c.id,
-                c.footprint().map(|p| view.rotate(p)),
+                view,
+                c.footprint(),
                 floor.metres(),
                 floor.metres() + c.height as f32 / 1000.,
             );
@@ -181,8 +198,8 @@ fn solids(building: &Project, view: View) -> Vec<Solid> {
             for [a, b, base, height] in crate::rooms::render_sections(wall, &floor.walls) {
                 let z = floor.metres() + base;
                 let top = floor.metres() + height;
-                let corners = wall.footprint(a, b).map(|p| view.rotate(p));
-                push_solid(&mut solids, level, wall.id, corners, z, top);
+                let corners = wall.footprint(a, b);
+                push_solid(&mut solids, level, wall.id, view, corners, z, top);
             }
         }
     }
@@ -196,6 +213,13 @@ pub fn set_center(building: &Project, ids: &std::collections::BTreeSet<u64>) -> 
     center(building, None, |id| ids.contains(&id))
 }
 fn center(building: &Project, only: Option<usize>, include: impl Fn(u64) -> bool) -> [f32; 3] {
+    bounds(building, only, include).map_or([0.; 3], |(lo, hi)| ((lo + hi) * 0.5).to_array())
+}
+fn bounds(
+    building: &Project,
+    only: Option<usize>,
+    include: impl Fn(u64) -> bool,
+) -> Option<(glam::Vec3, glam::Vec3)> {
     let mut lo = glam::Vec3::splat(f32::INFINITY);
     let mut hi = -lo;
     for (_, id, vertices) in solids(
@@ -228,10 +252,7 @@ fn center(building: &Project, only: Option<usize>, include: impl Fn(u64) -> bool
             lo.z = lo.z.min(l.metres() - s.thickness_mm as f32 / 1000.);
         }
     }
-    if !hi.is_finite() {
-        return [0.; 3];
-    }
-    ((lo + hi) * 0.5).to_array()
+    hi.is_finite().then_some((lo, hi))
 }
 
 pub fn selection_center(plan: &crate::model::Plan) -> Option<[f32; 3]> {
@@ -364,6 +385,7 @@ fn orbit_bounds_contain_all_frame_vertices_at_extreme_pitches() {
             let view = View {
                 orientation,
                 only: None,
+                section: None,
             };
             let (lo, hi) = extents(&project, view).unwrap();
             for (_, _, points) in solids(&project, View::default()) {

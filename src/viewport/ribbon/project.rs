@@ -210,6 +210,26 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
 }
 pub(super) fn views(v: &Viewport, r: El) -> El {
     let mut r = named::tools(v, r);
+    if let Some(section) = v.section_box {
+        r = r.child(group(
+            "Section box",
+            picker(
+                "box-limits",
+                ["X limits", "Y limits", "Z limits"]
+                    .map(String::from)
+                    .to_vec(),
+                None,
+                "Edit limits",
+                move |s, i| {
+                    Form::BoxLimits(i).open(
+                        s,
+                        &format!("{:.3}", section.min[i]),
+                        &format!("{:.3}", section.max[i]),
+                    );
+                },
+            ),
+        ));
+    }
     let side = side(v);
     r = r.child(group(
         "Vertical views",

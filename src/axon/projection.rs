@@ -9,7 +9,7 @@ struct Face {
     shade: usize,
     rings: Vec<Vec<Point>>,
     // Original member face before visibility splitting. Slabs use their rings.
-    corners: Option<[Point; 4]>,
+    corners: Option<Vec<Point>>,
 }
 
 impl Face {
@@ -62,7 +62,7 @@ impl Face {
         path
     }
     fn outline(&self, origin: Point, scale: f32) -> Path {
-        let Some(corners) = self.corners else {
+        let Some(corners) = &self.corners else {
             return self.path(origin, scale);
         };
         let mut outline = rune::shape::Path::new();
@@ -118,22 +118,37 @@ impl Projection {
         let mut horizontal = vec![];
         let bottom_view = view.orientation.is_bottom();
         let vertical_view = bottom_view || view.orientation.is_top();
-        let solids = solids(building, view);
-        for group in solids.chunk_by(|a, b| a.0 == b.0) {
-            let level = group[0].0;
-            let floor = &building.levels[level];
+        let mut solids = solids(building, view);
+        solids.retain(|s| include(s.1));
+        let mut remaining = solids.as_slice();
+        for (level, floor) in building.levels.iter().enumerate() {
+            if !view.visible(level) {
+                continue;
+            }
+            let (group, rest) = remaining.split_at(remaining.partition_point(|s| s.0 == level));
+            remaining = rest;
             if let Some(slab) = &floor.slab
                 && include(slab.id)
+                && let Some((bottom, z)) = view.vertical_range(
+                    floor.metres() - slab.thickness_mm as f32 / 1000.,
+                    floor.metres(),
+                )
             {
-                let z = floor.metres();
-                let bottom = z - slab.thickness_mm as f32 / 1000.;
                 let face_height = if bottom_view { bottom } else { z };
-                let at = |[x, y]: [f64; 2], h| {
-                    view.orientation.screen([x as f32 / 10., y as f32 / 10., h])
-                };
+                let at = |[x, y]: [f32; 2], h| view.orientation.screen([x, y, h]);
                 let mut surface = Vec::new();
                 for room in crate::rooms::detect(&floor.walls) {
                     for ring in room.rings {
+                        let mut ring = ring
+                            .into_iter()
+                            .map(|p| p.map(|x| x as f32 / 10.))
+                            .collect::<Vec<_>>();
+                        if let Some(section) = view.section {
+                            ring = section.ring(ring);
+                        }
+                        if ring.is_empty() {
+                            continue;
+                        }
                         for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
                             if !vertical_view && at(b, z).x > at(a, z).x {
                                 faces.push(Face {
@@ -153,47 +168,37 @@ impl Projection {
                         surface.push(ring.into_iter().map(|p| at(p, face_height)).collect());
                     }
                 }
-                let slab_face = Face {
-                    level,
-                    id: slab.id,
-                    shade: 4,
-                    rings: surface,
-                    corners: None,
-                };
-                if vertical_view {
-                    horizontal.push((face_height, slab_face));
-                } else {
-                    faces.push(slab_face);
+                if !surface.is_empty() {
+                    let slab_face = Face {
+                        level,
+                        id: slab.id,
+                        shade: 4,
+                        rings: surface,
+                        corners: None,
+                    };
+                    if vertical_view {
+                        horizontal.push((face_height, slab_face));
+                    } else {
+                        faces.push(slab_face);
+                    }
                 }
             }
-            // Slab boundaries depend on the original level even if all its walls are hidden.
-            let members;
-            let group = if group.iter().all(|s| include(s.1)) {
-                group
-            } else {
-                members = group
-                    .iter()
-                    .filter(|s| include(s.1))
-                    .copied()
-                    .collect::<Vec<_>>();
-                members.as_slice()
-            };
             if vertical_view {
-                let indices = if bottom_view {
-                    [0, 1, 2, 7]
-                } else {
-                    visibility::FACES[2]
-                };
-                for &(_, id, solid) in group {
-                    let corners = indices.map(|i| Point::from(view.orientation.project(solid[i])));
+                for (_, id, solid) in group {
+                    let (bottom, top) = solid.split_at(solid.len() / 2);
+                    let cap = if bottom_view { bottom } else { top };
+                    let ring = cap
+                        .iter()
+                        .map(|&p| Point::from(view.orientation.project(p)))
+                        .collect();
                     horizontal.push((
-                        solid[indices[0]][2],
+                        cap[0][2],
                         Face {
                             level,
-                            id,
+                            id: *id,
                             shade: 2,
-                            rings: vec![corners.to_vec()],
-                            corners: Some(corners),
+                            rings: vec![ring],
+                            corners: None,
                         },
                     ));
                 }
@@ -206,8 +211,10 @@ impl Projection {
                     .map(|v| Point::from(view.orientation.project(v.as_vec3().to_array())))
                     .collect();
                 let solid = &group[face.source];
-                let corners = visibility::FACES[face.face_index]
-                    .map(|i| Point::from(view.orientation.project(solid.2[i])));
+                let corners = visibility::surface(&solid.2, face.side)
+                    .into_iter()
+                    .map(|p| Point::from(view.orientation.project(p)))
+                    .collect();
                 faces.push(Face {
                     level,
                     id: solid.1,
@@ -450,6 +457,7 @@ fn top_view_picks_the_highest_surface_even_across_levels() {
     let view = View {
         orientation: Orientation::TOP,
         only: None,
+        section: None,
     };
     let point = view.orientation.screen([2., 0., 0.]);
     let projection = Projection::new(&plan.project, view, |_| true);

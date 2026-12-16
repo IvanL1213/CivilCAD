@@ -129,6 +129,23 @@ pub(super) fn status_controls(v: &Viewport) -> El {
                     s.fit_preview()
                 },
             ));
+        if v.section_box.is_some() {
+            row = row
+                .child(toggle(
+                    "box-handles",
+                    "Box handles",
+                    v.box_handles,
+                    "Show or hide the draggable section box",
+                    |s| s.box_handles = !s.box_handles,
+                ))
+                .child(toggle(
+                    "clear-box",
+                    "Clear box",
+                    false,
+                    "Remove the section box",
+                    Viewport::clear_box,
+                ));
+        }
         if !v.visibility.hidden.is_empty() {
             row = row.child(toggle(
                 "show-hidden",

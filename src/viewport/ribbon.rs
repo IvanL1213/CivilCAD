@@ -520,6 +520,9 @@ fn interactive(canvas: El) -> El {
                     {
                         if middle {
                             v.begin_orbit()
+                        } else if let Some(handle) = v.box_handle(at) {
+                            v.drag = Some(handle);
+                            v.cycle = None;
                         } else {
                             v.drag = Some(Navigation::PendingPick(
                                 at,
@@ -538,7 +541,9 @@ fn interactive(canvas: El) -> El {
                 Phase::Move | Phase::Up => {
                     v.navigate(d.dx, d.dy);
                     if d.phase == Phase::Up {
-                        if let Some(Navigation::PendingPick(start, mode)) = v.drag {
+                        if matches!(v.drag, Some(Navigation::ResizeBox(..))) {
+                            v.finish_box();
+                        } else if let Some(Navigation::PendingPick(start, mode)) = v.drag {
                             tx.instant();
                             v.pick_3d(start, mode);
                         } else if let Some(Navigation::BoxPick(a, b, mode)) = v.drag {
@@ -697,7 +702,10 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
         format!("{}   {}", l.title(p.level), l.label())
     };
     let hint = match v.ui.form {
-        Some(Form::BeamEnds(_)) if !v.message.is_empty() => v.message.clone(),
+        Some(Form::BeamEnds(_) | Form::BoxLimits(_)) if !v.message.is_empty() => v.message.clone(),
+        Some(Form::BoxLimits(_)) => {
+            "World coordinates in metres · Rounded to 1 mm · Esc to cancel".into()
+        }
         Some(Form::BeamEnds(structure::Ends::Defaults)) => {
             "Applies to new beams in this session · Enter values in mm · Esc to cancel".into()
         }
