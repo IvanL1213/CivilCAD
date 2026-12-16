@@ -337,5 +337,16 @@ pub(super) fn beam_details(v: &Viewport, i: usize, mut r: El) -> El {
         "Gross volume",
         caption(format!("{:.4} m³", span.volume()), 14., INK),
     ))
+    .child(detail(
+        "Cut length · volume",
+        caption(
+            match (span.cut_length, span.cut_volume()) {
+                (Some(m), Some(v)) => format!("{m:.3} m · {v:.4} m³"),
+                _ => "Check supports".into(),
+            },
+            14.,
+            INK,
+        ),
+    ))
     .child(action("Delete beam", |s| s.command("delete")))
 }

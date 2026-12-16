@@ -39,7 +39,24 @@ def check(path):
             assert math.isclose(min(elevations), -0.5) and max(elevations) == 0
     if path.stem == "frame":
         assert len(model.by_type("IfcRelConnectsElements")) == 14
-        for kind, count, volume in [("IfcBeam", 7, 5.7), ("IfcColumn", 6, 5.184)]:
+        # Four 5 m bays meet the 400 mm faces, three 6 m bays the 600 mm faces.
+        clear_volume = (4 * 4.6 + 3 * 5.4) * 0.3 * 0.5
+        for beam in model.by_type("IfcBeam"):
+            shape = ifcopenshell.geom.create_shape(settings, beam)
+            vertices = ifcopenshell.util.shape.get_vertices(shape.geometry)
+            axis = max((0, 1), key=lambda i: max(vertices[:, i]) - min(vertices[:, i]))
+            ends = sorted(vertices[:, axis])
+            supports = [rel.RelatingElement for rel in beam.ConnectedFrom]
+            assert len(supports) == 2
+            bounds = []
+            for column in supports:
+                shape = ifcopenshell.geom.create_shape(settings, column)
+                points = ifcopenshell.util.shape.get_vertices(shape.geometry)[:, axis]
+                bounds.append((min(points), max(points)))
+            left, right = sorted(bounds)
+            assert math.isclose(ends[0], left[1], abs_tol=1e-6)
+            assert math.isclose(ends[-1], right[0], abs_tol=1e-6)
+        for kind, count, volume in [("IfcBeam", 7, clear_volume), ("IfcColumn", 6, 5.184)]:
             objects = model.by_type(kind)
             assert len(objects) == count
             assert math.isclose(sum(volumes[o.id()] for o in objects), volume, abs_tol=1e-5)

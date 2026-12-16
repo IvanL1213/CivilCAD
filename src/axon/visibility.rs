@@ -11,25 +11,24 @@ pub(super) struct Face {
     pub vertices: Vec<DVec3>,
     normal: DVec3,
     pub shade: usize,
+    pub face_index: usize,
     pub source: usize,
 }
 impl Face {
-    fn new(source: usize, vertices: Vec<DVec3>, shade: usize) -> Option<Self> {
-        let mut normal = (vertices[1] - vertices[0])
+    fn new(source: usize, vertices: Vec<DVec3>, face_index: usize) -> Option<Self> {
+        let normal = (vertices[1] - vertices[0])
             .cross(vertices[2] - vertices[0])
             .normalize_or_zero();
         let dot = normal.dot(EYE);
-        if dot.abs() < 1e-10 {
+        if dot <= 1e-10 {
             return None;
-        }
-        if dot < 0. {
-            normal = -normal
         }
         Some(Self {
             vertices,
             source,
             normal,
-            shade,
+            face_index,
+            shade: [0, 1, 2, 0, 1][face_index],
         })
     }
     fn split(
@@ -79,15 +78,21 @@ impl Face {
     }
 }
 
-pub(super) const FACES: [[usize; 4]; 3] = [[0, 1, 4, 3], [1, 2, 5, 4], [3, 4, 5, 6]];
+pub(super) const FACES: [[usize; 4]; 5] = [
+    [0, 1, 4, 3],
+    [1, 2, 5, 4],
+    [3, 4, 5, 6],
+    [2, 7, 6, 5],
+    [7, 0, 3, 6],
+];
 pub(super) fn ordered(solids: &[Solid]) -> Vec<Face> {
     let mut faces = Vec::with_capacity(3 * solids.len());
     for (source, (_, _, corners)) in solids.iter().enumerate() {
-        for (shade, indices) in FACES.into_iter().enumerate() {
+        for (face_index, indices) in FACES.into_iter().enumerate() {
             let vertices = indices
                 .map(|i| DVec3::from(corners[i].map(f64::from)))
                 .to_vec();
-            if let Some(face) = Face::new(source, vertices, shade) {
+            if let Some(face) = Face::new(source, vertices, face_index) {
                 faces.push(face)
             }
         }
@@ -136,6 +141,21 @@ mod tests {
 
     // A ray through an interior point on a common top plane must see that
     // plane last, regardless of the order in which the members were created.
+    #[test]
+    fn oblique_ends_can_expose_three_sides_at_once() {
+        let mut solids = Vec::new();
+        super::super::push_solid(
+            &mut solids,
+            0,
+            1,
+            [[0., 0.], [5., 0.], [7., 1.], [-2., 1.]],
+            0.,
+            1.,
+        );
+        let faces = ordered(&solids);
+        assert_eq!(faces.iter().filter(|f| f.shade != 2).count(), 3);
+        assert!(faces.iter().all(|f| f.normal.dot(EYE) > 0.));
+    }
     #[test]
     fn end_caps_never_show_through_beam_column_joints() {
         let model = Project::load(Path::new("examples/frame.json")).unwrap();

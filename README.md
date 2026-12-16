@@ -58,7 +58,9 @@ Columns are axis-aligned geometric elements. They do not define room boundaries,
 
 Try `cargo run --locked -- examples/frame.json`. Choose **Structure → Beam** (B) and click two columns. Keep clicking to chain spans or press Escape to finish. **Frame columns** connects neighbours along common X and Y axes on the active floor. Existing pairs and supports below 500 mm are skipped. Undo removes a whole batch.
 
-A new beam is 300 mm wide and 500 mm deep. Select its outline between supports and use Properties to edit the section. Beams follow moved supports and sit at the lower column top. Deleting a supporting column removes its connected beams in the same undo step. **Copy to top** remaps the connections. **Export → Beams** reports centre-to-centre lengths and gross volumes, including the overlap at supports.
+A new beam is 300 mm wide and 500 mm deep. Select its outline between supports and use Properties to edit the section. Beams follow moved supports and sit at the lower column top. Deleting a supporting column removes its connected beams in the same undo step. **Copy to top** remaps the connections. Beam ends meet the column faces crossed by the centreline. Moving, resizing or rotating a column updates both the geometry and the quantities. A skew beam uses a flat cut on each face and can overhang a corner. **Export → Beams** includes the centre-to-centre span and gross volume alongside the cut length and cut volume shown in Properties. In the frame example, B8 spans 5 m between centres and measures 4.6 m between faces.
+
+If touching columns or crossed cuts leave no usable beam, **View → Review model** flags the join. The beam keeps its centre-to-centre geometry in views and exports until the supports are corrected. Its cut quantities stay blank.
 
 ## Place isolated footings
 

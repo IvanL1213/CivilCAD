@@ -356,7 +356,7 @@ fn manual_beam_chain_select_and_export() {
     press(&mut rt, "cmd-beams");
     let csv = std::fs::read_to_string(dir.join("columns.beams.csv")).unwrap();
     assert_eq!(csv.lines().count(), 3);
-    assert!(csv.contains("8,1,4,5,5.000"));
+    assert!(csv.contains("8,1,4,5,5.000,300,500,3100,3600,0.7500,4.600,0.6900"));
     std::fs::remove_file(dir.join("columns.beams.csv")).unwrap();
     std::fs::remove_dir(dir).unwrap();
     key(&mut rt, Key::Delete);
@@ -740,9 +740,23 @@ fn select_in_3d_inspect_rotate_undo_and_locate_in_plan() {
     assert!(rt.find("properties").is_some());
     key(&mut rt, Key::Text("r".into()));
     assert_eq!(rt.state.selected_column().unwrap().width, 600);
+    let clear_lengths = |rt: &Runtime<Viewport>| {
+        rt.state.editor.plan.project.levels[0]
+            .spans()
+            .map(|(_, s)| (s.cut_length.unwrap() * 1000.).round() as i32)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        clear_lengths(&rt),
+        [4500, 4600, 4600, 4600, 5500, 5400, 5400]
+    );
     assert!(rt.state.tool == Tool::Preview);
     press(&mut rt, "cmd-z");
     assert!(rt.state.editor.plan.project == before);
+    assert_eq!(
+        clear_lengths(&rt),
+        [4600, 4600, 4600, 4600, 5400, 5400, 5400]
+    );
     assert!(rt.find("properties").is_none());
     click_model(&mut rt, [-2.5, -3., 3.6]);
     assert_eq!(rt.state.selected_id(), Some(8));

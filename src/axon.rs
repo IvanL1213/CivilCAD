@@ -101,7 +101,7 @@ fn push_solid(
     z: f32,
     top: f32,
 ) {
-    // Both visible sides meet at the vertex nearest the viewer.
+    // Anchor shading at the nearest corner. Skew cuts can expose a third side.
     let depth = |[x, y]: [f32; 2]| x - y;
     let near = (0..4)
         .max_by(|&i, &j| depth(corners[i]).total_cmp(&depth(corners[j])))
@@ -249,7 +249,13 @@ pub fn selection_center(plan: &crate::model::Plan) -> Option<[f32; 3]> {
     } else if let Some(i) = plan.beam {
         let span = l.beams.get(i)?.span(l)?;
         let [bottom, top] = span.heights();
-        Some(center(span.axis.a, span.axis.b, (bottom + top) / 2.))
+        let [x, y] = span
+            .footprint()
+            .map(glam::Vec2::from_array)
+            .into_iter()
+            .sum::<glam::Vec2>()
+            .to_array();
+        Some([x / 4., y / 4., l.metres() + (bottom + top) / 2.])
     } else if let Some(i) = plan.footing {
         let pad = l.footings.get(i)?;
         Some(center(pad.center, pad.center, pad.bottom() / 2.))

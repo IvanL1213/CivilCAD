@@ -18,13 +18,13 @@ pub struct Issue {
     pub description: String,
 }
 
-// A separating axis exists if either rectangle has a face outside the other.
+// A separating axis exists if either convex polygon has a face outside the other.
 // Touching faces are permitted. Project relative to a common origin.
 fn clash(a: [[f32; 2]; 4], b: [[f32; 2]; 4]) -> bool {
     for poly in [a, b] {
-        for edge in [1, 3] {
-            let x = f64::from(poly[edge][0]) - f64::from(poly[0][0]);
-            let y = f64::from(poly[edge][1]) - f64::from(poly[0][1]);
+        for (p, q) in poly.iter().zip(poly.iter().cycle().skip(1)) {
+            let x = f64::from(q[1]) - f64::from(p[1]);
+            let y = f64::from(p[0]) - f64::from(q[0]);
             let len = x.hypot(y);
             let range = |points: [[f32; 2]; 4]| {
                 let projection = points.map(|[u, v]| {
@@ -109,6 +109,13 @@ impl Project {
                 }
             }
             for (i, (b, s)) in spans.iter().enumerate() {
+                if s.cut_length.is_none() {
+                    report(
+                        Target::Beam(i),
+                        midpoint(s.axis.a, s.axis.b),
+                        format!("Beam B{} has no clear span between support faces", b.id),
+                    );
+                }
                 for (other, t) in &spans[..i] {
                     if b.supports.iter().any(|id| other.supports.contains(id)) {
                         continue;
