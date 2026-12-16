@@ -86,6 +86,7 @@ pub struct Viewport {
     ui: ribbon::Ribbon,
     camera: Camera,
     plan_camera: Option<Camera>,
+    named_view: Option<u64>,
     projection_cache: std::cell::RefCell<Option<preselection::CachedView>>,
     cycle: Option<preselection::Cycle>,
     orientation: crate::axon::Orientation,
@@ -177,6 +178,7 @@ impl Viewport {
             ui: Default::default(),
             camera: Camera::default(),
             plan_camera: None,
+            named_view: None,
             projection_cache: Default::default(),
             cycle: None,
             orientation: Default::default(),
@@ -434,6 +436,7 @@ impl Viewport {
     }
 
     fn show_in_plan(&mut self) {
+        self.named_view = None;
         self.visibility = Default::default();
         self.category_scope = false;
         if let Some(camera) = self.plan_camera.take() {
@@ -560,6 +563,7 @@ impl Viewport {
         };
     }
     pub fn cancel(&mut self) {
+        self.named_view = None;
         self.visibility = Default::default();
         self.drag = None;
         self.clear_3d_selection();
@@ -1181,13 +1185,18 @@ impl Viewport {
                 }
                 self.start = None;
                 self.pending = None;
-                self.editor.history(key == "y");
+                let reframe = self.editor.history(key == "y");
+                self.named_view = self
+                    .named_view
+                    .filter(|id| self.editor.plan.project.views.iter().any(|v| v.id == *id));
                 self.drawing_type = self
                     .drawing_type
                     .filter(|&k| k < self.editor.plan.project.wall_types.len());
                 if self.tool == Tool::Preview {
                     self.clear_3d_selection();
-                    self.fit_preview();
+                    if reframe {
+                        self.fit_preview();
+                    }
                 }
             }
             "delete" | "backspace" => self.editor.edit(|p| {

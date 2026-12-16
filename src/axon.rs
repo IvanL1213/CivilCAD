@@ -3,7 +3,7 @@ mod visibility;
 use crate::drawing::*;
 use crate::model::Project;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Orientation {
     yaw: f32,
     pitch: f32,
@@ -31,6 +31,11 @@ impl Orientation {
         pitch: -90.,
     };
 
+    pub fn valid(self) -> bool {
+        self.is_bottom()
+            || self.is_top()
+            || (0.0..=360.).contains(&self.yaw) && (1.0..=89.).contains(&self.pitch)
+    }
     pub fn is_bottom(self) -> bool {
         self == Self::BOTTOM
     }

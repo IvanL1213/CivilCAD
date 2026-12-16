@@ -2,6 +2,7 @@ use super::*;
 use crate::{compound::Layer, model::Property, rooms::Tag};
 #[derive(Clone, Copy)]
 pub(super) enum Form {
+    NamedView(Option<u64>),
     Level,
     Type(usize, Option<usize>),
     Material(usize, Option<usize>),
@@ -35,6 +36,7 @@ impl Form {
         let p = &v.editor.plan;
         let project = &p.project;
         match self {
+            Self::NamedView(id) => v.save_named(id, a)?,
             Self::Level => {
                 if !a.is_empty() {
                     project.check_name(p.level, &a)?
@@ -102,6 +104,7 @@ impl Form {
     }
     pub(super) fn controls(self, v: &Viewport, r: El) -> El {
         let (title, first, second) = match self {
+            Self::NamedView(_) => ("3D view", "Name this view", None),
             Self::Level => ("Level name", "Blank to reset", None),
             Self::Type(..) => ("Wall type", "Type name", None),
             Self::Material(..) => (
@@ -122,6 +125,9 @@ impl Form {
                     }
                 }),
         );
+        if let Self::NamedView(id) = self {
+            a = named::options(v, id, a);
+        }
         if let Some(name) = second {
             a = a.child(
                 field(&v.ui.second, "second", name)
@@ -139,8 +145,12 @@ impl Form {
                 true,
                 true,
             )
+            .key("apply-form")
             .on_press(move |s: &mut Viewport| self.submit(s, true)),
         );
+        if let Self::NamedView(Some(id)) = self {
+            a = a.child(named::remove(id));
+        }
         if matches!(self, Self::Material(_, None)) {
             a = a.child(action("Add to library only", move |s| {
                 self.submit(s, false)

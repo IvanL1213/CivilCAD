@@ -11,6 +11,13 @@ pub(super) fn picker(
 ) -> El {
     let selected = current.filter(|&i| i < labels.len());
     let title = selected.map_or(placeholder, |i| labels[i].as_str());
+    // Keep long project names from pushing neighbouring actions off the ribbon.
+    // The menu itself always shows the full name.
+    let title = if title.chars().count() > 24 {
+        format!("{}…", title.chars().take(23).collect::<String>())
+    } else {
+        title.to_owned()
+    };
     let count = labels.len();
     let native = rune::popup_menu_supported() || cfg!(test);
     let suffix = if native { "▾" } else { "›" };

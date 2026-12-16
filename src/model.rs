@@ -666,6 +666,10 @@ pub struct Project {
     pub grids: Vec<crate::grids::Grid>,
     #[serde(default)]
     pub sections: Vec<SavedSection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub views: Vec<crate::views::SavedView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_view: Option<u64>,
     version: u8,
     next_id: u64,
     pub levels: Vec<Level>,
@@ -673,11 +677,13 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 15,
+            version: 16,
             materials: vec![],
             wall_types: vec![],
             grids: vec![],
             sections: vec![],
+            views: vec![],
+            home_view: None,
             next_id: 1,
             levels: vec![Level::empty(0)],
         }
@@ -795,6 +801,13 @@ impl Project {
         })
     }
 
+    pub fn add_view(&mut self, mut view: crate::views::SavedView) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        view.id = id;
+        self.views.push(view);
+        id
+    }
     pub fn section_id(&self, cut: crate::elevation::Section) -> Option<u64> {
         self.sections.iter().find(|s| s.cut == cut).map(|s| s.id)
     }
@@ -1084,9 +1097,9 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3..=15 => {
+            3..=16 => {
                 let mut p: Self = serde_json::from_slice(bytes)?;
-                p.version = 15;
+                p.version = 16;
                 p
             }
             _ => return Err(invalid()),
@@ -1108,6 +1121,8 @@ impl Project {
                     && project.check_type_name(Some(i), &t.name).is_ok()
             })
             || !crate::grids::valid(&project.grids)
+            || !project.valid_views()
+            || !project.views.iter().all(|v| unique(v.id))
             || !project.sections.iter().all(|s| {
                 unique(s.id) && s.cut.coordinate.unsigned_abs() <= 100000 && positions.insert(s.cut)
             })
@@ -1371,6 +1386,14 @@ impl Plan {
         if self.project.can_remove(self.level) {
             let levels = &mut self.project.levels;
             levels.remove(self.level);
+            for v in &mut self.project.views {
+                if v.level == self.level {
+                    v.level = self.level.min(levels.len() - 1);
+                    v.level_only = false;
+                } else if v.level > self.level {
+                    v.level -= 1;
+                }
+            }
             self.level = self.level.min(levels.len() - 1);
             self.selected = None;
         }
@@ -1393,7 +1416,16 @@ impl Editor {
             next.project.next_id = next.project.next_id.max(latest.project.next_id);
         }
         change(&mut next);
-        if next.project.levels == self.plan.project.levels
+        let same_levels = next.project.levels == self.plan.project.levels;
+        if !same_levels && next.project.views.iter().any(|v| !v.hidden.is_empty()) {
+            let ids = next.project.element_ids();
+            for v in &mut next.project.views {
+                v.hidden.retain(|id| ids.contains(id));
+            }
+        }
+        if same_levels
+            && next.project.views == self.plan.project.views
+            && next.project.home_view == self.plan.project.home_view
             && next.project.grids == self.plan.project.grids
             && next.project.wall_types == self.plan.project.wall_types
             && next.project.materials == self.plan.project.materials
@@ -1407,14 +1439,20 @@ impl Editor {
         }
         self.undo.push(std::mem::replace(&mut self.plan, next));
     }
-    pub fn history(&mut self, redo: bool) {
+    /// Returns whether the geometry or active level needs reframing.
+    pub fn history(&mut self, redo: bool) -> bool {
         let (src, dst) = if redo {
             (&mut self.redo, &mut self.undo)
         } else {
             (&mut self.undo, &mut self.redo)
         };
         if let Some(plan) = src.pop() {
+            let reframe =
+                self.plan.level != plan.level || self.plan.project.levels != plan.project.levels;
             dst.push(std::mem::replace(&mut self.plan, plan));
+            reframe
+        } else {
+            false
         }
     }
 }
@@ -1431,7 +1469,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 15);
+        assert_eq!(p.version, 16);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -1558,7 +1596,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 15);
+        assert_eq!(p.version, 16);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -1882,7 +1920,7 @@ fn diagonal_walls_preserve_station_and_dimensions() {
 #[test]
 fn slab_follows_boundaries_and_level_copy() {
     let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
-    assert_eq!(project.version, 15);
+    assert_eq!(project.version, 16);
     assert!(
         project
             .slab_schedule()
