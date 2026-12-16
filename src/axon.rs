@@ -213,12 +213,14 @@ pub fn set_center(building: &Project, ids: &std::collections::BTreeSet<u64>) -> 
     center(building, None, |id| ids.contains(&id))
 }
 fn center(building: &Project, only: Option<usize>, include: impl Fn(u64) -> bool) -> [f32; 3] {
-    bounds(building, only, include).map_or([0.; 3], |(lo, hi)| ((lo + hi) * 0.5).to_array())
+    bounds(building, only, include, glam::DMat2::IDENTITY)
+        .map_or([0.; 3], |(lo, hi)| ((lo + hi) * 0.5).to_array())
 }
 fn bounds(
     building: &Project,
     only: Option<usize>,
     include: impl Fn(u64) -> bool,
+    axes: glam::DMat2,
 ) -> Option<(glam::Vec3, glam::Vec3)> {
     let mut lo = glam::Vec3::splat(f32::INFINITY);
     let mut hi = -lo;
@@ -233,8 +235,9 @@ fn bounds(
             continue;
         }
         for v in vertices {
-            lo = lo.min(v.into());
-            hi = hi.max(v.into());
+            let p = glam::Vec3::from(section_box::transform(axes, v));
+            lo = lo.min(p);
+            hi = hi.max(p);
         }
     }
     for (i, l) in building.levels.iter().enumerate() {
@@ -244,7 +247,10 @@ fn bounds(
         {
             for room in crate::rooms::detect(&l.walls) {
                 for [x, y] in room.rings.into_iter().flatten() {
-                    let p = glam::Vec3::new(x as f32 / 10., y as f32 / 10., l.metres());
+                    let p = glam::Vec3::from(section_box::transform(
+                        axes,
+                        [x as f32 / 10., y as f32 / 10., l.metres()],
+                    ));
                     lo = lo.min(p);
                     hi = hi.max(p);
                 }

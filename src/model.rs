@@ -677,7 +677,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 18,
+            version: 19,
             materials: vec![],
             wall_types: vec![],
             grids: vec![],
@@ -1097,9 +1097,9 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3..=18 => {
+            3..=19 => {
                 let mut p: Self = serde_json::from_slice(bytes)?;
-                p.version = 18;
+                p.version = 19;
                 p
             }
             _ => return Err(invalid()),
@@ -1469,7 +1469,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 18);
+        assert_eq!(p.version, 19);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -1596,7 +1596,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 18);
+        assert_eq!(p.version, 19);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -1920,7 +1920,7 @@ fn diagonal_walls_preserve_station_and_dimensions() {
 #[test]
 fn slab_follows_boundaries_and_level_copy() {
     let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
-    assert_eq!(project.version, 18);
+    assert_eq!(project.version, 19);
     assert!(
         project
             .slab_schedule()

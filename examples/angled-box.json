@@ -1,0 +1,109 @@
+{
+  "version": 19,
+  "next_id": 8,
+  "levels": [
+    {
+      "name": "Ground",
+      "elevation_mm": 0,
+      "walls": [],
+      "columns": [
+        {
+          "id": 1,
+          "center": [
+            -40,
+            -30
+          ],
+          "width": 400,
+          "depth": 600,
+          "height": 3600,
+          "to_next": false
+        },
+        {
+          "id": 2,
+          "center": [
+            40,
+            30
+          ],
+          "width": 400,
+          "depth": 600,
+          "height": 3600,
+          "to_next": false
+        },
+        {
+          "id": 3,
+          "center": [
+            -30,
+            40
+          ],
+          "width": 400,
+          "depth": 600,
+          "height": 2850,
+          "to_next": false
+        },
+        {
+          "id": 4,
+          "center": [
+            30,
+            -40
+          ],
+          "width": 400,
+          "depth": 600,
+          "height": 2850,
+          "to_next": false
+        }
+      ],
+      "beams": [
+        {
+          "id": 5,
+          "supports": [
+            1,
+            2
+          ],
+          "width": 300,
+          "depth": 500
+        },
+        {
+          "id": 6,
+          "supports": [
+            3,
+            4
+          ],
+          "width": 300,
+          "depth": 500
+        }
+      ]
+    }
+  ],
+  "views": [
+    {
+      "id": 7,
+      "name": "Crossing beams",
+      "orientation": {
+        "yaw": 345,
+        "pitch": 35.26439
+      },
+      "style": "Shaded",
+      "level": 0,
+      "level_only": false,
+      "scale": 125,
+      "offset": [
+        0,
+        375
+      ],
+      "section_box": {
+        "angle": 36.869898,
+        "min": [
+          -2,
+          -0.8,
+          2.1
+        ],
+        "max": [
+          2,
+          0.8,
+          3.9
+        ]
+      }
+    }
+  ],
+  "home_view": 7
+}
