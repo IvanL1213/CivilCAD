@@ -1,4 +1,5 @@
 //! A3 landscape plans. Geometry is in metres, sheet coordinates in millimetres.
+pub mod axon;
 mod room_schedule;
 use crate::{
     model::{Level, Opening, Project, XY},
@@ -583,11 +584,12 @@ fn document(count: usize, render: impl Fn(usize) -> String) -> Vec<u8> {
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         format!("<< /Type /Pages /Count {count} /Kids [{kids}] >>"),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".into(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"
+            .into(),
     ];
     for i in 0..count {
         let stream = render(i);
-        objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1190.55118 841.88976] /Resources << /Font << /R 3 0 R /B 4 0 R >> >> /Contents {} 0 R >>",6+2*i));
+        objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1190.55118 841.88976] /Resources << /ExtGState << /XR << /Type /ExtGState /ca 0.24 /CA 0.65 >> >> /Font << /R 3 0 R /B 4 0 R >> >> /Contents {} 0 R >>",6+2*i));
         objects.push(format!(
             "<< /Length {} >>\nstream\n{stream}endstream",
             stream.len()
