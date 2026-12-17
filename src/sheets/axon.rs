@@ -188,7 +188,12 @@ impl Sheet<'_> {
 }
 
 pub fn saved(project: &Project, views: &[&SavedView]) -> Vec<u8> {
-    document(views.len(), |i| {
+    let titles = views
+        .iter()
+        .enumerate()
+        .map(|(i, v)| format!("A-{}   3D · {}", 701 + i, v.name))
+        .collect::<Vec<_>>();
+    super::titled_document(&titles, |i| {
         saved_page(project, views[i], i, views.len(), 701 + i)
     })
 }

@@ -1,5 +1,7 @@
 //! A3 landscape plans. Geometry is in metres, sheet coordinates in millimetres.
 pub mod axon;
+mod navigation;
+use navigation::Marker;
 mod room_schedule;
 pub mod sets;
 use crate::{
@@ -194,7 +196,13 @@ fn standard_scale(need: f64) -> u32 {
     .find(|&s| s as f64 >= need)
     .unwrap_or(500000)
 }
-fn page(project: &Project, index: usize, position: usize, count: usize) -> String {
+fn page(
+    project: &Project,
+    index: usize,
+    position: usize,
+    count: usize,
+    markers: &mut Vec<Marker>,
+) -> String {
     let floor = &project.levels[index];
     let drawing = Drawing::plan(floor, project);
     let (center, scale) = drawing.frame(&project.grids);
@@ -290,6 +298,13 @@ fn page(project: &Project, index: usize, position: usize, count: usize) -> Strin
         )
         .unwrap();
         text(&mut out, tx, ty, 2.5, true, ACCENT, &label);
+        markers.push(Marker::label(
+            sets::Page::Section(section.id),
+            tx,
+            ty,
+            2.5,
+            &label,
+        ));
     }
     for (p, label, radius) in &drawing.tags {
         let [x, y] = place(*p);
@@ -396,7 +411,10 @@ fn finish(mut out: String, scale: u32, index: usize, count: usize, number: usize
 
 pub fn pdf(project: &Project) -> Vec<u8> {
     let count = project.levels.len();
-    document(count, |i| page(project, i, i, count))
+    let titles = (0..count)
+        .map(|i| sets::Page::Plan(i).label(project))
+        .collect::<Vec<_>>();
+    titled_document(&titles, |i| page(project, i, i, count, &mut vec![]))
 }
 
 use crate::elevation::{DIRECTIONS, Elevation, Material, Section};
@@ -433,7 +451,17 @@ pub fn elevations(project: &Project) -> Vec<u8> {
 fn vertical_pages(views: &[Elevation], cuts: &[(Option<u64>, Section)], first: usize) -> Vec<u8> {
     // Match all views to the largest projected envelope for comparison.
     let scale = vertical_scale(views.iter());
-    document(views.len(), |i| {
+    let titles = (0..views.len())
+        .map(|i| {
+            let name = match cuts.get(i) {
+                Some((Some(id), _)) => format!("Section S{id}"),
+                Some((None, _)) => "Section A".into(),
+                None => format!("{} elevation", DIRECTIONS[i].name()),
+            };
+            format!("A-{}   {name}", first + i)
+        })
+        .collect::<Vec<_>>();
+    titled_document(&titles, |i| {
         vertical_page(
             &views[i],
             cuts.get(i).copied(),
@@ -441,6 +469,7 @@ fn vertical_pages(views: &[Elevation], cuts: &[(Option<u64>, Section)], first: u
             i,
             views.len(),
             first + i,
+            &mut vec![],
         )
     })
 }
@@ -461,6 +490,7 @@ fn vertical_page(
     position: usize,
     count: usize,
     number: usize,
+    markers: &mut Vec<Marker>,
 ) -> String {
     let unit = 1000. / scale as f64;
     let cut = section.map(|(_, cut)| cut);
@@ -523,15 +553,17 @@ fn vertical_page(
         )
         .unwrap();
         if height - prior >= 4. {
-            text(
-                &mut out,
-                x(view.max[0]) + 6.,
+            let label = format!("{}   {z:+.2} m", view.names[n]);
+            let size = (52. / (view.names[n].len() + 10) as f64).min(3.);
+            let left = x(view.max[0]) + 6.;
+            text(&mut out, left, height - 1., size, true, ACCENT, &label);
+            markers.push(Marker::label(
+                sets::Page::Plan(n),
+                left,
                 height - 1.,
-                (52. / (view.names[n].len() + 10) as f64).min(3.),
-                true,
-                ACCENT,
-                &format!("{}   {z:+.2} m", view.names[n]),
-            );
+                size,
+                &label,
+            ));
             prior = height;
         }
     }
@@ -595,8 +627,18 @@ fn vertical_page(
 
 /// Emit vector pages and a byte-accurate PDF cross-reference table.
 fn document(count: usize, render: impl Fn(usize) -> String) -> Vec<u8> {
+    navigable(count, &[], |i| (render(i), vec![]))
+}
+fn titled_document(titles: &[String], render: impl Fn(usize) -> String) -> Vec<u8> {
+    navigable(titles.len(), titles, |i| (render(i), vec![]))
+}
+fn navigable(
+    count: usize,
+    titles: &[String],
+    render: impl Fn(usize) -> (String, Vec<String>),
+) -> Vec<u8> {
     let kids = (0..count)
-        .map(|i| format!("{} 0 R", 5 + 2 * i))
+        .map(|i| format!("{} 0 R", navigation::page_id(i)))
         .collect::<Vec<_>>()
         .join(" ");
     let mut objects = vec![
@@ -606,15 +648,32 @@ fn document(count: usize, render: impl Fn(usize) -> String) -> Vec<u8> {
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"
             .into(),
     ];
+    let mut annotations = vec![];
     for i in 0..count {
-        let stream = render(i);
-        objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1190.55118 841.88976] /Resources << /ExtGState << /XR << /Type /ExtGState /ca 0.24 /CA 0.65 >> >> /Font << /R 3 0 R /B 4 0 R >> >> /Contents {} 0 R >>",6+2*i));
+        let (stream, links) = render(i);
+        let mut refs = String::new();
+        if !links.is_empty() {
+            refs.push_str(" /Annots [");
+            for link in links {
+                write!(
+                    refs,
+                    "{} 0 R ",
+                    navigation::page_id(count) + annotations.len()
+                )
+                .unwrap();
+                annotations.push(link);
+            }
+            refs.push(']');
+        }
+        objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1190.55118 841.88976] /Resources << /ExtGState << /XR << /Type /ExtGState /ca 0.24 /CA 0.65 >> >> /Font << /R 3 0 R /B 4 0 R >> >> /Contents {} 0 R{refs} >>",navigation::page_id(i)+1));
         objects.push(format!(
             "<< /Length {} >>\nstream\n{stream}endstream",
             stream.len()
         ));
     }
-    let mut doc = "%PDF-1.4\n".to_string();
+    objects.extend(annotations);
+    navigation::bookmarks(&mut objects, titles);
+    let mut doc = "%PDF-1.7\n".to_string();
     let mut offsets = vec![];
     for (i, obj) in objects.into_iter().enumerate() {
         offsets.push(doc.len());
@@ -728,8 +787,8 @@ mod tests {
             .unwrap();
         let mut xref = pdf[start..].lines();
         assert_eq!(xref.next(), Some("xref"));
-        assert_eq!(xref.next(), Some("0 9"));
-        for (i, row) in xref.skip(1).take(8).enumerate() {
+        assert_eq!(xref.next(), Some("0 12"));
+        for (i, row) in xref.skip(1).take(11).enumerate() {
             let pos = row[..10].parse::<usize>().unwrap();
             assert!(pdf[pos..].starts_with(&format!("{} 0 obj", i + 1)));
         }
