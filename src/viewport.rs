@@ -269,6 +269,13 @@ impl Viewport {
         let project = &self.editor.plan.project;
         let level = self.editor.plan.level;
         let data = match file {
+            "sheet-set.pdf" => {
+                let set = self
+                    .active_set()
+                    .filter(|set| !set.pages.is_empty())
+                    .ok_or_else(|| Error::other("Choose a non-empty sheet set"))?;
+                crate::sheets::sets::pdf(project, set)
+            }
             "views-3d.pdf" => {
                 let views = self.print_views();
                 if views.is_empty() {
@@ -1192,8 +1199,8 @@ impl Viewport {
             }
             "footings" | "issues" | "ifc" | "beams" | "columns" | "csv" | "openings"
             | "materials" | "room-csv" | "slabs" | "dim-csv" | "plans" | "elevations"
-            | "view-3d" | "window-3d" | "views-3d" | "section" | "sections" | "table-csv"
-            | "table-pdf" => {
+            | "view-3d" | "window-3d" | "views-3d" | "sheet-set" | "section" | "sections"
+            | "table-csv" | "table-pdf" => {
                 let file = match key {
                     "issues" => "issues.csv",
                     "ifc" => "model.ifc",
@@ -1204,6 +1211,7 @@ impl Viewport {
                     "view-3d" => "view-3d.pdf",
                     "window-3d" => "window-3d.pdf",
                     "views-3d" => "views-3d.pdf",
+                    "sheet-set" => "sheet-set.pdf",
                     "section" => "section.pdf",
                     "sections" => "sections.pdf",
                     "elevations" => "elevations.pdf",

@@ -28,6 +28,7 @@ pub(super) fn sheets(v: &Viewport) -> El {
         ("view-3d", "Current 3D · fit"),
         ("window-3d", "Visible 3D window"),
         ("views-3d", "Saved 3D views"),
+        ("sheet-set", "Sheet sets"),
     ];
     let index = v.ui.sheet_index;
     let key = choices[index].0;
@@ -38,7 +39,9 @@ pub(super) fn sheets(v: &Viewport) -> El {
         "Sheet set",
         |s, i| s.ui.sheet_index = i,
     ));
-    if key == "views-3d" {
+    if key == "sheet-set" {
+        controls = sets::tools(v, controls);
+    } else if key == "views-3d" {
         let views = &v.editor.plan.project.views;
         if views.is_empty() {
             controls = controls.child(caption("Save a 3D view first", 12., MUTED));

@@ -14,6 +14,7 @@ mod project;
 mod properties;
 mod review;
 mod rooms;
+mod sets;
 mod structure;
 use project::*;
 use properties::*;
@@ -50,6 +51,8 @@ pub(super) struct Ribbon {
     annotation_index: usize,
     csv_index: usize,
     sheet_index: usize,
+    sheet_set: Option<u64>,
+    set_pages: Vec<crate::sheets::sets::Page>,
     print_order: Option<Vec<u64>>,
     section_index: usize,
     layer_index: usize,
@@ -182,6 +185,7 @@ fn cmd(v: &Viewport, key: &'static str, label: &'static str) -> El {
                 || v.editor.plan.footing.is_some()))
         && match key {
             "view-3d" | "window-3d" => v.in_axon(),
+            "sheet-set" => v.active_set().is_some_and(|set| !set.pages.is_empty()),
             "views-3d" => !v.print_views().is_empty(),
             "section" => v.cut.is_some(),
             "sections" => !v.editor.plan.project.sections.is_empty(),
@@ -652,7 +656,9 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
         .child(quick_actions(dirty));
     let sidebar = inspector(v);
     let drawing_width = if sidebar.is_some() { w - 270. } else { w };
-    let (body, hint, coords) = if v.tool == Tool::Schedule && !v.closing && v.ui.form.is_none() {
+    let (body, hint, coords) = if matches!(v.ui.form, Some(Form::SheetSet(_))) && !v.closing {
+        sets::table(v)
+    } else if v.tool == Tool::Schedule && !v.closing && v.ui.form.is_none() {
         table(v)
     } else if v.tool == Tool::ColumnSchedule && !v.closing && v.ui.form.is_none() {
         structure::table(v)
