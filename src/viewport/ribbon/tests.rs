@@ -1780,15 +1780,11 @@ fn export_individual_pdfs_with_saved_naming_rule_and_no_overwrites() {
     {
         let n = i + 1;
         let name = format!("Review_Frame review_{n:03}_{title}-D.pdf");
-        let doc = std::fs::read_to_string(folder.join(name)).unwrap();
+        let doc = std::fs::read_to_string(folder.join(&name)).unwrap();
         assert!(doc.contains("/Count 1 /Kids"));
         assert!(doc.contains(&format!("SHEET {n} OF 4")));
         if let Some(target) = std::env::var_os("CIVILCAD_PDF_TEST_DIR") {
-            std::fs::write(
-                std::path::Path::new(&target).join(format!("individual-{n}.pdf")),
-                doc,
-            )
-            .unwrap();
+            std::fs::write(std::path::Path::new(&target).join(name), doc).unwrap();
         }
     }
     std::fs::write(folder.join("keep"), "ok").unwrap();

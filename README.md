@@ -216,6 +216,12 @@ Choose **New**, enter a name and add plans, elevations, saved sections and named
 
 Each view occupies one page. Drawing references follow the current model, while page numbers follow the set order. Sections and elevations share a scale within the set. Deleting a source removes its page from every set. Undo restores it. If the last page disappears, edit the empty set to add views before exporting again.
 
+### Navigate drawing references
+
+Open the PDF viewer’s bookmarks panel to jump between drawings in print order. In a mixed set, click a section reference on a plan to open the matching section. Click a level label on an elevation or section to return to that level’s plan. Labels stay printable when the target drawing is absent, with no link.
+
+Keep individual PDFs together under their original filenames. Links between files use relative filenames and some viewers block them. Use a combined PDF for sharing when the recipient’s viewer is unknown.
+
 ### Write a separate PDF for each drawing
 
 In the sheet set editor, **Output** defaults to **One PDF**. Choose **PDFs · page order** or **PDFs · project name** for a preset. Choose **PDFs · custom rule** to enter a pattern. The preview shows the first filename. **Apply** stores the rule with the set. Save the project to keep it between sessions.
@@ -232,7 +238,7 @@ Under **Export → A3 sheets**, select an option and choose **Export PDF**. The 
 - **Visible 3D window** preserves the drawing area's aspect ratio, zoom and pan. This uses a PDF clipping path. Off-screen paths can remain in the file, so cropping is unsuitable for redaction.
 - **Saved 3D views** combines named views into one PDF. All views are included by default. For a custom order, open the view count menu, choose **Clear selection**, then add the views in page order. Pick a numbered view to remove it. The selection lasts for the session. Each page fits its saved geometry. Open a saved view and export the visible window to reproduce its camera framing.
 
-3D sheets are vector illustrations labelled **Not to scale**. They omit selections, handles and interface controls. Shaded, hidden-line and X-ray views use print-friendly greys on white. PDF titles use Helvetica. Unsupported characters display as question marks, with the original name retained for text extraction. To check the exported pages with Poppler, run `python3 scripts/check_3d_pdf.py`.
+3D sheets are vector illustrations labelled **Not to scale**. They omit selections, handles and interface controls. Shaded, hidden-line and X-ray views use print-friendly greys on white. PDF titles use Helvetica. Unsupported characters display as question marks, with the original name retained for text extraction. To check the exported pages with Poppler, run `python3 scripts/check_3d_pdf.py`. For additional bookmark and link checks, run `uv run --no-project --with pymupdf python scripts/check_3d_pdf.py --links`.
 
 ## Review enclosed rooms
 

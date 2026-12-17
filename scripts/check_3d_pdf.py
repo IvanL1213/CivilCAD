@@ -4,6 +4,8 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import argparse
+from urllib.parse import unquote
 
 
 def check(path, titles, references=None, position=None):
@@ -33,7 +35,39 @@ def check(path, titles, references=None, position=None):
     return renders
 
 
+def navigation(root, separate, refs):
+    import pymupdf as pdf
+
+    with pdf.open(root / "mixed.pdf") as combined:
+        assert not combined.is_repaired
+        outline = combined.get_toc()
+        assert [(level, title.split()[0], page) for level, title, page in outline] == [
+            (1, f"A-{ref}", i) for i, ref in enumerate(refs, 1)
+        ]
+        assert "3D · Corner joint" in outline[0][1]
+        for i, target in enumerate([None, 2, 1, 1]):
+            with pdf.open(separate[i]) as single:
+                assert not single.is_repaired
+                for page in [combined[i], single[0]]:
+                    links = page.get_links()
+                    if target is None:
+                        assert not links
+                        continue
+                    link, = links
+                    marker = "S7 S / A-301" if i == 1 else "Ground"
+                    assert marker in page.get_textbox(link["from"]), link
+                    if page.parent is combined:
+                        assert link["kind"] == pdf.LINK_GOTO and link["page"] == target
+                    else:
+                        assert link["kind"] == pdf.LINK_GOTOR and link["page"] == 0
+                        assert unquote(link["file"]) == separate[target].name, link
+    print("Checked bookmark order, marker hit areas and local and sibling destinations")
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--links", action="store_true", help="Check navigation with PyMuPDF")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         subprocess.run(
             ["cargo", "test", "--locked", "viewport::ribbon::tests::export_"],
@@ -50,7 +84,11 @@ if __name__ == "__main__":
         titles = ["Corner joint", "Ground", "Section S7", "South"]
         refs = [703, 101, 301, 203]
         combined = check(root / "mixed.pdf", titles, refs)
+        separate = sorted(root.glob("Review_Frame review_*.pdf"))
+        assert len(separate) == len(titles)
         for number, (title, ref) in enumerate(zip(titles, refs), 1):
-            single = check(root / f"individual-{number}.pdf", [title], [ref],
+            single = check(separate[number - 1], [title], [ref],
                            position=(number, len(titles)))
             assert single[0] == combined[number - 1], (title, "render changed")
+        if args.links:
+            navigation(root, separate, refs)

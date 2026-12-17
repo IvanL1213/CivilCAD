@@ -131,16 +131,40 @@ pub fn export(
         Ok(p)
     })?;
     let mut created = Vec::new();
-    let result = set.pages.iter().enumerate().try_for_each(|(i, &page)| {
-        let name = filename(project, path, &set.name, rule, page, i).map_err(io::Error::other)?;
-        let mut file = unique(name.strip_suffix(".pdf").unwrap(), ".pdf", |name| {
+    let reservations = dest.join(".names");
+    let mut names = Vec::new();
+    // Resolve collisions before rendering so even forward links use the
+    // exact sibling filename chosen by the filesystem.
+    let result = (|| {
+        // Use the destination filesystem's case and Unicode rules without
+        // keeping one file descriptor open for every page of a large set.
+        fs::create_dir(&reservations)?;
+        for (i, &page) in set.pages.iter().enumerate() {
+            let name =
+                filename(project, path, &set.name, rule, page, i).map_err(io::Error::other)?;
+            names.push(unique(
+                name.strip_suffix(".pdf").unwrap(),
+                ".pdf",
+                |name| {
+                    fs::File::create_new(reservations.join(&name))?;
+                    Ok(name)
+                },
+            )?);
+        }
+        for (i, name) in names.iter().enumerate() {
             let target = dest.join(name);
-            let file = fs::File::create_new(&target)?;
+            let mut file = fs::File::create_new(&target)?;
             created.push(target);
-            Ok(file)
-        })?;
-        file.write_all(&super::super::document(1, |_| render(i)))
-    });
+            file.write_all(&super::super::navigable(1, &[], |_| {
+                render(i, Some(&names))
+            }))?;
+        }
+        Ok(())
+    })();
+    for name in names {
+        let _ = fs::remove_file(reservations.join(name));
+    }
+    let _ = fs::remove_dir(&reservations);
     if let Err(e) = result {
         for file in created {
             let _ = fs::remove_file(file);
@@ -174,6 +198,13 @@ mod tests {
         p.views[2].name = "Ground".into();
         let dir = std::env::temp_dir().join(format!("cc-names-{}", std::process::id()));
         let dest = export(&p, &p.sheet_sets[0], "{name}", Path::new("P.json"), &dir).unwrap();
+        let section = fs::read_to_string(dest.join("Section S7.pdf")).unwrap();
+        let target = "Ground (1).pdf"
+            .as_bytes()
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect::<String>();
+        assert!(section.contains(&format!("/F <{target}>")));
         for (name, reference) in [("Ground.pdf", "A-703"), ("Ground (1).pdf", "A-101")] {
             assert!(
                 fs::read_to_string(dest.join(name))

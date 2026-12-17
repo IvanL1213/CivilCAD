@@ -112,9 +112,18 @@ impl Project {
 }
 
 pub fn pdf(project: &Project, set: &SheetSet) -> Vec<u8> {
-    super::document(set.pages.len(), renderer(project, set))
+    let titles = set
+        .pages
+        .iter()
+        .map(|page| page.label(project))
+        .collect::<Vec<_>>();
+    let render = renderer(project, set);
+    super::navigable(set.pages.len(), &titles, |i| render(i, None))
 }
-fn renderer<'a>(project: &'a Project, set: &'a SheetSet) -> impl Fn(usize) -> String + 'a {
+fn renderer<'a>(
+    project: &'a Project,
+    set: &'a SheetSet,
+) -> impl Fn(usize, Option<&[String]>) -> (String, Vec<String>) + 'a {
     use super::Elevation;
     let vertical = set
         .pages
@@ -130,19 +139,25 @@ fn renderer<'a>(project: &'a Project, set: &'a SheetSet) -> impl Fn(usize) -> St
         .collect::<Vec<_>>();
     let scale = super::vertical_scale(vertical.iter().flatten().map(|(v, _)| v));
     let count = set.pages.len();
-    move |i| {
+    move |i, files| {
         let page = set.pages[i];
         let number = page.number(project);
-        match page {
-            Page::Plan(level) => super::page(project, level, i, count),
+        let mut markers = vec![];
+        let stream = match page {
+            Page::Plan(level) => super::page(project, level, i, count, &mut markers),
             Page::View(_) => {
                 super::axon::saved_page(project, &project.views[number - 701], i, count, number)
             }
             Page::Elevation(_) | Page::Section(_) => {
                 let (view, cut) = vertical[i].as_ref().unwrap();
-                super::vertical_page(view, *cut, scale, i, count, number)
+                super::vertical_page(view, *cut, scale, i, count, number, &mut markers)
             }
-        }
+        };
+        let annotations = markers
+            .iter()
+            .filter_map(|m| m.annotation(&set.pages, files))
+            .collect();
+        (stream, annotations)
     }
 }
 
