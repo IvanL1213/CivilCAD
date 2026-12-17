@@ -1552,3 +1552,111 @@ fn rotate_and_resize_box_handles_follow_local_axes_above_and_below() {
         assert_eq!(rt.state.orientation.preset(), Some(preset));
     }
 }
+
+#[test]
+fn export_ordered_saved_3d_sheets_without_opening_a_view() {
+    let mut rt = workspace("examples/views.json");
+    let before = rt.state.editor.plan.project.clone();
+    let dir = std::env::temp_dir().join(format!("cc-saved-pdf-{}", std::process::id()));
+    rt.state.downloads = Some(dir.clone());
+    press(&mut rt, "tab-Export");
+    pick(&mut rt, "sheet-picker", 6);
+    assert_eq!(rt.state.print_views().len(), 3);
+    pick(&mut rt, "pdf-views", 1);
+    assert!(rt.state.export("views-3d.pdf").is_err());
+    pick(&mut rt, "pdf-views", 4);
+    pick(&mut rt, "pdf-views", 3);
+    press(&mut rt, "cmd-views-3d");
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let pdf = read("views.views-3d.pdf");
+    assert!(pdf.contains("/Count 2 /Kids"));
+    assert!(pdf.find("(Corner joint)").unwrap() < pdf.find("(Footings below)").unwrap());
+    assert!(!pdf.contains("Frame overview"));
+    assert!(pdf.contains("Hidden line") && pdf.contains("Section box"));
+    assert!(rt.state.tool == Tool::Select);
+    assert_eq!(rt.state.editor.plan.project, before);
+    pick(&mut rt, "pdf-views", 0);
+    press(&mut rt, "cmd-views-3d");
+    assert!(read("views.views-3d (1).pdf").contains("/Count 3 /Kids"));
+    assert_eq!(pdf, read("views.views-3d.pdf"));
+    if let Some(target) = std::env::var_os("CIVILCAD_PDF_TEST_DIR") {
+        std::fs::copy(
+            dir.join("views.views-3d (1).pdf"),
+            std::path::Path::new(&target).join("saved.pdf"),
+        )
+        .unwrap();
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn export_current_box_and_visible_window_use_live_geometry_without_overlays() {
+    let mut rt = workspace("examples/angled-box.json");
+    let dir = std::env::temp_dir().join(format!("cc-3d-pdf-{}", std::process::id()));
+    rt.state.downloads = Some(dir.clone());
+    assert!(rt.state.export("view-3d.pdf").is_err());
+    press(&mut rt, "tab-View");
+    press(&mut rt, "home-view");
+    pick(&mut rt, "visual-style", 2);
+    press(&mut rt, "tab-Export");
+    pick(&mut rt, "sheet-picker", 4);
+    press(&mut rt, "cmd-view-3d");
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let fit = read("angled-box.view-3d.pdf");
+    assert!(fit.contains("/XR gs") && fit.contains("X-ray") && fit.contains("Section box"));
+    assert!(!fit.contains(" re W n"));
+    press(&mut rt, "box-handles");
+    key(&mut rt, Key::Command('a'));
+    rt.state.camera.scale *= 3.;
+    rt.state.camera.offset *= 3.;
+    rt.state.camera.offset.x += 120.;
+    press(&mut rt, "cmd-view-3d");
+    assert_eq!(fit, read("angled-box.view-3d (1).pdf"));
+    pick(&mut rt, "sheet-picker", 5);
+    press(&mut rt, "cmd-window-3d");
+    let window = read("angled-box.window-3d.pdf");
+    assert!(window.contains("Visible window") && window.contains(" re W n"));
+    assert_ne!(fit, window);
+    assert_eq!(rt.state.selected_ids().len(), 2);
+    if let Some(target) = std::env::var_os("CIVILCAD_PDF_TEST_DIR") {
+        for (name, doc) in [("fit.pdf", fit), ("window.pdf", window)] {
+            std::fs::write(std::path::Path::new(&target).join(name), doc).unwrap();
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn export_pdf_view_order_uses_ids_and_keeps_titles_through_rename_and_removal() {
+    let mut rt = workspace("examples/views.json");
+    press(&mut rt, "tab-Export");
+    pick(&mut rt, "sheet-picker", 6);
+    pick(&mut rt, "pdf-views", 1);
+    pick(&mut rt, "pdf-views", 3);
+    pick(&mut rt, "pdf-views", 4);
+    rt.state.editor.edit(|p| {
+        p.project.views.remove(1);
+        p.project.views[1].name = "Café (北)".to_owned();
+    });
+    let views = rt.state.print_views();
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].name, "Café (北)");
+    let doc = crate::sheets::axon::saved(&rt.state.editor.plan.project, &views);
+    assert!(
+        std::str::from_utf8(&doc)
+            .unwrap()
+            .contains("/ActualText <FEFF00430061006600E90020002853170029>")
+    );
+    if let Some(target) = std::env::var_os("CIVILCAD_PDF_TEST_DIR") {
+        std::fs::write(std::path::Path::new(&target).join("title.pdf"), doc).unwrap();
+    }
+    press(&mut rt, "cmd-z");
+    assert_eq!(
+        rt.state
+            .print_views()
+            .iter()
+            .map(|v| v.id)
+            .collect::<Vec<_>>(),
+        [22, 23]
+    );
+}

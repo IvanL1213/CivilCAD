@@ -208,6 +208,16 @@ The two walls must form a straight line, share one endpoint, and match in type, 
 
 Use **Export → Plans**. CivilCAD writes a file in Downloads ending in `.plans.pdf` with one landscape A3 sheet per level. Each sheet automatically fits a standard scale to the plan and its dimensions. The title block shows the level elevation, drawing scale, scale bar and sheet number. Choose actual size (100%) when printing. Check room and dimension labels for overlap before issuing a drawing.
 
+### Export 3D views to PDF
+
+Under **Export → A3 sheets**, select an option and choose **Export PDF**. The files go to Downloads. Repeated exports keep earlier files.
+
+- **Current 3D · fit** centres all visible geometry on one page, including any active section box and temporary visibility filters.
+- **Visible 3D window** preserves the drawing area's aspect ratio, zoom and pan. This uses a PDF clipping path. Off-screen paths can remain in the file, so cropping is unsuitable for redaction.
+- **Saved 3D views** combines named views into one PDF. All views are included by default. For a custom order, open the view count menu, choose **Clear selection**, then add the views in page order. Pick a numbered view to remove it. The selection lasts for the session. Each page fits its saved geometry. Open a saved view and export the visible window to reproduce its camera framing.
+
+3D sheets are vector illustrations labelled **Not to scale**. They omit selections, handles and interface controls. Shaded, hidden-line and X-ray views use print-friendly greys on white. PDF titles use Helvetica. Unsupported characters display as question marks, with the original name retained for text extraction. To check the exported pages with Poppler, run `python3 scripts/check_3d_pdf.py`.
+
 ## Review enclosed rooms
 
 Open `examples/rooms.json` and choose **Rooms** on the **Rooms** tab. Click a shaded region or its ribbon entry to inspect its area and perimeter. Labels hide when there is insufficient space. Press Escape to return to editing. Under **Export**, choose **Rooms** for a project-wide `.rooms.csv` file.

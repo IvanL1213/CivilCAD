@@ -269,6 +269,44 @@ impl Viewport {
         let project = &self.editor.plan.project;
         let level = self.editor.plan.level;
         let data = match file {
+            "views-3d.pdf" => {
+                let views = self.print_views();
+                if views.is_empty() {
+                    return Err(Error::other("Select at least one saved 3D view"));
+                }
+                crate::sheets::axon::saved(project, &views)
+            }
+            "view-3d.pdf" | "window-3d.pdf" => {
+                if !self.in_axon() {
+                    return Err(Error::other("Open a 3D view first"));
+                }
+                let geometry = self.projection();
+                let window = if file == "window-3d.pdf" {
+                    let size = self.bounds.get().size;
+                    if size.width <= 0. || size.height <= 0. {
+                        return Err(Error::other("3D window is empty"));
+                    }
+                    let half = point(size.width, size.height) * 0.5;
+                    let at = |p: Point| (p - self.camera.offset) / self.camera.scale;
+                    Some((at(-half), at(half)))
+                } else {
+                    None
+                };
+                let title = project
+                    .views
+                    .iter()
+                    .find(|v| Some(v.id) == self.named_view)
+                    .map_or("Current 3D view", |v| v.name.as_str());
+                crate::sheets::axon::Sheet {
+                    title,
+                    projection: &geometry,
+                    view: self.axon_view(),
+                    level,
+                    style: self.visual_style,
+                    window,
+                }
+                .pdf()
+            }
             "section.pdf" => {
                 crate::sheets::section(project, self.cut.ok_or(ErrorKind::InvalidInput)?)
             }
@@ -1154,7 +1192,8 @@ impl Viewport {
             }
             "footings" | "issues" | "ifc" | "beams" | "columns" | "csv" | "openings"
             | "materials" | "room-csv" | "slabs" | "dim-csv" | "plans" | "elevations"
-            | "section" | "sections" | "table-csv" | "table-pdf" => {
+            | "view-3d" | "window-3d" | "views-3d" | "section" | "sections" | "table-csv"
+            | "table-pdf" => {
                 let file = match key {
                     "issues" => "issues.csv",
                     "ifc" => "model.ifc",
@@ -1162,6 +1201,9 @@ impl Viewport {
                     "beams" => "beams.csv",
                     "columns" => "columns.csv",
                     "openings" => "openings.csv",
+                    "view-3d" => "view-3d.pdf",
+                    "window-3d" => "window-3d.pdf",
+                    "views-3d" => "views-3d.pdf",
                     "section" => "section.pdf",
                     "sections" => "sections.pdf",
                     "elevations" => "elevations.pdf",

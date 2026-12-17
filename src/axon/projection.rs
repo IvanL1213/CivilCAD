@@ -3,11 +3,11 @@
 use super::*;
 use rune::shape::Path;
 
-struct Face {
-    level: usize,
+pub(crate) struct Face {
+    pub(crate) level: usize,
     id: u64,
-    shade: usize,
-    rings: Vec<Vec<Point>>,
+    pub(crate) shade: usize,
+    pub(crate) rings: Vec<Vec<Point>>,
     // Original member face before visibility splitting. Slabs use their rings.
     corners: Option<Vec<Point>>,
 }
@@ -61,27 +61,38 @@ impl Face {
         }
         path
     }
-    fn outline(&self, origin: Point, scale: f32) -> Path {
-        let Some(corners) = &self.corners else {
-            return self.path(origin, scale);
-        };
-        let mut outline = rune::shape::Path::new();
-        let ring = &self.rings[0];
-        for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-            if corners
-                .iter()
-                .zip(corners.iter().cycle().skip(1))
-                .any(|(&c, &d)| {
-                    let axis = (d - c).normalize_or_zero();
-                    axis != Point::ZERO
-                        && axis.perp_dot(a - c).abs() < 1e-5
-                        && axis.perp_dot(b - c).abs() < 1e-5
+    // Skip artificial edges introduced when sorting intersecting faces.
+    pub(crate) fn edges(&self) -> impl Iterator<Item = (Point, Point)> + '_ {
+        self.rings
+            .iter()
+            .flat_map(|ring| {
+                ring.iter()
+                    .copied()
+                    .zip(ring.iter().copied().cycle().skip(1))
+            })
+            .filter(|&(a, b)| {
+                self.corners.as_ref().is_none_or(|corners| {
+                    corners
+                        .iter()
+                        .zip(corners.iter().cycle().skip(1))
+                        .any(|(&c, &d)| {
+                            let axis = (d - c).normalize_or_zero();
+                            axis != Point::ZERO
+                                && axis.perp_dot(a - c).abs() < 1e-5
+                                && axis.perp_dot(b - c).abs() < 1e-5
+                        })
                 })
-            {
-                outline = outline
-                    .move_to((origin + a * scale).to_array())
-                    .line_to((origin + b * scale).to_array());
-            }
+            })
+    }
+    fn outline(&self, origin: Point, scale: f32) -> Path {
+        if self.corners.is_none() {
+            return self.path(origin, scale);
+        }
+        let mut outline = Path::new();
+        for (a, b) in self.edges() {
+            outline = outline
+                .move_to((origin + a * scale).to_array())
+                .line_to((origin + b * scale).to_array());
         }
         outline
     }
@@ -110,7 +121,7 @@ pub struct Display<'a> {
     pub style: VisualStyle,
 }
 pub struct Projection {
-    faces: Vec<Face>,
+    pub(crate) faces: Vec<Face>,
 }
 impl Projection {
     pub fn new(building: &Project, view: View, include: impl Fn(u64) -> bool) -> Self {
@@ -245,7 +256,10 @@ impl Projection {
     pub fn bounds_for(&self, ids: &std::collections::BTreeSet<u64>) -> Option<(Point, Point)> {
         self.bounds_matching(|face| ids.contains(&face.id))
     }
-    fn bounds_matching(&self, include: impl Fn(&Face) -> bool) -> Option<(Point, Point)> {
+    pub(crate) fn bounds_matching(
+        &self,
+        include: impl Fn(&Face) -> bool,
+    ) -> Option<(Point, Point)> {
         let mut vertices = self
             .faces
             .iter()

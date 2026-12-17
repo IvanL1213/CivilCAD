@@ -9,6 +9,7 @@ mod footings;
 mod icons;
 mod multi;
 mod named;
+mod pdf;
 mod project;
 mod properties;
 mod review;
@@ -49,6 +50,7 @@ pub(super) struct Ribbon {
     annotation_index: usize,
     csv_index: usize,
     sheet_index: usize,
+    print_order: Option<Vec<u64>>,
     section_index: usize,
     layer_index: usize,
     quantity_index: usize,
@@ -179,6 +181,8 @@ fn cmd(v: &Viewport, key: &'static str, label: &'static str) -> El {
                 || v.editor.plan.beam.is_some()
                 || v.editor.plan.footing.is_some()))
         && match key {
+            "view-3d" | "window-3d" => v.in_axon(),
+            "views-3d" => !v.print_views().is_empty(),
             "section" => v.cut.is_some(),
             "sections" => !v.editor.plan.project.sections.is_empty(),
             _ => true,
@@ -409,14 +413,8 @@ fn tools(v: &Viewport) -> El {
                 ("dim-csv", "Dimensions"),
                 ("issues", "Model issues"),
             ];
-            let sheets = [
-                ("plans", "Plans"),
-                ("elevations", "Elevations"),
-                ("section", "Current section"),
-                ("sections", "Saved sections"),
-            ];
             let csv = v.ui.csv_index;
-            let pdf = v.ui.sheet_index;
+
             r.child(group("BIM exchange", cmd(v, "ifc", "IFC4 model")))
                 .child(group(
                     "Schedule",
@@ -430,18 +428,7 @@ fn tools(v: &Viewport) -> El {
                         ))
                         .child(cmd(v, schedules[csv].0, "Export CSV")),
                 ))
-                .child(group(
-                    "A3 sheets",
-                    line()
-                        .child(picker(
-                            "sheet-picker",
-                            sheets.map(|(_, n)| n.into()).to_vec(),
-                            Some(pdf),
-                            "Sheet set",
-                            |s, i| s.ui.sheet_index = i,
-                        ))
-                        .child(cmd(v, sheets[pdf].0, "Export PDF")),
-                ))
+                .child(pdf::sheets(v))
                 .child(caption("  Saves to Downloads", 13., MUTED))
         }
     }
