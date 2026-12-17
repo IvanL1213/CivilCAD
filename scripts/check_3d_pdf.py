@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 
-def check(path, titles):
+def check(path, titles, references=None):
     info = subprocess.check_output(["pdfinfo", path], text=True)
     assert re.search(rf"Pages:\s+{len(titles)}\b", info), info
     assert "(A3)" in info, info
@@ -14,8 +14,10 @@ def check(path, titles):
     renders = []
     for number, title in enumerate(titles, 1):
         page = pages[number - 1]
-        assert title in page and f"A-{700 + number}" in page, page
-        assert "Not to scale" in page, page
+        ref = references[number - 1] if references else 700 + number
+        assert title in page and f"A-{ref}" in page.splitlines(), page
+        assert f"SHEET {number} OF {len(titles)}" in page, page
+        assert ("Not to scale" if ref >= 701 else "SCALE 1:") in page, page
         # One pixel per millimetre. Exclude the frame and title block.
         image = subprocess.check_output([
             "pdftoppm", "-gray", "-singlefile", "-f", str(number),
@@ -44,3 +46,5 @@ if __name__ == "__main__":
         window = check(root / "window.pdf", ["Crossing beams"])
         assert fit != window
         check(root / "title.pdf", ["Café (北)"])
+        check(root / "mixed.pdf", ["Corner joint", "Ground", "Section S7", "South"],
+              [703, 101, 301, 203])

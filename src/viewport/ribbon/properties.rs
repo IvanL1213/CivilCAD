@@ -5,6 +5,7 @@ pub(super) enum Form {
     BeamEnds(structure::Ends),
     BoxLimits(usize),
     BoxAngle,
+    SheetSet(Option<u64>),
     NamedView(Option<u64>),
     Level,
     Type(usize, Option<usize>),
@@ -63,6 +64,7 @@ impl Form {
                 v.apply_box(section);
             }
             Self::BeamEnds(target) => target.apply(v, [&a, &b])?,
+            Self::SheetSet(id) => v.save_set(id, a)?,
             Self::NamedView(id) => v.save_named(id, a)?,
             Self::Level => {
                 if !a.is_empty() {
@@ -170,6 +172,7 @@ impl Form {
                 )
             }
             Self::BeamEnds(_) => (cutback_title.as_str(), "Keep start", Some("Keep end")),
+            Self::SheetSet(_) => ("PDF sheet set", "Set name", None),
             Self::NamedView(_) => ("3D view", "Name this view", None),
             Self::Level => ("Level name", "Blank to reset", None),
             Self::Type(..) => ("Wall type", "Type name", None),
@@ -195,6 +198,9 @@ impl Form {
                     }
                 }),
         );
+        if let Self::SheetSet(id) = self {
+            a = sets::options(id, a);
+        }
         if let Self::NamedView(id) = self {
             a = named::options(v, id, a);
         }

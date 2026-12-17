@@ -1,6 +1,7 @@
 //! A3 landscape plans. Geometry is in metres, sheet coordinates in millimetres.
 pub mod axon;
 mod room_schedule;
+pub mod sets;
 use crate::{
     model::{Level, Opening, Project, XY},
     rooms,
@@ -193,7 +194,7 @@ fn standard_scale(need: f64) -> u32 {
     .find(|&s| s as f64 >= need)
     .unwrap_or(500000)
 }
-fn page(project: &Project, index: usize, count: usize) -> String {
+fn page(project: &Project, index: usize, position: usize, count: usize) -> String {
     let floor = &project.levels[index];
     let drawing = Drawing::plan(floor, project);
     let (center, scale) = drawing.frame(&project.grids);
@@ -349,7 +350,7 @@ fn page(project: &Project, index: usize, count: usize) -> String {
         INK,
         "Dimensions in metres. Room areas to wall centrelines.",
     );
-    finish(out, scale, index, count, 101)
+    finish(out, scale, position, count, 101 + index)
 }
 
 fn sheet_frame() -> String {
@@ -357,7 +358,7 @@ fn sheet_frame() -> String {
         "q 2.83464567 0 0 2.83464567 0 0 cm\n{INK} RG 0.3 w 10 10 400 277 re S 10 41 m 410 41 l S\n"
     )
 }
-fn finish(mut out: String, scale: u32, index: usize, count: usize, first: usize) -> String {
+fn finish(mut out: String, scale: u32, index: usize, count: usize, number: usize) -> String {
     text(
         &mut out,
         250.,
@@ -387,7 +388,7 @@ fn finish(mut out: String, scale: u32, index: usize, count: usize, first: usize)
         8.,
         true,
         INK,
-        &format!("A-{:03}", index + first),
+        &format!("A-{number:03}"),
     );
     out.push_str("Q\n");
     out
@@ -395,7 +396,7 @@ fn finish(mut out: String, scale: u32, index: usize, count: usize, first: usize)
 
 pub fn pdf(project: &Project) -> Vec<u8> {
     let count = project.levels.len();
-    document(count, |i| page(project, i, count))
+    document(count, |i| page(project, i, i, count))
 }
 
 use crate::elevation::{DIRECTIONS, Elevation, Material, Section};
@@ -431,147 +432,165 @@ pub fn elevations(project: &Project) -> Vec<u8> {
 }
 fn vertical_pages(views: &[Elevation], cuts: &[(Option<u64>, Section)], first: usize) -> Vec<u8> {
     // Match all views to the largest projected envelope for comparison.
-    let scale = standard_scale(
+    let scale = vertical_scale(views.iter());
+    document(views.len(), |i| {
+        vertical_page(
+            &views[i],
+            cuts.get(i).copied(),
+            scale,
+            i,
+            views.len(),
+            first + i,
+        )
+    })
+}
+fn vertical_scale<'a>(views: impl Iterator<Item = &'a Elevation>) -> u32 {
+    standard_scale(
         views
-            .iter()
             .map(|v| {
                 ((v.max[0] - v.min[0]) as f64 / 312.).max((v.max[1] - v.min[1]) as f64 / 205.)
                     * 1000.
             })
             .fold(0., f64::max),
-    );
+    )
+}
+fn vertical_page(
+    view: &Elevation,
+    section: Option<(Option<u64>, Section)>,
+    scale: u32,
+    position: usize,
+    count: usize,
+    number: usize,
+) -> String {
     let unit = 1000. / scale as f64;
-    document(views.len(), |i| {
-        let view = &views[i];
-        let cut = cuts.get(i).map(|(_, cut)| *cut);
-        let title = match cuts.get(i) {
-            Some((Some(id), _)) => format!("Section S{id}"),
-            Some((None, _)) => "Section A".into(),
-            None => DIRECTIONS[i].name().into(),
-        };
-        let mut out = sheet_frame();
-        let x = |v: f32| 194. + (v as f64 - (view.min[0] + view.max[0]) as f64 / 2.) * unit;
-        let y = |v: f32| 164. + (v as f64 - (view.min[1] + view.max[1]) as f64 / 2.) * unit;
-        for p in &view.panels {
-            let color = match p.material {
-                Material::Wall => "0.87 0.9 0.92",
-                Material::Return => "0.65 0.71 0.76",
-                Material::Door => "0.30 0.41 0.47",
-                Material::Window => "0.55 0.83 0.88",
-                Material::Slab => "0.48 0.57 0.61",
-                Material::Cut => "0.11 0.17 0.21",
-                Material::Finish(depth) => {
-                    if depth % 2 == 1 {
-                        "0.24 0.48 0.51"
-                    } else {
-                        "0.13 0.31 0.34"
-                    }
+    let cut = section.map(|(_, cut)| cut);
+    let title = match section {
+        Some((Some(id), _)) => format!("Section S{id}"),
+        Some((None, _)) => "Section A".into(),
+        None => DIRECTIONS[number - 201].name().into(),
+    };
+    let mut out = sheet_frame();
+    let x = |v: f32| 194. + (v as f64 - (view.min[0] + view.max[0]) as f64 / 2.) * unit;
+    let y = |v: f32| 164. + (v as f64 - (view.min[1] + view.max[1]) as f64 / 2.) * unit;
+    for p in &view.panels {
+        let color = match p.material {
+            Material::Wall => "0.87 0.9 0.92",
+            Material::Return => "0.65 0.71 0.76",
+            Material::Door => "0.30 0.41 0.47",
+            Material::Window => "0.55 0.83 0.88",
+            Material::Slab => "0.48 0.57 0.61",
+            Material::Cut => "0.11 0.17 0.21",
+            Material::Finish(depth) => {
+                if depth % 2 == 1 {
+                    "0.24 0.48 0.51"
+                } else {
+                    "0.13 0.31 0.34"
                 }
-            };
-            let (l, b, w, h) = (
-                x(p.left),
-                y(p.bottom),
-                x(p.right) - x(p.left),
-                y(p.top) - y(p.bottom),
+            }
+        };
+        let (l, b, w, h) = (
+            x(p.left),
+            y(p.bottom),
+            x(p.right) - x(p.left),
+            y(p.top) - y(p.bottom),
+        );
+        let outline = matches!(p.material, Material::Door | Material::Window);
+        writeln!(
+            out,
+            "{color} rg {INK} RG 0.18 w {l:.4} {b:.4} {w:.4} {h:.4} re {}",
+            if outline { "B" } else { "f" }
+        )
+        .unwrap();
+        if p.material == Material::Window && w > 3. {
+            writeln!(
+                out,
+                "{:.4} {b:.4} m {:.4} {:.4} l S",
+                l + w / 2.,
+                l + w / 2.,
+                b + h
+            )
+            .unwrap();
+        }
+    }
+    let mut prior = f64::NEG_INFINITY;
+    for (n, &z) in view.levels.iter().enumerate() {
+        let height = y(z);
+        writeln!(
+            out,
+            "{ACCENT} RG 0.18 w {:.3} {height:.3} m {:.3} {height:.3} l S",
+            x(view.min[0]) - 4.,
+            x(view.max[0]) + 4.
+        )
+        .unwrap();
+        if height - prior >= 4. {
+            text(
+                &mut out,
+                x(view.max[0]) + 6.,
+                height - 1.,
+                (52. / (view.names[n].len() + 10) as f64).min(3.),
+                true,
+                ACCENT,
+                &format!("{}   {z:+.2} m", view.names[n]),
             );
-            let outline = matches!(p.material, Material::Door | Material::Window);
-            writeln!(
-                out,
-                "{color} rg {INK} RG 0.18 w {l:.4} {b:.4} {w:.4} {h:.4} re {}",
-                if outline { "B" } else { "f" }
-            )
-            .unwrap();
-            if p.material == Material::Window && w > 3. {
-                writeln!(
-                    out,
-                    "{:.4} {b:.4} m {:.4} {:.4} l S",
-                    l + w / 2.,
-                    l + w / 2.,
-                    b + h
-                )
-                .unwrap();
-            }
+            prior = height;
         }
-        let mut prior = f64::NEG_INFINITY;
-        for (n, &z) in view.levels.iter().enumerate() {
-            let height = y(z);
-            writeln!(
-                out,
-                "{ACCENT} RG 0.18 w {:.3} {height:.3} m {:.3} {height:.3} l S",
-                x(view.min[0]) - 4.,
-                x(view.max[0]) + 4.
-            )
-            .unwrap();
-            if height - prior >= 4. {
-                text(
-                    &mut out,
-                    x(view.max[0]) + 6.,
-                    height - 1.,
-                    (52. / (view.names[n].len() + 10) as f64).min(3.),
-                    true,
-                    ACCENT,
-                    &format!("{}   {z:+.2} m", view.names[n]),
-                );
-                prior = height;
-            }
-        }
-        if view.panels.is_empty() {
-            text(&mut out, 170., 184., 4., false, INK, "No building geometry");
-        }
-        out.push_str(
-            "0.25 w 0.1 0.18 0.24 RG 117 10 m 117 41 l 243 10 m 243 41 l 333 10 m 333 41 l S\n",
-        );
-        text(
-            &mut out,
-            16.,
-            32.,
-            3.,
-            true,
-            ACCENT,
-            if cut.is_some() {
-                "CIVILCAD    /    SECTION"
-            } else {
-                "CIVILCAD    /    ELEVATION"
-            },
-        );
-        text(&mut out, 16., 18., 8., true, INK, &title);
-        text(
-            &mut out,
-            124.,
-            32.,
-            3.,
-            true,
-            ACCENT,
-            &cut.map_or_else(|| "BUILDING EXTERIOR".into(), Section::label),
-        );
-        text(
-            &mut out,
-            124.,
-            23.,
-            4.,
-            true,
-            INK,
-            &format!(
-                "{} level{}",
-                view.levels.len(),
-                if view.levels.len() == 1 { "" } else { "s" }
-            ),
-        );
-        text(
-            &mut out,
-            124.,
-            15.,
-            3.,
-            false,
-            INK,
-            if cut.is_some() {
-                "Dark cuts show cores and slabs. Teal bands show wall layers. Heights in metres."
-            } else {
-                "Level heights in metres. Doors and windows shown symbolically."
-            },
-        );
-        finish(out, scale, i, views.len(), first)
-    })
+    }
+    if view.panels.is_empty() {
+        text(&mut out, 170., 184., 4., false, INK, "No building geometry");
+    }
+    out.push_str(
+        "0.25 w 0.1 0.18 0.24 RG 117 10 m 117 41 l 243 10 m 243 41 l 333 10 m 333 41 l S\n",
+    );
+    text(
+        &mut out,
+        16.,
+        32.,
+        3.,
+        true,
+        ACCENT,
+        if cut.is_some() {
+            "CIVILCAD    /    SECTION"
+        } else {
+            "CIVILCAD    /    ELEVATION"
+        },
+    );
+    text(&mut out, 16., 18., 8., true, INK, &title);
+    text(
+        &mut out,
+        124.,
+        32.,
+        3.,
+        true,
+        ACCENT,
+        &cut.map_or_else(|| "BUILDING EXTERIOR".into(), Section::label),
+    );
+    text(
+        &mut out,
+        124.,
+        23.,
+        4.,
+        true,
+        INK,
+        &format!(
+            "{} level{}",
+            view.levels.len(),
+            if view.levels.len() == 1 { "" } else { "s" }
+        ),
+    );
+    text(
+        &mut out,
+        124.,
+        15.,
+        3.,
+        false,
+        INK,
+        if cut.is_some() {
+            "Dark cuts show cores and slabs. Teal bands show wall layers. Heights in metres."
+        } else {
+            "Level heights in metres. Doors and windows shown symbolically."
+        },
+    );
+    finish(out, scale, position, count, number)
 }
 
 /// Emit vector pages and a byte-accurate PDF cross-reference table.

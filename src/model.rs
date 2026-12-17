@@ -670,6 +670,8 @@ pub struct Project {
     pub views: Vec<crate::views::SavedView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_view: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sheet_sets: Vec<crate::sheets::sets::SheetSet>,
     version: u8,
     next_id: u64,
     pub levels: Vec<Level>,
@@ -677,13 +679,14 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 19,
+            version: 20,
             materials: vec![],
             wall_types: vec![],
             grids: vec![],
             sections: vec![],
             views: vec![],
             home_view: None,
+            sheet_sets: vec![],
             next_id: 1,
             levels: vec![Level::empty(0)],
         }
@@ -801,6 +804,12 @@ impl Project {
         })
     }
 
+    pub fn add_sheet_set(&mut self, mut set: crate::sheets::sets::SheetSet) -> u64 {
+        set.id = self.next_id;
+        self.next_id += 1;
+        self.sheet_sets.push(set);
+        self.next_id - 1
+    }
     pub fn add_view(&mut self, mut view: crate::views::SavedView) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
@@ -1097,9 +1106,9 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3..=19 => {
+            3..=20 => {
                 let mut p: Self = serde_json::from_slice(bytes)?;
-                p.version = 19;
+                p.version = 20;
                 p
             }
             _ => return Err(invalid()),
@@ -1121,6 +1130,8 @@ impl Project {
                     && project.check_type_name(Some(i), &t.name).is_ok()
             })
             || !crate::grids::valid(&project.grids)
+            || !project.valid_sheet_sets()
+            || !project.sheet_sets.iter().all(|s| unique(s.id))
             || !project.valid_views()
             || !project.views.iter().all(|v| unique(v.id))
             || !project.sections.iter().all(|s| {
@@ -1384,6 +1395,7 @@ impl Plan {
     }
     pub fn remove_empty_level(&mut self) {
         if self.project.can_remove(self.level) {
+            self.project.remove_plan_references(self.level);
             let levels = &mut self.project.levels;
             levels.remove(self.level);
             for v in &mut self.project.views {
@@ -1416,6 +1428,11 @@ impl Editor {
             next.project.next_id = next.project.next_id.max(latest.project.next_id);
         }
         change(&mut next);
+        if next.project.views.len() != self.plan.project.views.len()
+            || next.project.sections.len() != self.plan.project.sections.len()
+        {
+            next.project.prune_sheet_sets();
+        }
         let same_levels = next.project.levels == self.plan.project.levels;
         if !same_levels && next.project.views.iter().any(|v| !v.hidden.is_empty()) {
             let ids = next.project.element_ids();
@@ -1424,6 +1441,7 @@ impl Editor {
             }
         }
         if same_levels
+            && next.project.sheet_sets == self.plan.project.sheet_sets
             && next.project.views == self.plan.project.views
             && next.project.home_view == self.plan.project.home_view
             && next.project.grids == self.plan.project.grids
@@ -1469,7 +1487,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 19);
+        assert_eq!(p.version, 20);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -1596,7 +1614,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 19);
+        assert_eq!(p.version, 20);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -1920,7 +1938,7 @@ fn diagonal_walls_preserve_station_and_dimensions() {
 #[test]
 fn slab_follows_boundaries_and_level_copy() {
     let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
-    assert_eq!(project.version, 19);
+    assert_eq!(project.version, 20);
     assert!(
         project
             .slab_schedule()

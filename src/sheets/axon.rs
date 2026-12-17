@@ -18,7 +18,7 @@ pub struct Sheet<'a> {
     pub window: Option<(Vec2, Vec2)>,
 }
 impl Sheet<'_> {
-    fn page(&self, index: usize, count: usize) -> String {
+    fn page(&self, index: usize, count: usize, number: usize) -> String {
         let mut out = sheet_frame();
         let bounds = self.projection.bounds_matching(|_| true);
         if let Some((lo, hi)) = self.window.or(bounds) {
@@ -177,33 +177,41 @@ impl Sheet<'_> {
             7.,
             true,
             ink,
-            &format!("A-{:03}", 701 + index),
+            &format!("A-{number:03}"),
         );
         out.push_str("Q\n");
         out
     }
     pub fn pdf(&self) -> Vec<u8> {
-        document(1, |_| self.page(0, 1))
+        document(1, |_| self.page(0, 1, 701))
     }
 }
 
 pub fn saved(project: &Project, views: &[&SavedView]) -> Vec<u8> {
     document(views.len(), |i| {
-        let saved = views[i];
-        let view = View {
-            orientation: saved.orientation,
-            section: saved.section_box,
-            only: saved.level_only.then_some(saved.level),
-        };
-        let geometry = Projection::new(project, view, |id| !saved.hidden.contains(&id));
-        Sheet {
-            title: &saved.name,
-            view,
-            projection: &geometry,
-            level: saved.level,
-            style: saved.style,
-            window: None,
-        }
-        .page(i, views.len())
+        saved_page(project, views[i], i, views.len(), 701 + i)
     })
+}
+pub(super) fn saved_page(
+    project: &Project,
+    saved: &SavedView,
+    index: usize,
+    count: usize,
+    number: usize,
+) -> String {
+    let view = View {
+        orientation: saved.orientation,
+        section: saved.section_box,
+        only: saved.level_only.then_some(saved.level),
+    };
+    let geometry = Projection::new(project, view, |id| !saved.hidden.contains(&id));
+    Sheet {
+        title: &saved.name,
+        view,
+        projection: &geometry,
+        level: saved.level,
+        style: saved.style,
+        window: None,
+    }
+    .page(index, count, number)
 }

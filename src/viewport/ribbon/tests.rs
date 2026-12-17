@@ -1660,3 +1660,70 @@ fn export_pdf_view_order_uses_ids_and_keeps_titles_through_rename_and_removal() 
         [22, 23]
     );
 }
+
+#[test]
+fn export_mixed_sheet_set_after_edit_history_and_reopening() {
+    let mut rt = workspace("examples/views.json");
+    let expected = rt.state.active_set().unwrap().pages.clone();
+    press(&mut rt, "tab-Export");
+    pick(&mut rt, "sheet-picker", 7);
+    press(&mut rt, "new-set");
+    press(&mut rt, "first");
+    key(&mut rt, Key::Text("Issue".into()));
+    press(&mut rt, "apply-form");
+    assert!(rt.state.message.contains("at least one"));
+    press(&mut rt, "set-all");
+    assert_eq!(rt.state.ui.set_pages.len(), 10);
+    press(&mut rt, "set-clear");
+    for i in [0, 9, 4, 6, 1] {
+        press(&mut rt, &format!("add-page-{i}"));
+    }
+    press(&mut rt, "drop-page-4");
+    press(&mut rt, "page-up-1");
+    press(&mut rt, "page-down-2");
+    press(&mut rt, "apply-form");
+    assert_eq!(rt.state.active_set().unwrap().pages, expected);
+    assert_eq!(rt.state.active_set().unwrap().name, "Issue");
+    press(&mut rt, "edit-set");
+    press(&mut rt, "sort-set");
+    press(&mut rt, "copy-set");
+    press(&mut rt, "first");
+    key(&mut rt, Key::Text("ISSUE".into()));
+    press(&mut rt, "apply-form");
+    assert!(rt.state.message.contains("already"));
+    key(&mut rt, Key::Escape);
+    press(&mut rt, "edit-set");
+    press(&mut rt, "copy-set");
+    press(&mut rt, "first");
+    key(&mut rt, Key::Text("Archive".into()));
+    press(&mut rt, "apply-form");
+    assert_eq!(rt.state.active_set().unwrap().name, "Archive");
+    press(&mut rt, "edit-set");
+    press(&mut rt, "delete-set");
+    press(&mut rt, "cmd-z");
+    assert_eq!(rt.state.editor.plan.project.sheet_sets.len(), 3);
+    press(&mut rt, "cmd-y");
+    assert_eq!(rt.state.editor.plan.project.sheet_sets.len(), 2);
+    let dir = std::env::temp_dir().join(format!("cc-mixed-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("frame.json");
+    rt.state.editor.plan.project.save(&path).unwrap();
+    let mut rt = workspace(path.to_str().unwrap());
+    rt.state.downloads = Some(dir.clone());
+    press(&mut rt, "tab-Export");
+    pick(&mut rt, "sheet-picker", 7);
+    pick(&mut rt, "set-picker", 1);
+    assert_eq!(rt.state.active_set().unwrap().name, "Issue");
+    assert_eq!(rt.state.active_set().unwrap().pages, expected);
+    press(&mut rt, "cmd-sheet-set");
+    let doc = std::fs::read_to_string(dir.join("frame.sheet-set.pdf")).unwrap();
+    let mut rest = doc.as_str();
+    for n in [703, 101, 301, 203] {
+        rest = rest.split_once(&format!("(A-{n})")).unwrap().1;
+    }
+    assert!(doc.contains("/Count 4 /Kids"));
+    if let Some(target) = std::env::var_os("CIVILCAD_PDF_TEST_DIR") {
+        std::fs::write(std::path::Path::new(&target).join("mixed.pdf"), doc).unwrap();
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
