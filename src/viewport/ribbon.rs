@@ -52,6 +52,7 @@ pub(super) struct Ribbon {
     csv_index: usize,
     sheet_index: usize,
     sheet_set: Option<u64>,
+    separate_files: bool,
     set_pages: Vec<crate::sheets::sets::Page>,
     print_order: Option<Vec<u64>>,
     section_index: usize,
