@@ -1,6 +1,6 @@
 //! Edit a draft independently of project history until Apply.
 use super::*;
-use crate::sheets::sets::{Page, SheetSet};
+use crate::sheets::sets::{Page, SheetSet, naming};
 
 impl Viewport {
     pub(in crate::viewport) fn active_set(&self) -> Option<&SheetSet> {
@@ -11,17 +11,18 @@ impl Viewport {
         }
     }
     fn begin_set(&mut self, id: Option<u64>) {
-        let (name, pages) = self
+        let (name, pages, rule) = self
             .editor
             .plan
             .project
             .sheet_sets
             .iter()
             .find(|s| Some(s.id) == id)
-            .map(|s| (s.name.clone(), s.pages.clone()))
+            .map(|s| (s.name.clone(), s.pages.clone(), s.file_rule.clone()))
             .unwrap_or_default();
         self.ui.set_pages = pages;
-        Form::SheetSet(id).open(self, &name, "");
+        self.ui.separate_files = rule.is_some();
+        Form::SheetSet(id).open(self, &name, rule.as_deref().unwrap_or(naming::DEFAULT));
     }
     pub(super) fn save_set(&mut self, id: Option<u64>, name: String) -> Result<(), &'static str> {
         let project = &self.editor.plan.project;
@@ -29,6 +30,13 @@ impl Viewport {
         if self.ui.set_pages.is_empty() {
             return Err("Choose at least one view");
         }
+        let file_rule = if self.ui.separate_files {
+            let rule = self.ui.second.text.trim();
+            naming::validate(rule)?;
+            Some(rule.to_owned())
+        } else {
+            None
+        };
         let pages = self.ui.set_pages.clone();
         let mut saved = id;
         if let Some(id) = id {
@@ -37,11 +45,23 @@ impl Viewport {
                 .iter()
                 .position(|s| s.id == id)
                 .ok_or("Set no longer exists")?;
-            self.editor
-                .edit(|p| p.project.sheet_sets[index] = SheetSet { id, name, pages });
+            self.editor.edit(|p| {
+                p.project.sheet_sets[index] = SheetSet {
+                    id,
+                    name,
+                    pages,
+                    file_rule,
+                }
+            });
         } else {
-            self.editor
-                .edit(|p| saved = Some(p.project.add_sheet_set(SheetSet { id: 0, name, pages })));
+            self.editor.edit(|p| {
+                saved = Some(p.project.add_sheet_set(SheetSet {
+                    id: 0,
+                    name,
+                    pages,
+                    file_rule,
+                }))
+            });
         }
         self.ui.sheet_set = saved;
         Ok(())
@@ -73,6 +93,9 @@ pub(super) fn tools(v: &Viewport, mut a: El) -> El {
     if let Some(set) = v.active_set() {
         let id = set.id;
         a = a.child(transition("Edit", move |s| s.begin_set(Some(id))).key("edit-set"));
+        if set.file_rule.is_some() {
+            a = a.child(caption(format!("{} PDFs", set.pages.len()), 12., MUTED));
+        }
     }
     a
 }
@@ -96,7 +119,12 @@ pub(super) fn options(id: Option<u64>, mut a: El) -> El {
     if let Some(id) = id {
         a = a
             .child(
-                transition("Duplicate", |s| Form::SheetSet(None).open(s, "", "")).key("copy-set"),
+                transition("Duplicate", |s| {
+                    s.ui.form = Some(Form::SheetSet(None));
+                    s.ui.first = TextEdit::new("");
+                    s.message.clear();
+                })
+                .key("copy-set"),
             )
             .child(
                 transition("Delete set", move |s| {
@@ -110,6 +138,80 @@ pub(super) fn options(id: Option<u64>, mut a: El) -> El {
             );
     }
     a
+}
+
+fn output(v: &Viewport) -> El {
+    let rule = v.ui.second.text.trim();
+    let selected = match (v.ui.separate_files, rule) {
+        (false, _) => 0,
+        (_, naming::DEFAULT) => 1,
+        (_, naming::PROJECT) => 2,
+        _ => 3,
+    };
+    let mut bar = line()
+        .px(12.)
+        .h(48.)
+        .w_full()
+        .child(caption("Output", 13., MUTED))
+        .child(picker(
+            "pdf-mode",
+            [
+                "One PDF",
+                "PDFs · page order",
+                "PDFs · project name",
+                "PDFs · custom rule",
+            ]
+            .map(String::from)
+            .to_vec(),
+            Some(selected),
+            "Output",
+            |s, i| {
+                s.ui.separate_files = i != 0;
+                if i != 0 {
+                    s.ui.second = TextEdit::new(match i {
+                        1 => naming::DEFAULT,
+                        2 => naming::PROJECT,
+                        _ => "",
+                    });
+                }
+                s.message.clear();
+            },
+        ));
+    if v.ui.separate_files {
+        bar = bar.child(
+            field(&v.ui.second, "second", "{number} - {name}")
+                .w(310.)
+                .on_edit(|s: &mut Viewport| {
+                    s.message.clear();
+                    &mut s.ui.second
+                }),
+        );
+        let preview = match v.ui.set_pages.first() {
+            Some(&page) => naming::filename(
+                &v.editor.plan.project,
+                &v.path,
+                v.ui.first.text.trim(),
+                rule,
+                page,
+                0,
+            )
+            .unwrap_or_else(String::from),
+            None => "Choose a view to preview its filename".into(),
+        };
+        bar = bar.child(
+            caption(preview.clone(), 13., INK)
+                .grow(1.)
+                .truncate()
+                .help(preview),
+        );
+    } else {
+        bar = bar.child(caption(
+            "Combine the selected views into one PDF",
+            13.,
+            MUTED,
+        ));
+    }
+    bar
 }
 
 pub(super) fn table(v: &Viewport) -> (El, String, String) {
@@ -196,15 +298,20 @@ pub(super) fn table(v: &Viewport) -> (El, String, String) {
             .child(body)
     };
     (
-        row()
-            .w_full()
-            .h_full()
-            .child(panel("Available views".into(), available))
-            .child(panel(
-                format!("Print order   ·   {} pages", pages.len()),
-                order,
-            )),
-        if v.message.is_empty() {
+        col().w_full().h_full().child(output(v)).child(
+            row()
+                .w_full()
+                .grow(1.)
+                .shrink()
+                .child(panel("Available views".into(), available))
+                .child(panel(
+                    format!("Print order   ·   {} pages", pages.len()),
+                    order,
+                )),
+        ),
+        if v.message.is_empty() && v.ui.separate_files {
+            "Filename fields   {project}   {set}   {page}   {number}   {name}     ·     .pdf added automatically".into()
+        } else if v.message.is_empty() {
             "Choose views and enter a set name · Apply to keep changes".into()
         } else {
             v.message.clone()

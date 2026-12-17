@@ -274,6 +274,11 @@ impl Viewport {
                     .active_set()
                     .filter(|set| !set.pages.is_empty())
                     .ok_or_else(|| Error::other("Choose a non-empty sheet set"))?;
+                if let Some(rule) = &set.file_rule {
+                    return crate::sheets::sets::naming::export(
+                        project, set, rule, &self.path, dir,
+                    );
+                }
                 crate::sheets::sets::pdf(project, set)
             }
             "views-3d.pdf" => {

@@ -1,4 +1,5 @@
 //! Persistent page references. Drawing numbers and labels follow the current model.
+pub mod naming;
 use super::{DIRECTIONS, Project};
 use crate::elevation::Direction;
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,8 @@ pub struct SheetSet {
     pub id: u64,
     pub name: String,
     pub pages: Vec<Page>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_rule: Option<String>,
 }
 
 impl Page {
@@ -74,6 +77,9 @@ impl Project {
         self.sheet_sets.iter().all(|s| {
             let mut seen = HashSet::new();
             self.check_set_name(Some(s.id), &s.name).is_ok()
+                && s.file_rule
+                    .as_deref()
+                    .is_none_or(|r| naming::validate(r).is_ok())
                 && s.pages
                     .iter()
                     .all(|page| catalog.contains(page) && seen.insert(page))
@@ -106,6 +112,9 @@ impl Project {
 }
 
 pub fn pdf(project: &Project, set: &SheetSet) -> Vec<u8> {
+    super::document(set.pages.len(), renderer(project, set))
+}
+fn renderer<'a>(project: &'a Project, set: &'a SheetSet) -> impl Fn(usize) -> String + 'a {
     use super::Elevation;
     let vertical = set
         .pages
@@ -121,7 +130,7 @@ pub fn pdf(project: &Project, set: &SheetSet) -> Vec<u8> {
         .collect::<Vec<_>>();
     let scale = super::vertical_scale(vertical.iter().flatten().map(|(v, _)| v));
     let count = set.pages.len();
-    super::document(count, |i| {
+    move |i| {
         let page = set.pages[i];
         let number = page.number(project);
         match page {
@@ -134,7 +143,7 @@ pub fn pdf(project: &Project, set: &SheetSet) -> Vec<u8> {
                 super::vertical_page(view, *cut, scale, i, count, number)
             }
         }
-    })
+    }
 }
 
 #[cfg(test)]

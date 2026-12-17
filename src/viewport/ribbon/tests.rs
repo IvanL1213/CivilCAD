@@ -1727,3 +1727,78 @@ fn export_mixed_sheet_set_after_edit_history_and_reopening() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn export_individual_pdfs_with_saved_naming_rule_and_no_overwrites() {
+    let mut rt = workspace("examples/views.json");
+    press(&mut rt, "tab-Export");
+    pick(&mut rt, "sheet-picker", 7);
+    press(&mut rt, "edit-set");
+    pick(&mut rt, "pdf-mode", 3);
+    press(&mut rt, "second");
+    key(&mut rt, Key::Text("{typo}".into()));
+    press(&mut rt, "apply-form");
+    assert!(rt.state.message.contains("{project}"));
+    pick(&mut rt, "pdf-mode", 1);
+    press(&mut rt, "apply-form");
+    assert_eq!(
+        rt.state.active_set().unwrap().file_rule.as_deref(),
+        Some(crate::sheets::sets::naming::DEFAULT)
+    );
+    press(&mut rt, "cmd-z");
+    assert!(rt.state.active_set().unwrap().file_rule.is_none());
+    press(&mut rt, "cmd-y");
+    press(&mut rt, "edit-set");
+    pick(&mut rt, "pdf-mode", 3);
+    press(&mut rt, "second");
+    let rule = "{project}_{set}_{page}_{number}_{name}-D";
+    key(&mut rt, Key::Text(rule.into()));
+    press(&mut rt, "apply-form");
+    let dir = std::env::temp_dir().join(format!("cc-individual-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("Review.json");
+    rt.state.editor.plan.project.save(&path).unwrap();
+    let mut rt = workspace(path.to_str().unwrap());
+    assert_eq!(
+        rt.state.active_set().unwrap().file_rule.as_deref(),
+        Some(rule)
+    );
+    rt.state.downloads = Some(dir.clone());
+    press(&mut rt, "tab-Export");
+    pick(&mut rt, "sheet-picker", 7);
+    press(&mut rt, "cmd-sheet-set");
+    let folder = dir.join("Review - Frame review");
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 4);
+    for (i, title) in [
+        "A-703_Corner joint",
+        "A-101_Ground",
+        "A-301_Section S7",
+        "A-203_South elevation",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let n = i + 1;
+        let name = format!("Review_Frame review_{n:03}_{title}-D.pdf");
+        let doc = std::fs::read_to_string(folder.join(name)).unwrap();
+        assert!(doc.contains("/Count 1 /Kids"));
+        assert!(doc.contains(&format!("SHEET {n} OF 4")));
+        if let Some(target) = std::env::var_os("CIVILCAD_PDF_TEST_DIR") {
+            std::fs::write(
+                std::path::Path::new(&target).join(format!("individual-{n}.pdf")),
+                doc,
+            )
+            .unwrap();
+        }
+    }
+    std::fs::write(folder.join("keep"), "ok").unwrap();
+    press(&mut rt, "cmd-sheet-set");
+    assert_eq!(
+        std::fs::read_dir(dir.join("Review - Frame review (1)"))
+            .unwrap()
+            .count(),
+        4
+    );
+    assert_eq!(std::fs::read_to_string(folder.join("keep")).unwrap(), "ok");
+    std::fs::remove_dir_all(dir).unwrap();
+}
