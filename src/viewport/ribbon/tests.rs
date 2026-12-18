@@ -2184,3 +2184,49 @@ fn spacing_ribbon_commits_connected_walls() {
     assert_eq!(rt.state.editor.walls()[2].a, [50, -30]);
     assert!(rt.state.editor.plan.project.valid());
 }
+
+#[test]
+fn equal_gaps_preview_then_lock_reversed_dimensions_together() {
+    let mut rt = workspace("examples/spacing.json");
+    let l = &mut rt.state.editor.plan.project.levels[0];
+    l.dimensions[1].anchors.reverse();
+    l.dimensions[1].locked_squared = None;
+    l.walls[1] = l.walls[1].relocated([-10, -30]).unwrap();
+    let original = l.clone();
+    press(&mut rt, "tab-Annotate");
+    press(&mut rt, "set-spacing");
+    press(&mut rt, "equal-gaps");
+    assert_eq!(rt.state.typed_walls().unwrap()[1].a, [0, -30]);
+    assert_eq!(rt.state.editor.walls()[1].a, [-10, -30]);
+    press(&mut rt, "lock-equal-gaps");
+    let l = &rt.state.editor.plan.project.levels[0];
+    assert!(l.dimensions.iter().all(|d| d.locked_squared == Some(1600)));
+    assert_eq!(l.walls[1].a, [0, -30]);
+    rt.state.editor.edit(|p| {
+        let l = &mut p.project.levels[0];
+        l.walls[0] = l.walls[0].relocated([-45, -30]).unwrap();
+    });
+    assert_eq!(rt.state.editor.walls()[2].a, [35, -30]);
+    rt.state.editor.history(false);
+    rt.state.editor.history(false);
+    assert_eq!(rt.state.editor.plan.project.levels[0], original);
+}
+
+#[test]
+fn equal_gaps_excludes_locked_ambiguous_and_half_grid_targets() {
+    let rt = workspace("examples/spacing.json");
+    let mut p = rt.state.editor.plan.project.clone();
+    let first = p.levels[0].dimensions[0];
+    assert!(p.equal_gap(0, first, 1).is_none());
+    p.levels[0].dimensions[1].locked_squared = None;
+    assert_eq!(p.equal_gap(0, first, 1).unwrap().1, 4000);
+    let w = &mut p.levels[0].walls[2];
+    *w = w.relocated([41, -30]).unwrap();
+    assert!(p.equal_gap(0, first, 1).is_none());
+    let w = &mut p.levels[0].walls[2];
+    *w = w.relocated([40, -30]).unwrap();
+    p.append_wall(0, Wall::between([60, -30], [60, 30]).unwrap());
+    let d = Dimension::between(&p.levels[0].walls, [0, 30], [60, 30]).unwrap();
+    p.add_dimension(0, d);
+    assert!(p.equal_gap(0, first, 1).is_none());
+}

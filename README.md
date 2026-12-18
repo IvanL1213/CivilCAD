@@ -208,6 +208,12 @@ Open `examples/spacing.json`. In Select, click the left **4.000 m** label or cho
 
 The moving wall and its openings translate along the measured direction. A fixed point stays put. CivilCAD checks the 100 mm model grid, other locks and parallel wall overlaps, and warns when a wall junction will separate. Unlock a locked dimension before editing it. Clicking an unlocked dimension between the ends of one wall opens the length tool.
 
+### Equalize two gaps
+
+Unlock both dimensions in the spacing example and edit the left value with the middle wall selected as the moving side. **Equal gaps** previews the midpoint. **Apply** moves the wall once. **Apply & lock both** also fixes each distance at the previewed value, so a later translation carries the other walls along. Undo restores both dimensions and the wall positions together.
+
+The command appears for two unlocked, collinear spans sharing the moving endpoint when the midpoint is representable and unambiguous. It creates two independent distance locks. It does not redistribute a longer chain or resize the gaps when you move an outer wall.
+
 ## Set a wall length
 
 Select a wall and press **L**, or choose **Set length** under a wall dimension in **Annotate**. Type whole millimetres. The drawing previews the new endpoints and measurements. Press Enter to apply, Escape to cancel, Backspace to correct a digit or Delete to clear the value. Undo restores the entire edit.

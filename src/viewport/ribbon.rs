@@ -235,6 +235,7 @@ fn tools(v: &Viewport) -> El {
     let r = strip(format!(
         "tools-{}-{:?}-{}-{}",
         match v.tool {
+            Tool::Spacing { .. } => "spacing",
             Tool::Schedule => "rooms",
             Tool::PadBatch { .. } => "pad-targets",
             Tool::Footing => "footing",
@@ -291,6 +292,34 @@ fn tools(v: &Viewport) -> El {
                 action("Switch side · F", move |s| s.change_side(dim, 1 - moving))
                     .key("spacing-side"),
             );
+        }
+        let plan = &v.editor.plan;
+        if let Some((other, mm)) = plan.project.equal_gap(plan.level, dim, moving) {
+            let equal = v.distance_input.parse::<u32>() == Ok(mm);
+            controls = controls.child(
+                button(format!("Equal gaps · {mm} mm"), equal, !equal)
+                    .on_press(move |s: &mut Viewport| s.distance_input = mm.to_string())
+                    .key("equal-gaps"),
+            );
+            if equal {
+                controls = controls.child(
+                    action("Apply & lock both", move |s| {
+                        if let Ok(walls) = s.typed_walls() {
+                            s.editor.edit(|p| {
+                                let level = &mut p.project.levels[p.level];
+                                level.walls = walls;
+                                for d in &mut level.dimensions {
+                                    if d.id == dim.id || d.id == other.id {
+                                        d.locked_squared = d.squared(&level.walls);
+                                    }
+                                }
+                            });
+                            s.tool = Tool::Select;
+                        }
+                    })
+                    .key("lock-equal-gaps"),
+                );
+            }
         }
         controls = controls
             .child(
