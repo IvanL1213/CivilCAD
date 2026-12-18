@@ -679,6 +679,8 @@ pub struct Project {
     pub wall_types: Vec<WallType>,
     #[serde(default)]
     pub grids: Vec<crate::grids::Grid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locks: Vec<crate::locks::Lock>,
     #[serde(default)]
     pub sections: Vec<SavedSection>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -694,10 +696,11 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 21,
+            version: 22,
             materials: vec![],
             wall_types: vec![],
             grids: vec![],
+            locks: vec![],
             sections: vec![],
             views: vec![],
             home_view: None,
@@ -1121,9 +1124,9 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3..=21 => {
+            3..=22 => {
                 let mut p: Self = serde_json::from_slice(bytes)?;
-                p.version = 21;
+                p.version = 22;
                 p
             }
             _ => return Err(invalid()),
@@ -1205,6 +1208,7 @@ impl Project {
                         .iter()
                         .all(|w| !w.to_next || project.gap(i) == Some(w.height as i32))
             }))
+            && project.valid_locks()
     }
     pub fn load(path: &Path) -> io::Result<Self> {
         Self::decode(&fs::read(path)?)
@@ -1428,6 +1432,7 @@ impl Plan {
 }
 #[derive(Default)]
 pub struct Editor {
+    pub lock_conflict: bool,
     pub plan: Plan,
     undo: Vec<Plan>,
     redo: Vec<Plan>,
@@ -1443,6 +1448,11 @@ impl Editor {
             next.project.next_id = next.project.next_id.max(latest.project.next_id);
         }
         change(&mut next);
+        next.project.prune_locks();
+        self.lock_conflict = !next.project.valid_locks();
+        if self.lock_conflict {
+            return;
+        }
         if next.project.views.len() != self.plan.project.views.len()
             || next.project.sections.len() != self.plan.project.sections.len()
         {
@@ -1456,6 +1466,7 @@ impl Editor {
             }
         }
         if same_levels
+            && next.project.locks == self.plan.project.locks
             && next.project.sheet_sets == self.plan.project.sheet_sets
             && next.project.views == self.plan.project.views
             && next.project.home_view == self.plan.project.home_view
@@ -1474,6 +1485,7 @@ impl Editor {
     }
     /// Returns whether the geometry or active level needs reframing.
     pub fn history(&mut self, redo: bool) -> bool {
+        self.lock_conflict = false;
         let (src, dst) = if redo {
             (&mut self.redo, &mut self.undo)
         } else {
@@ -1502,7 +1514,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 21);
+        assert_eq!(p.version, 22);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -1629,7 +1641,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 21);
+        assert_eq!(p.version, 22);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -1953,7 +1965,7 @@ fn diagonal_walls_preserve_station_and_dimensions() {
 #[test]
 fn slab_follows_boundaries_and_level_copy() {
     let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
-    assert_eq!(project.version, 21);
+    assert_eq!(project.version, 22);
     assert!(
         project
             .slab_schedule()

@@ -10,6 +10,7 @@ mod elevation;
 mod footings;
 mod grids;
 mod ifc;
+mod locks;
 mod materials;
 mod model;
 mod review;
