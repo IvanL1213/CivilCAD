@@ -208,6 +208,7 @@ fn cmd(v: &Viewport, key: &'static str, label: &'static str) -> El {
             | ("m", Tool::Move)
             | ("c", Tool::Copy)
             | ("r", Tool::Resize)
+            | ("a", Tool::Align(_))
             | ("t", Tool::Trim(_))
             | ("x", Tool::Split)
             | ("j", Tool::Join)
@@ -312,6 +313,15 @@ fn tools(v: &Viewport) -> El {
             r
         }
         Modify => {
+            if matches!(v.tool, Tool::Align(_)) {
+                return r.child(group(
+                    "Align · centrelines",
+                    line()
+                        .child(cmd(v, "a", "New reference"))
+                        .child(cmd(v, "v", "Finish")),
+                ));
+            }
+            let r = r.child(group("Position", cmd(v, "a", "Align")));
             let p = &v.editor.plan;
             let mut r = if p.column.is_some() {
                 r.child(group(
@@ -484,6 +494,7 @@ pub fn keyboard(v: &mut Viewport, e: &KeyEvent, tx: &mut Tx) -> bool {
         | Tool::Move
         | Tool::Copy
         | Tool::Resize
+        | Tool::Align(_)
         | Tool::Trim(_)
         | Tool::Split
         | Tool::Join => v.ui.tab = Modify,

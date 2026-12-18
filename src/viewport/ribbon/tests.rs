@@ -1798,3 +1798,74 @@ fn export_individual_pdfs_with_saved_naming_rule_and_no_overwrites() {
     assert_eq!(std::fs::read_to_string(folder.join("keep")).unwrap(), "ok");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn align_reuses_grid_moves_beam_supports_and_pads_and_undoes_each_click() {
+    let mut rt = workspace("examples/footings.json");
+    let p = &mut rt.state.editor.plan.project;
+    assert!(p.place_grid(Grid {
+        horizontal: true,
+        number: 3,
+        coordinate: 0
+    }));
+    let original = p.clone();
+    press(&mut rt, "tab-Modify");
+    press(&mut rt, "cmd-a");
+    assert!(rt.state.tool == Tool::Align(None));
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x + 240., y);
+    assert!(matches!(rt.state.tool, Tool::Align(Some(_))));
+    rt.pointer_move(x - 80., y + 96.);
+    rt.frame(0.02);
+    assert_eq!(rt.state.editor.plan.project, original);
+    tap(&mut rt, x - 80., y + 96.);
+    let moved = rt.state.editor.plan.project.clone();
+    let floor = &moved.levels[0];
+    assert_eq!(floor.columns[0].center, [-50, 0]);
+    assert_eq!(floor.columns[1].center, [0, 0]);
+    assert_eq!(floor.beams[0].span(floor).unwrap().axis.a, [-50, 0]);
+    for id in [1, 2] {
+        assert_eq!(
+            floor
+                .footings
+                .iter()
+                .find(|f| f.host == Some(id))
+                .unwrap()
+                .center[1],
+            0
+        );
+    }
+    assert!(moved.valid());
+    tap(&mut rt, x + 160., y + 96.);
+    assert_eq!(
+        rt.state.editor.plan.project.levels[0].columns[2].center,
+        [50, 0]
+    );
+    press(&mut rt, "cmd-v");
+    assert!(rt.state.tool == Tool::Select);
+    press(&mut rt, "cmd-z");
+    assert_eq!(rt.state.editor.plan.project, moved);
+    press(&mut rt, "cmd-z");
+    assert_eq!(rt.state.editor.plan.project, original);
+    press(&mut rt, "cmd-y");
+    assert_eq!(rt.state.editor.plan.project, moved);
+}
+
+#[test]
+fn align_wall_to_wall_keeps_doors_on_their_world_station() {
+    let mut rt = workspace("examples/empty-test.json");
+    let p = &mut rt.state.editor.plan.project;
+    p.append_wall(0, Wall::between([-20, -20], [-20, 20]).unwrap());
+    p.append_wall(0, Wall::between([0, 0], [60, 0]).unwrap());
+    p.place(0, 1, Opening::Door, 2500);
+    key(&mut rt, Key::Text("a".into()));
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x - 64., y - 40.);
+    tap(&mut rt, x + 32., y);
+    let wall = &rt.state.editor.walls()[1];
+    assert_eq!((wall.a, wall.b), ([-20, 0], [60, 0]));
+    assert_eq!(wall.inserts[0].offset, 4500);
+    assert!(rt.state.editor.plan.project.valid());
+    key(&mut rt, Key::Escape);
+    assert!(rt.state.tool == Tool::Select);
+}
