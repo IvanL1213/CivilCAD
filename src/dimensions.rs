@@ -281,44 +281,107 @@ pub fn label_bounds([a, b]: [Point; 2], offset: f32, length: f64) -> Option<Boun
     })
 }
 
+pub struct EqualGaps {
+    pub walls: Vec<Wall>,
+    pub ids: Vec<u64>,
+    pub mm: u32,
+}
+
 impl Project {
-    /// A single unambiguous continuation through the moving endpoint.
-    /// Reject midpoints off the lattice before rounding the displayed mm.
-    pub fn equal_gap(
-        &self,
-        level: usize,
-        dim: Dimension,
-        moving: usize,
-    ) -> Option<(Dimension, u32)> {
+    /// Walk both ways from the selected span. A shared endpoint alone is
+    /// insufficient: a perpendicular branch belongs to another dimension line.
+    pub fn equal_gaps(&self, level: usize, dim: Dimension) -> Option<EqualGaps> {
         let l = &self.levels[level];
-        let shared = dim.anchors[moving];
-        let first = dim.anchors[1 - moving];
-        let a = first.resolve(&l.walls)?;
-        let b = shared.resolve(&l.walls)?;
+        if !l.dimensions.contains(&dim) || dim.locked_squared.is_some() {
+            return None;
+        }
+        let [a, b] = dim.points(&l.walls)?;
+        if a == b {
+            return None;
+        }
         let delta = |x: XY, y: XY| [0, 1].map(|k| i64::from(y[k] - x[k]));
         let [dx, dy] = delta(a, b);
-        let mut candidates = l.dimensions.iter().filter_map(|&other| {
-            if other.id == dim.id {
+        let mut ids = vec![dim.id];
+        let mut anchors = dim.anchors.to_vec();
+        for _ in 0..2 {
+            let mut previous = dim.id;
+            loop {
+                let here = *anchors.last()?;
+                let at = here.resolve(&l.walls)?;
+                let before = anchors[anchors.len() - 2].resolve(&l.walls)?;
+                let [tx, ty] = delta(before, at);
+                let mut adjacent = l.dimensions.iter().filter_map(|d| {
+                    if d.id == previous {
+                        return None;
+                    }
+                    let i = d.anchors.iter().position(|&x| x == here)?;
+                    let next = d.anchors[1 - i];
+                    let [u, v] = delta(at, next.resolve(&l.walls)?);
+                    (dx * v == dy * u).then_some((d, next, tx * u + ty * v))
+                });
+                let Some((d, next, dot)) = adjacent.next() else {
+                    break;
+                };
+                if adjacent.next().is_some() || dot <= 0 || d.locked_squared.is_some() {
+                    return None;
+                }
+                previous = d.id;
+                ids.push(d.id);
+                anchors.push(next);
+            }
+            anchors.reverse();
+        }
+        if ids.len() < 2 {
+            return None;
+        }
+        let start = anchors.first()?.resolve(&l.walls)?;
+        let end = anchors.last()?.resolve(&l.walls)?;
+        let n = i32::try_from(ids.len()).ok()?;
+        if (0..2).any(|k| (end[k] - start[k]) % n != 0) {
+            return None;
+        }
+        let step = [0, 1].map(|k| (end[k] - start[k]) / n);
+        let target = |i: usize| [0, 1].map(|k| start[k] + step[k] * i as i32);
+        let mut trial = self.clone();
+        let floor = &mut trial.levels[level];
+        let mut hosts = std::collections::HashSet::new();
+        for (i, &anchor) in anchors.iter().enumerate() {
+            let Some(id) = anchor.host() else {
+                continue;
+            };
+            if !hosts.insert(id) {
                 return None;
             }
-            let i = other.anchors.iter().position(|&x| x == shared)?;
-            let last = other.anchors[1 - i];
-            let c = last.resolve(&l.walls)?;
-            let [u, v] = delta(b, c);
-            (dx * v == dy * u && dx * u + dy * v > 0).then_some((other, last, c))
-        });
-        let (other, last, c) = candidates.next()?;
-        if candidates.next().is_some()
-            || other.locked_squared.is_some()
-            || last.host() == shared.host()
-            || (0..2).any(|k| (a[k] + c[k]) % 2 != 0)
+            let old = anchor.resolve(&l.walls)?;
+            let new = target(i);
+            if old == new {
+                continue;
+            }
+            let wall = floor.walls.iter_mut().find(|w| w.id == id)?;
+            *wall = wall.relocated([0, 1].map(|k| wall.a[k] + new[k] - old[k]))?;
+        }
+        floor.resolve_spacing(l).ok()?;
+        if anchors
+            .iter()
+            .enumerate()
+            .any(|(i, a)| a.resolve(&floor.walls) != Some(target(i)))
+            || floor.walls.iter().zip(&l.walls).any(|(w, old)| {
+                w != old
+                    && floor
+                        .walls
+                        .iter()
+                        .any(|other| other.id != w.id && w.overlaps_parallel(other))
+            })
+            || !trial.valid_locks()
         {
             return None;
         }
-        let mm = (f64::from(c[0] - a[0]).hypot(f64::from(c[1] - a[1])) * 50.).round() as u32;
-        let walls = self.spacing_preview(level, dim, moving, mm).ok()?;
-        (last.resolve(&walls) == Some(c) && dim.squared(&walls) == other.squared(&walls))
-            .then_some((other, mm))
+        let mm = (f64::from(step[0]).hypot(f64::from(step[1])) * 100.).round() as u32;
+        Some(EqualGaps {
+            walls: std::mem::take(&mut trial.levels[level].walls),
+            ids,
+            mm,
+        })
     }
 
     /// Move one host along the measured bearing. The other reference is fixed,

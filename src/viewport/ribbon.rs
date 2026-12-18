@@ -237,6 +237,7 @@ fn tools(v: &Viewport) -> El {
         match v.tool {
             Tool::Chain { .. } => "chain",
             Tool::Spacing { .. } => "spacing",
+            Tool::Equalize { .. } => "equalize",
             Tool::Schedule => "rooms",
             Tool::PadBatch { .. } => "pad-targets",
             Tool::Footing => "footing",
@@ -300,6 +301,32 @@ fn tools(v: &Viewport) -> El {
             .child(action("Cancel", Viewport::cancel).key("chain-cancel"));
         return r.child(group("Aligned dimension chain", controls));
     }
+    if let Tool::Equalize { dim, .. } = v.tool {
+        let p = &v.editor.plan;
+        let mut controls =
+            line().child(action("Back", |s| s.key_down("backspace")).key("equal-back"));
+        if let Some(preview) = p.project.equal_gaps(p.level, dim) {
+            let n = preview.ids.len();
+            controls = controls
+                .child(caption(format!("{n} gaps × {} mm", preview.mm), 13., INK))
+                .child(action("Apply", |s| s.apply_equal_gaps(false)).key("apply-spacing"))
+                .child(
+                    action(
+                        if n == 2 {
+                            "Apply & lock both"
+                        } else {
+                            "Apply & lock all"
+                        },
+                        |s| s.apply_equal_gaps(true),
+                    )
+                    .key("lock-equal-gaps"),
+                );
+        }
+        return r.child(group(
+            "Equal gaps · outer references stay fixed",
+            controls.child(action("Cancel", Viewport::cancel)),
+        ));
+    }
     if let Tool::Spacing { dim, moving } = v.tool {
         let ready = v.typed_walls().is_ok();
         let mut controls = line().child(caption(
@@ -322,32 +349,18 @@ fn tools(v: &Viewport) -> El {
             );
         }
         let plan = &v.editor.plan;
-        if let Some((other, mm)) = plan.project.equal_gap(plan.level, dim, moving) {
-            let equal = v.distance_input.parse::<u32>() == Ok(mm);
+        if let Some(preview) = plan.project.equal_gaps(plan.level, dim) {
+            let label = format!("Equal gaps · {} × {} mm", preview.ids.len(), preview.mm);
             controls = controls.child(
-                button(format!("Equal gaps · {mm} mm"), equal, !equal)
-                    .on_press(move |s: &mut Viewport| s.distance_input = mm.to_string())
-                    .key("equal-gaps"),
+                action(label, move |s| {
+                    s.tool = Tool::Equalize {
+                        dim,
+                        moving,
+                        mm: preview.mm,
+                    };
+                })
+                .key("equal-gaps"),
             );
-            if equal {
-                controls = controls.child(
-                    action("Apply & lock both", move |s| {
-                        if let Ok(walls) = s.typed_walls() {
-                            s.editor.edit(|p| {
-                                let level = &mut p.project.levels[p.level];
-                                level.walls = walls;
-                                for d in &mut level.dimensions {
-                                    if d.id == dim.id || d.id == other.id {
-                                        d.locked_squared = d.squared(&level.walls);
-                                    }
-                                }
-                            });
-                            s.tool = Tool::Select;
-                        }
-                    })
-                    .key("lock-equal-gaps"),
-                );
-            }
         }
         controls = controls
             .child(
@@ -612,9 +625,11 @@ pub fn keyboard(v: &mut Viewport, e: &KeyEvent, tx: &mut Tx) -> bool {
     }
     match v.tool {
         Tool::Wall => v.ui.tab = Draw,
-        Tool::Chain { .. } | Tool::Measure | Tool::Grid(..) | Tool::Spacing { .. } => {
-            v.ui.tab = Annotate
-        }
+        Tool::Equalize { .. }
+        | Tool::Chain { .. }
+        | Tool::Measure
+        | Tool::Grid(..)
+        | Tool::Spacing { .. } => v.ui.tab = Annotate,
         Tool::Offset { .. }
         | Tool::Length
         | Tool::Move

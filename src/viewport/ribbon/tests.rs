@@ -2217,18 +2217,18 @@ fn equal_gaps_excludes_locked_ambiguous_and_half_grid_targets() {
     let rt = workspace("examples/spacing.json");
     let mut p = rt.state.editor.plan.project.clone();
     let first = p.levels[0].dimensions[0];
-    assert!(p.equal_gap(0, first, 1).is_none());
+    assert!(p.equal_gaps(0, first).is_none());
     p.levels[0].dimensions[1].locked_squared = None;
-    assert_eq!(p.equal_gap(0, first, 1).unwrap().1, 4000);
+    assert_eq!(p.equal_gaps(0, first).unwrap().mm, 4000);
     let w = &mut p.levels[0].walls[2];
     *w = w.relocated([41, -30]).unwrap();
-    assert!(p.equal_gap(0, first, 1).is_none());
+    assert!(p.equal_gaps(0, first).is_none());
     let w = &mut p.levels[0].walls[2];
     *w = w.relocated([40, -30]).unwrap();
     p.append_wall(0, Wall::between([60, -30], [60, 30]).unwrap());
     let d = Dimension::between(&p.levels[0].walls, [0, 30], [60, 30]).unwrap();
     p.add_dimension(0, d);
-    assert!(p.equal_gap(0, first, 1).is_none());
+    assert!(p.equal_gaps(0, first).is_none());
 }
 
 #[test]
@@ -2290,4 +2290,72 @@ fn chain_diagonal_keeps_reverse_bearing_and_cancel_discards_draft() {
     key(&mut rt, Key::Escape);
     assert_eq!(rt.state.chain.len(), 0);
     assert_eq!(rt.state.editor.plan.project.levels[0].dimensions.len(), 2);
+}
+
+#[test]
+fn equal_gaps_from_middle_previews_whole_row_and_persists_locks() {
+    let mut rt = workspace("examples/chain.json");
+    press(&mut rt, "tab-Annotate");
+    press(&mut rt, "cmd-chain");
+    let (x, y) = rt.find("drawing").unwrap();
+    for dx in [-256., -160., 0., 96., 256.] {
+        tap(&mut rt, x + dx, y - 96.);
+    }
+    key(&mut rt, Key::Enter);
+    tap(&mut rt, x, y - 144.);
+    key(&mut rt, Key::Escape);
+    rt.state.editor.plan.project.levels[0].dimensions[1]
+        .anchors
+        .reverse();
+    let original = rt.state.editor.plan.project.clone();
+    pick(&mut rt, "annotation-picker", 1);
+    press(&mut rt, "set-spacing");
+    for c in "4100".chars() {
+        key(&mut rt, Key::Text(c.to_string()));
+    }
+    press(&mut rt, "equal-gaps");
+    let positions = |walls: &[Wall]| walls.iter().map(|w| w.a[0]).collect::<Vec<_>>();
+    assert_eq!(
+        positions(&rt.state.typed_walls().unwrap()),
+        [-80, -40, 0, 40, 80]
+    );
+    assert_eq!(rt.state.editor.plan.project, original);
+    press(&mut rt, "equal-back");
+    assert_eq!(rt.state.distance_input, "4100");
+    press(&mut rt, "equal-gaps");
+    press(&mut rt, "lock-equal-gaps");
+    let project = &rt.state.editor.plan.project;
+    assert!(project.valid());
+    let file = std::env::temp_dir().join(format!("cc-gap-row-{}.json", std::process::id()));
+    project.save(&file).unwrap();
+    let reopened = workspace(file.to_str().unwrap());
+    std::fs::remove_file(file).unwrap();
+    let l = &reopened.state.editor.plan.project.levels[0];
+    assert_eq!(positions(&l.walls), [-80, -40, 0, 40, 80]);
+    assert!(l.dimensions.iter().all(|d| d.locked_squared == Some(1600)));
+    rt.state.editor.history(false);
+    assert_eq!(rt.state.editor.plan.project, original);
+}
+
+#[test]
+fn equal_gaps_checks_distant_conflicts_before_offering_preview() {
+    let rt = workspace("examples/chain.json");
+    let mut p = rt.state.editor.plan.project.clone();
+    let mut chain = crate::dimensions::Chain::default();
+    for w in &p.levels[0].walls {
+        chain.push(w.b);
+    }
+    for d in chain.segments(&p.levels[0].walls, None, None) {
+        p.add_dimension(0, d);
+    }
+    let first = p.levels[0].dimensions[0];
+    assert_eq!(p.equal_gaps(0, first).unwrap().ids.len(), 4);
+    p.levels[0].dimensions[3].locked_squared = Some(2500);
+    assert!(p.equal_gaps(0, first).is_none());
+    p.levels[0].dimensions[3].locked_squared = None;
+    p.levels[0].walls[4] = p.levels[0].walls[4].relocated([82, -30]).unwrap();
+    assert!(p.equal_gaps(0, first).is_none());
+    p.levels[0].walls[4] = p.levels[0].walls[4].relocated([80, -30]).unwrap();
+    p.append_wall(0, Wall::between([40, -25], [40, 25]).unwrap());
+    assert!(p.equal_gaps(0, first).is_none());
 }
