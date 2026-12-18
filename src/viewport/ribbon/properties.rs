@@ -350,6 +350,26 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
     if v.viewing_rooms() {
         return v.room.map(|i| room_details(v, panel, i));
     }
+    let mut panel = panel;
+    if v.multi.is_empty()
+        && let Some(id) = v.selected_id()
+    {
+        for (i, &lock) in p
+            .project
+            .locks
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.target == id)
+        {
+            panel = panel.child(
+                action(format!("Unlock grid {}", lock.grid.label()), move |s| {
+                    s.editor.edit(|p| p.project.locks.retain(|c| *c != lock));
+                    s.message = "Grid alignment unlocked".into();
+                })
+                .key(format!("unlock-grid-{i}")),
+            );
+        }
+    }
     let panel = if matches!(v.tool, Tool::Select | Tool::Preview)
         && v.direction.is_none()
         && v.cut.is_none()

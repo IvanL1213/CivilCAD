@@ -1,5 +1,6 @@
 //! Reference-first plan alignment. Only exact intersections on the model lattice are accepted.
 use super::*;
+use crate::locks::{Feature, Lock};
 use crate::model::{Level, WallType};
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -20,41 +21,24 @@ pub(super) enum Preference {
     CoreCentre,
 }
 impl Preference {
-    // Use half millimetres to represent odd thicknesses and asymmetric cores.
-    fn offset(self, w: &Wall, types: &[WallType], pos: [f32; 2]) -> i32 {
-        if self == Self::Centre {
-            return 0;
-        }
-        let mut left = i32::from(w.width);
-        let mut right = -left;
-        if matches!(self, Self::CoreFace | Self::CoreCentre)
-            && let Some(i) = w.wall_type
-        {
-            for layer in &types[i].layers {
-                let thickness = 2 * i32::from(layer.width);
-                if layer.left {
-                    left -= thickness;
-                } else {
-                    right += thickness;
-                }
-            }
-        }
-        let middle = (left + right) / 2;
-        if self == Self::CoreCentre {
-            return middle;
-        }
+    fn feature(self, w: &Wall, types: &[WallType], pos: [f32; 2]) -> Feature {
         let [x, y] = w.unit();
         let side = (pos[1] - w.a[1] as f32) * x - (pos[0] - w.a[0] as f32) * y;
-        if side * 200. >= middle as f32 {
-            left
-        } else {
-            right
+        match self {
+            Self::Centre => Feature::Axis,
+            Self::CoreCentre => Feature::CoreCentre,
+            Self::Face => Feature::Face(side >= 0.),
+            Self::CoreFace => {
+                Feature::CoreFace(side * 200. >= Feature::CoreCentre.offset(w, types) as f32)
+            }
         }
     }
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Line {
+    pub grid: Option<Grid>,
+    pub locking: bool,
     origin: XY,
     direction: Vector,
     beam: Option<u64>,
@@ -64,6 +48,8 @@ pub(super) struct Line {
 impl Line {
     fn wall(w: &Wall) -> Self {
         Self {
+            grid: None,
+            locking: false,
             origin: w.a,
             direction: delta(w.a, w.b),
             beam: None,
@@ -101,7 +87,7 @@ impl Line {
             return Err("Outside model limits");
         }
         let p = p.map(|v| v as i32);
-        if p == start {
+        if p == start && !self.locking {
             return Err("Already aligned");
         }
         Ok(p)
@@ -109,6 +95,7 @@ impl Line {
 }
 
 struct Change {
+    lock: Option<Lock>,
     floor: Level,
     from: XY,
     to: XY,
@@ -125,6 +112,8 @@ impl Line {
         types: &[WallType],
     ) -> Result<Change> {
         let mut floor;
+        let target;
+        let mut feature = Feature::Axis;
         let (from, to, description, outline) = if let Some((i, c)) = l
             .columns
             .iter()
@@ -137,6 +126,7 @@ impl Line {
             {
                 return Err("Pick a column outside the reference beam");
             }
+            target = c.id;
             let to = self.intersect(c.center, self.normal())?;
             floor = l.clone();
             floor.move_column(i, to);
@@ -156,12 +146,14 @@ impl Line {
             .filter(|(_, w)| w.distance(pos) <= w.width as f32 / 200. + pad)
             .min_by(|(_, a), (_, b)| a.distance(pos).total_cmp(&b.distance(pos)))
         {
+            target = w.id;
             if self.wall == Some(w.id) {
                 return Err("Pick a different wall from the reference");
             }
             let d = delta(w.a, w.b);
             let (from, to, new, action) = if cross(d, self.direction) == 0 {
-                let offset = preference.offset(w, types, pos);
+                feature = preference.feature(w, types, pos);
+                let offset = feature.offset(w, types);
                 let reversed = d[0] * self.direction[0] + d[1] * self.direction[1] < 0;
                 let centre = Self {
                     offset: self.offset - if reversed { -offset } else { offset },
@@ -171,12 +163,13 @@ impl Line {
                 (w.a, to, w.relocated(to), "Move wall")
             } else {
                 let at = self.intersect(w.a, d)?;
-                if at == w.b {
+                if at == w.b && !self.locking {
                     return Err("Already aligned");
                 }
                 let dot = |a: Vector| a[0] * d[0] + a[1] * d[1];
                 let station = dot(delta(w.a, at));
-                let start = station < 0 || (station < dot(d) && w.station(pos) < w.length() * 5.);
+                let start = station <= 0 || (station < dot(d) && w.station(pos) < w.length() * 5.);
+                feature = if start { Feature::Start } else { Feature::End };
                 if start {
                     (w.a, at, w.resized_start(at), "Align wall start")
                 } else {
@@ -204,6 +197,7 @@ impl Line {
             };
             (from, to, format!("{action} #{}{warning}", w.id), outline)
         } else if let Some((b, span)) = l.spans().find(|(_, s)| s.contains(pos, pad)) {
+            target = b.id;
             if cross(delta(span.axis.a, span.axis.b), self.direction) != 0 {
                 return Err("Choose a parallel beam or move a support");
             }
@@ -235,6 +229,7 @@ impl Line {
             .enumerate()
             .rfind(|(_, f)| f.contains(pos))
         {
+            target = f.id;
             if f.host.is_some() {
                 return Err("Pick the linked column to move this footing");
             }
@@ -254,6 +249,11 @@ impl Line {
             return Err("Pick a wall, column, beam or unlinked footing");
         };
         Ok(Change {
+            lock: self.grid.filter(|_| self.locking).map(|grid| Lock {
+                grid,
+                target,
+                feature,
+            }),
             floor,
             from,
             to,
@@ -278,7 +278,8 @@ impl Viewport {
                 offset: self
                     .ui
                     .align_preference
-                    .offset(w, &p.project.wall_types, pos),
+                    .feature(w, &p.project.wall_types, pos)
+                    .offset(w, &p.project.wall_types),
                 ..Line::wall(w)
             });
         // A grid often runs along the centre of the wall being picked.
@@ -294,6 +295,8 @@ impl Viewport {
             .min_by(|a, b| dist(a).total_cmp(&dist(b)))
         {
             return Some(Line {
+                grid: Some(*g),
+                locking: false,
                 origin: [g.coordinate; 2],
                 direction: if g.horizontal { [1, 0] } else { [0, 1] },
                 beam: None,
@@ -314,21 +317,47 @@ impl Viewport {
     }
     fn align_change(&self, at: Point, line: Line) -> Result<Change> {
         let p = &self.editor.plan;
-        line.change(
+        let change = line.change(
             &p.project.levels[p.level],
             self.world(at),
             40. / self.camera.scale,
             self.ui.align_preference,
             &p.project.wall_types,
-        )
+        )?;
+        if change
+            .lock
+            .is_some_and(|lock| p.project.locks.contains(&lock))
+        {
+            return Err("Already locked to this grid");
+        }
+        if !p.project.locks.is_empty() {
+            let mut test = p.project.clone();
+            test.levels[p.level] = change.floor.clone();
+            if let Some(lock) = change.lock {
+                test.locks.push(lock);
+            }
+            if !test.valid_locks() {
+                return Err("Unlock the conflicting grid in Properties first");
+            }
+        }
+        Ok(change)
     }
     pub(super) fn align_click(&mut self, at: Point, reference: Option<Line>) {
         if let Some(line) = reference {
             match self.align_change(at, line) {
                 Ok(change) => {
-                    self.editor
-                        .edit(|p| p.project.levels[p.level] = change.floor);
-                    self.message = "Aligned · Pick another target or finish".into();
+                    self.editor.edit(|p| {
+                        p.project.levels[p.level] = change.floor;
+                        if let Some(lock) = change.lock {
+                            p.project.locks.push(lock);
+                        }
+                    });
+                    self.message = if change.lock.is_some() {
+                        "Grid alignment locked"
+                    } else {
+                        "Aligned · Pick another target or finish"
+                    }
+                    .into();
                 }
                 Err(reason) => self.message = reason.into(),
             }
@@ -347,7 +376,19 @@ impl Viewport {
                 Some(Ok(c)) => {
                     let [x, y] = delta(c.from, c.to);
                     let distance = (x as f64).hypot(y as f64) * 100.;
-                    let hint = format!("{} · {distance:.1} mm · Click to apply", c.description);
+                    let hint = if c.from == c.to {
+                        "Click to lock this alignment".into()
+                    } else {
+                        format!(
+                            "{} · {distance:.1} mm · Click to {}",
+                            c.description,
+                            if c.lock.is_some() {
+                                "align and lock"
+                            } else {
+                                "apply"
+                            }
+                        )
+                    };
                     change = Some(c);
                     hint
                 }
@@ -406,6 +447,9 @@ impl Preview {
                 };
             }
             window.path(outline, Some(2.), rgb(0xffffff));
+            if c.from == c.to {
+                return;
+            }
             let [x, y] = delta(c.from, c.to);
             crate::dimensions::paint(
                 window,

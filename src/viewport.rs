@@ -636,6 +636,7 @@ impl Viewport {
         };
     }
     pub fn cancel(&mut self) {
+        self.editor.lock_conflict = false;
         if matches!(self.tool, Tool::Align(_)) {
             self.message.clear();
         }
@@ -792,6 +793,10 @@ impl Viewport {
                     self.editor.edit(|p| placed = p.project.place_grid(g));
                     if placed && moving.is_some() {
                         self.begin_grid(horizontal, None);
+                        self.message = format!("Moved grid {}", g.label());
+                    } else if !placed && moving.is_some() {
+                        self.message =
+                            "Grid move blocked · Check occupied axes and locked elements".into();
                     }
                 }
             }
@@ -1560,6 +1565,21 @@ impl Viewport {
                     )
                 },
             );
+            if let Tool::Grid(_, Some(grid)) = self.tool {
+                let n = self
+                    .editor
+                    .plan
+                    .project
+                    .locks
+                    .iter()
+                    .filter(|c| c.grid == grid)
+                    .count();
+                if n > 0 {
+                    return format!(
+                        "Grid {label} · Moving {n} locked elements across levels · Esc to cancel"
+                    );
+                }
+            }
             format!("Grid {label}   ·   R rotates   ·   Esc to finish")
         });
         let saved_sections = self.editor.plan.project.sections.clone();

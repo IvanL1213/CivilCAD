@@ -163,10 +163,19 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
                 d.length(v.editor.walls()).unwrap_or_default()
             )
         })
-        .chain(
-            axes.iter()
-                .map(|g| format!("Grid {} · {:+.1} m", g.label(), g.coordinate as f32 / 10.)),
-        )
+        .chain(axes.iter().map(|g| {
+            let n = p.project.locks.iter().filter(|c| c.grid == *g).count();
+            let suffix = if n == 0 {
+                String::new()
+            } else {
+                format!(" · {n} locked")
+            };
+            format!(
+                "Grid {} · {:+.1} m{suffix}",
+                g.label(),
+                g.coordinate as f32 / 10.
+            )
+        }))
         .collect::<Vec<_>>();
     if !labels.is_empty() {
         let k = v.ui.annotation_index.min(labels.len() - 1);
@@ -192,6 +201,17 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
             }
         } else {
             let g = axes[k - dims.len()];
+            let count = p.project.locks.iter().filter(|c| c.grid == g).count();
+            if count > 0 {
+                a = a.child(
+                    action(format!("Unlock all ({count})"), move |s| {
+                        s.cancel();
+                        s.editor.edit(|p| p.project.locks.retain(|c| c.grid != g));
+                        s.message = format!("Grid {} unlocked", g.label());
+                    })
+                    .key("unlock-all-grid"),
+                );
+            }
             a = a
                 .child(
                     action("Move", move |s| s.begin_grid(g.horizontal, Some(g))).key("move-grid"),

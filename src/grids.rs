@@ -114,6 +114,9 @@ impl Project {
         }
     }
     pub fn place_grid(&mut self, g: Grid) -> bool {
+        if g.coordinate.unsigned_abs() > 100000 {
+            return false;
+        }
         if self
             .grids
             .iter()
@@ -126,6 +129,10 @@ impl Project {
             .iter_mut()
             .find(|other| other.horizontal == g.horizontal && other.number == g.number)
         {
+            let old = *current;
+            if self.locks.iter().any(|c| c.grid == old) {
+                return self.move_locked_grid(old, g);
+            }
             *current = g;
         } else {
             self.grids.push(g);

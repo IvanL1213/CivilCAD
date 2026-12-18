@@ -327,7 +327,23 @@ fn tools(v: &Viewport) -> El {
                     move |s, i| s.ui.align_preference = prefs[i],
                 );
                 let mut controls = line().child(preference);
-                if matches!(v.tool, Tool::Align(Some(_))) {
+                if let Tool::Align(Some(reference)) = v.tool {
+                    if let Some(grid) = reference.grid {
+                        controls = controls.child(
+                            button(
+                                format!("Lock to grid {}", grid.label()),
+                                reference.locking,
+                                true,
+                            )
+                            .key("lock-grid")
+                            .help("Keep each new target aligned when this grid moves")
+                            .on_press(|s: &mut Viewport| {
+                                if let Tool::Align(Some(line)) = &mut s.tool {
+                                    line.locking = !line.locking;
+                                }
+                            }),
+                        );
+                    }
                     controls = controls.child(cmd(v, "a", "New reference"));
                 }
                 return r.child(group(
@@ -784,7 +800,9 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
         .child(caption(coords, 12., INK).truncate().shrink())
         .child(
             caption(
-                if v.message.is_empty() || v.message == "Opened" {
+                if v.editor.lock_conflict {
+                    "Grid lock blocks edit · Unlock in Properties".into()
+                } else if v.message.is_empty() || v.message == "Opened" {
                     v.path
                         .file_name()
                         .unwrap_or_default()

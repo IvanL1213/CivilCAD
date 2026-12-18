@@ -1929,3 +1929,94 @@ fn align_core_centre_follows_asymmetric_finishes_across_sessions_of_the_tool() {
     tap(&mut rt, x, y - 8.);
     assert_eq!(rt.state.editor.walls()[0].a, [-40, 0]);
 }
+
+#[test]
+fn grid_lock_reopens_moves_frame_and_unlocks_in_properties() {
+    let mut rt = workspace("examples/footings.json");
+    key(&mut rt, Key::Text("a".into()));
+    assert!(rt.find("lock-grid").is_none());
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x + 240., y + 96.);
+    press(&mut rt, "lock-grid");
+    tap(&mut rt, x - 80., y + 96.);
+    tap(&mut rt, x + 160., y + 96.);
+    let project = &rt.state.editor.plan.project;
+    assert_eq!(project.locks.len(), 2);
+    assert!(project.valid());
+    let path = std::env::temp_dir().join(format!("cc-locks-{}.json", std::process::id()));
+    project.save(&path).unwrap();
+    let mut rt = workspace(path.to_str().unwrap());
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(rt.state.editor.plan.project, *project);
+    press(&mut rt, "tab-Annotate");
+    pick(&mut rt, "annotation-picker", 3);
+    press(&mut rt, "move-grid");
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x + 240., y);
+    let moved = rt.state.editor.plan.project.clone();
+    assert_eq!(moved.grids[3].coordinate, 0);
+    for c in &moved.levels[0].columns[..3] {
+        assert_eq!(c.center[1], 0);
+        assert_eq!(
+            moved.levels[0]
+                .footings
+                .iter()
+                .find(|f| f.host == Some(c.id))
+                .unwrap()
+                .center,
+            c.center
+        );
+    }
+    assert!(moved.valid());
+    press(&mut rt, "cmd-z");
+    assert_eq!(&rt.state.editor.plan.project, project);
+    press(&mut rt, "cmd-y");
+    assert_eq!(rt.state.editor.plan.project, moved);
+    key(&mut rt, Key::Escape);
+    tap(&mut rt, x + 160., y);
+    press(&mut rt, "unlock-grid-1");
+    assert_eq!(rt.state.editor.plan.project.locks.len(), 1);
+    press(&mut rt, "close-properties");
+    pick(&mut rt, "annotation-picker", 3);
+    press(&mut rt, "unlock-all-grid");
+    assert!(rt.state.editor.plan.project.locks.is_empty());
+    press(&mut rt, "cmd-z");
+    assert_eq!(rt.state.editor.plan.project.locks.len(), 1);
+}
+
+#[test]
+fn grid_lock_wall_face_and_end_follow_grid_without_moving_door() {
+    let mut rt = workspace("examples/empty-test.json");
+    let p = &mut rt.state.editor.plan.project;
+    p.append_wall(0, Wall::between([-60, 30], [-10, 30]).unwrap());
+    p.append_wall(0, Wall::between([20, 20], [20, 80]).unwrap());
+    p.place(0, 1, Opening::Door, 3000);
+    assert!(p.place_grid(Grid {
+        horizontal: true,
+        number: 1,
+        coordinate: 0
+    }));
+    key(&mut rt, Key::Text("a".into()));
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y);
+    press(&mut rt, "lock-grid");
+    pick(&mut rt, "align-preference", 1);
+    tap(&mut rt, x - 80., y - 99.);
+    tap(&mut rt, x + 64., y - 82.);
+    let p = &rt.state.editor.plan.project;
+    assert_eq!(p.locks.len(), 2);
+    assert_eq!(p.levels[0].walls[0].a[1], -1);
+    assert_eq!(p.levels[0].walls[1].a[1], 0);
+    assert!(p.valid());
+    let mut g = p.grids[0];
+    g.coordinate = 10;
+    rt.state.editor.edit(|p| assert!(p.project.place_grid(g)));
+    let p = &rt.state.editor.plan.project;
+    assert_eq!(p.levels[0].walls[0].a[1], 9);
+    assert_eq!(p.levels[0].walls[1].a[1], 10);
+    assert_eq!(p.levels[0].walls[1].inserts[0].offset, 4000);
+    let before = p.clone();
+    g.coordinate = 50;
+    rt.state.editor.edit(|p| assert!(!p.project.place_grid(g)));
+    assert_eq!(rt.state.editor.plan.project, before);
+}
