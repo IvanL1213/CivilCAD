@@ -2066,3 +2066,82 @@ fn reveal_grid_locks_selects_exact_owner_and_respects_level_and_history() {
     assert!(rt.find("reveal-locks").is_none());
     assert_eq!(rt.state.editor.plan.project, original);
 }
+
+#[test]
+fn dimension_lock_reopens_rejects_resize_and_unlocks_on_plan() {
+    let mut rt = workspace("examples/dimensions.json");
+    press(&mut rt, "tab-Annotate");
+    press(&mut rt, "dimension-lock");
+    let l = &rt.state.editor.plan.project.levels[0];
+    assert_eq!(l.dimensions[0].locked_squared, Some(22500));
+    assert!(rt.state.editor.plan.project.valid());
+    let file = std::env::temp_dir().join(format!("cc-dim-lock-{}.json", std::process::id()));
+    rt.state.editor.plan.project.save(&file).unwrap();
+    let mut rt = workspace(file.to_str().unwrap());
+    std::fs::remove_file(file).unwrap();
+    let original = rt.state.editor.plan.project.clone();
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x + 80., y + 128.);
+    assert_eq!(rt.state.editor.plan.selected, Some(5));
+    key(&mut rt, Key::Text("l".into()));
+    for c in "16000".chars() {
+        key(&mut rt, Key::Text(c.to_string()));
+    }
+    assert!(
+        rt.state
+            .typed_walls()
+            .unwrap_err()
+            .contains("Locked dimension")
+    );
+    key(&mut rt, Key::Enter);
+    key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.editor.plan.project, original);
+    key(&mut rt, Key::Escape);
+    press(&mut rt, "reveal-locks");
+    let (x, y) = rt.find("drawing").unwrap();
+    let badges = rt.state.dimension_badges();
+    assert_eq!(badges.len(), 1);
+    let at = point(x, y) - rt.state.bounds.get().center() + badges[0].1.center();
+    tap(&mut rt, at.x, at.y);
+    assert!(
+        rt.state.editor.plan.project.levels[0].dimensions[0]
+            .locked_squared
+            .is_none()
+    );
+    press(&mut rt, "cmd-z");
+    assert_eq!(rt.state.editor.plan.project, original);
+    press(&mut rt, "cmd-y");
+    rt.state.begin_length(5);
+    rt.state.distance_input = "16000".into();
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.editor.walls()[5].length(), 16.);
+}
+
+#[test]
+fn dimension_lock_label_edits_and_host_deletion_are_undoable() {
+    let mut rt = workspace("examples/dimensions.json");
+    press(&mut rt, "tab-Annotate");
+    pick(&mut rt, "annotation-picker", 1);
+    press(&mut rt, "dimension-lock");
+    let dim = rt.state.editor.plan.project.levels[0].dimensions[1];
+    assert_eq!(dim.locked_squared, Some(50 * 50 + 38 * 38));
+    rt.state.edit_dimension(dim.id, "Flip");
+    rt.state.edit_dimension(dim.id, "Move");
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y);
+    let moved = rt.state.editor.plan.project.levels[0].dimensions[1];
+    assert_ne!(moved.offset, dim.offset);
+    assert_eq!(moved.locked_squared, dim.locked_squared);
+    rt.state.editor.edit(|p| p.project.levels[0].delete_wall(1));
+    assert!(
+        !rt.state.editor.plan.project.levels[0]
+            .dimensions
+            .contains(&moved)
+    );
+    rt.state.editor.history(false);
+    assert!(
+        rt.state.editor.plan.project.levels[0]
+            .dimensions
+            .contains(&moved)
+    );
+}

@@ -128,36 +128,111 @@ impl Viewport {
                 }
                 window.path(path, Some(2.), rgb(0xffffff));
             }
-            let bg = rgb(if active { 0xffffff } else { 0x232323 });
-            let ink = rgb(if active { 0x101010 } else { 0xffffff });
             let leader = rune::shape::Path::new()
                 .move_to(b.anchor.to_array())
                 .line_to(b.bounds.center().to_array());
             window.path(leader, Some(1.), rgb(0xffffff));
-            window.rect(b.bounds, rgb(0xffffff));
-            window.rect(
-                Bounds {
-                    origin: b.bounds.origin + point(1., 1.),
-                    size: size(b.bounds.size.width - 2., 20.),
-                },
-                bg,
+            let ink = paint_badge(window, b.bounds, true, active);
+            window.label(
+                b.lock.grid.label(),
+                b.bounds.origin + point(20., 2.),
+                12.,
+                ink,
             );
-            let at = b.bounds.origin;
-            for (x, y, w, h) in [
-                (6., 10., 10., 7.),
-                (7., 6., 2., 4.),
-                (13., 6., 2., 4.),
-                (8., 5., 6., 2.),
-            ] {
-                window.rect(
-                    Bounds {
-                        origin: at + point(x, y),
-                        size: size(w, h),
-                    },
-                    ink,
-                );
-            }
-            window.label(b.lock.grid.label(), at + point(20., 2.), 12., ink);
         }
+    }
+}
+
+pub(super) fn paint_badge(
+    window: &mut Drawing,
+    b: Bounds,
+    locked: bool,
+    active: bool,
+) -> rune::Color {
+    let bg = rgb(if active { 0xffffff } else { 0x232323 });
+    let ink = rgb(if active { 0x101010 } else { 0xffffff });
+    window.rect(b, rgb(0xffffff));
+    window.rect(
+        Bounds {
+            origin: b.origin + point(1., 1.),
+            size: size(b.size.width - 2., 20.),
+        },
+        bg,
+    );
+    let at = b.origin;
+    for (x, y, w, h) in [
+        (6., 10., 10., 7.),
+        (if locked { 7. } else { 14. }, 6., 2., 4.),
+        (
+            if locked { 13. } else { 8. },
+            6.,
+            2.,
+            if locked { 4. } else { 2. },
+        ),
+        (if locked { 8. } else { 9. }, 5., 6., 2.),
+    ] {
+        window.rect(
+            Bounds {
+                origin: at + point(x, y),
+                size: size(w, h),
+            },
+            ink,
+        );
+    }
+
+    ink
+}
+
+impl Viewport {
+    pub(super) fn dimension_badges(&self) -> Vec<(Dimension, Bounds)> {
+        if self.tool != Tool::Select {
+            return vec![];
+        }
+        let p = &self.editor.plan;
+        let level = &p.project.levels[p.level];
+        let area = self.bounds.get();
+        let screen = |[x, y]: XY| {
+            self.camera.origin(area) + point(x as f32, -(y as f32)) * (self.camera.scale / 10.)
+        };
+        let mut badges: Vec<(Dimension, Bounds)> = vec![];
+        for (i, &d) in level.dimensions.iter().enumerate() {
+            let selected = self
+                .selected_id()
+                .is_some_and(|id| d.anchors.iter().any(|a| a.host() == Some(id)));
+            if !(selected
+                || self.ui.active_dimension() == Some(i)
+                || self.ui.show_locks && d.locked_squared.is_some())
+                || !d.lockable(&level.walls)
+            {
+                continue;
+            }
+            let [a, b] = d.points(&level.walls).unwrap().map(screen);
+            let span = a.distance(b);
+            if span < 1. {
+                continue;
+            }
+            let normal = point(b.y - a.y, a.x - b.x) / span;
+            let width =
+                Drawing::label_width(&format!("{:.3} m", d.length(&level.walls).unwrap()), 12.);
+            let offset = d.offset as f32 * self.camera.scale / 10.
+                + if span < width + 18. { 16. } else { 0. };
+            let center = (a + b) * 0.5 + normal * offset;
+            for side in [1., -1.] {
+                let at = center + point(side * (width * 0.5 + 19.), 0.);
+                let bounds = Bounds {
+                    origin: at - point(11., 11.),
+                    size: size(22., 22.),
+                };
+                if area.contains(&bounds.origin)
+                    && bounds.bottom() <= area.bottom()
+                    && bounds.right() <= area.right()
+                    && badges.iter().all(|(_, b)| b.center().distance(at) > 26.)
+                {
+                    badges.push((d, bounds));
+                    break;
+                }
+            }
+        }
+        badges
     }
 }

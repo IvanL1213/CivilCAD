@@ -249,11 +249,17 @@ impl Viewport {
             return;
         }
         self.editor.edit(|p| {
-            let dims = &mut p.project.levels[p.level].dimensions;
+            let l = &mut p.project.levels[p.level];
+            let dims = &mut l.dimensions;
             if action == "Remove" {
                 dims.retain(|d| d.id != id);
             } else if let Some(d) = dims.iter_mut().find(|d| d.id == id) {
-                d.offset = if d.offset == 0 { 10 } else { -d.offset };
+                match action {
+                    "Lock" if d.lockable(&l.walls) => d.locked_squared = d.squared(&l.walls),
+                    "Unlock" => d.locked_squared = None,
+                    "Flip" => d.offset = if d.offset == 0 { 10 } else { -d.offset },
+                    _ => (),
+                }
             }
         });
     }
@@ -638,6 +644,7 @@ impl Viewport {
     }
     pub fn cancel(&mut self) {
         self.editor.lock_conflict = false;
+        self.editor.dimension_conflict = false;
         if matches!(self.tool, Tool::Align(_)) {
             self.message.clear();
         }
@@ -865,6 +872,21 @@ impl Viewport {
                 }
             }
             Tool::Select => {
+                if let Some((d, _)) = self
+                    .dimension_badges()
+                    .into_iter()
+                    .find(|(_, b)| b.contains(&at))
+                {
+                    self.edit_dimension(
+                        d.id,
+                        if d.locked_squared.is_some() {
+                            "Unlock"
+                        } else {
+                            "Lock"
+                        },
+                    );
+                    return;
+                }
                 if let Some(b) = self.lock_badges().iter().find(|b| b.bounds.contains(&at)) {
                     self.select_instance(self.editor.plan.level, b.lock.target);
                     return;
@@ -948,7 +970,21 @@ impl Viewport {
             .distance_input
             .parse::<u32>()
             .map_err(|_| "Type whole millimetres")?;
-        p.project.levels[p.level].length_preview(p.selected.ok_or("Select a wall")?, mm)
+        let floor = &p.project.levels[p.level];
+        let walls = floor.length_preview(p.selected.ok_or("Select a wall")?, mm)?;
+        if !p.project.locks.is_empty()
+            || floor.dimensions.iter().any(|d| d.locked_squared.is_some())
+        {
+            let mut preview = p.project.clone();
+            preview.levels[p.level].walls = walls;
+            preview.resolve_dimensions(&p.project)?;
+            if !preview.valid_locks() {
+                return Err("Unlock the grid in Properties first".into());
+            }
+            Ok(std::mem::take(&mut preview.levels[p.level].walls))
+        } else {
+            Ok(walls)
+        }
     }
     fn key_down(&mut self, key: &str) {
         if !matches!(self.tool, Tool::Length | Tool::Offset { .. }) {
@@ -1594,12 +1630,26 @@ impl Viewport {
             None
         };
         let column_preview = cursor.and_then(|at| self.candidate_column(self.snap(at)));
+        let dimension_badges = self.dimension_badges();
         let badges = self.lock_badges();
         let hovered_lock = cursor
             .and_then(|at| badges.iter().find(|b| b.bounds.contains(&at)))
             .map(|b| b.lock);
         let alignment = self.align_preview(cursor);
-        let hint = if let Some(lock) = hovered_lock
+        let hint = if let Some((d, _)) = dimension_badges
+            .iter()
+            .find(|(_, b)| cursor.is_some_and(|at| b.contains(&at)))
+        {
+            format!(
+                "Click to {} dimension #{}",
+                if d.locked_squared.is_some() {
+                    "unlock"
+                } else {
+                    "lock"
+                },
+                d.id
+            )
+        } else if let Some(lock) = hovered_lock
             && self.tool == Tool::Select
         {
             format!(
@@ -2057,6 +2107,14 @@ impl Viewport {
                 );
             }
             self.paint_locks(window, &badges);
+            for (d, b) in dimension_badges {
+                constraints::paint_badge(
+                    window,
+                    b,
+                    d.locked_squared.is_some(),
+                    cursor.is_some_and(|at| b.contains(&at)),
+                );
+            }
         };
         paint(window);
         (drawing.element(), hint, coordinates)

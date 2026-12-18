@@ -51,8 +51,23 @@ pub struct Dimension {
     pub anchors: [Anchor; 2],
     /// Signed perpendicular offset in 100 mm grid units.
     pub offset: i32,
+    /// Squared lattice units preserve diagonal distances without display rounding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked_squared: Option<u64>,
 }
 impl Dimension {
+    pub fn squared(self, walls: &[Wall]) -> Option<u64> {
+        let [a, b] = self.points(walls)?;
+        Some((0..2).map(|k| u64::from(a[k].abs_diff(b[k])).pow(2)).sum())
+    }
+    pub fn lockable(self, walls: &[Wall]) -> bool {
+        self.anchors.iter().any(|a| a.host().is_some())
+            && self.squared(walls).is_some_and(|x| x > 0)
+    }
+    pub fn lock_valid(self, walls: &[Wall]) -> bool {
+        self.locked_squared
+            .is_none_or(|n| self.lockable(walls) && self.squared(walls) == Some(n))
+    }
     pub fn wall_index(&self, walls: &[Wall]) -> Option<usize> {
         let id = self.anchors[0].host()?;
         if self.anchors[1].host() != Some(id) {
@@ -66,6 +81,7 @@ impl Dimension {
             id: 0,
             anchors: [false, true].map(|end| Anchor::Endpoint { wall: w.id, end }),
             offset: 10,
+            locked_squared: None,
         }
     }
     pub fn between(walls: &[Wall], a: XY, b: XY) -> Option<Self> {
@@ -88,6 +104,7 @@ impl Dimension {
             id: 0,
             anchors,
             offset: 0,
+            locked_squared: None,
         })
     }
     pub fn points(&self, walls: &[Wall]) -> Option<[XY; 2]> {
@@ -197,6 +214,86 @@ pub fn paint(window: &mut Drawing, ends: [Point; 2], offset: f32, length: f64, l
     window.label(text, origin, font, ink);
 }
 
+impl Project {
+    /// Resolve on the pending transaction. Never mutate the original project.
+    pub fn resolve_dimensions(&mut self, before: &Project) -> Result<(), &'static str> {
+        for level in &mut self.levels {
+            let Some(invalid) = level
+                .dimensions
+                .iter()
+                .find(|d| !d.lock_valid(&level.walls))
+            else {
+                continue;
+            };
+            let id = invalid.id;
+            let old = before
+                .levels
+                .iter()
+                .find(|l| l.dimensions.iter().any(|d| d.id == id))
+                .ok_or("Invalid dimension lock")?;
+            level.resolve_spacing(old)?;
+        }
+        Ok(())
+    }
+}
+
+impl Level {
+    /// A moved endpoint drives a translation of the free wall at the other end.
+    /// Each wall can be driven only once, so cycles terminate even on conflicts.
+    pub fn resolve_spacing(&mut self, old: &Level) -> Result<(), &'static str> {
+        const CONFLICT: &str = "Locked dimension · Unlock in Annotate first";
+        let mut moved = std::collections::HashSet::new();
+        loop {
+            let mut changed = false;
+            for d in self
+                .dimensions
+                .iter()
+                .filter(|d| d.locked_squared.is_some())
+            {
+                if d.lock_valid(&self.walls) {
+                    continue;
+                }
+                let prior = old
+                    .dimensions
+                    .iter()
+                    .find(|prev| prev.id == d.id)
+                    .ok_or(CONFLICT)?;
+                let a = prior.points(&old.walls).ok_or(CONFLICT)?;
+                let b = d.points(&self.walls).ok_or(CONFLICT)?;
+                let driver = match (a[0] != b[0], a[1] != b[1]) {
+                    (true, false) => 0,
+                    (false, true) => 1,
+                    _ => return Err(CONFLICT),
+                };
+                let id = d.anchors[1 - driver].host().ok_or(CONFLICT)?;
+                let wall = self.walls.iter_mut().find(|w| w.id == id).ok_or(CONFLICT)?;
+                let base = old.walls.iter().find(|w| w.id == id).ok_or(CONFLICT)?;
+                if wall.a != base.a || wall.b != base.b || !moved.insert(id) {
+                    return Err(CONFLICT);
+                }
+                let at = [0, 1].map(|k| wall.a[k] + b[driver][k] - a[driver][k]);
+                *wall = wall.relocated(at).ok_or(CONFLICT)?;
+                changed = true;
+            }
+            if !changed {
+                break;
+            }
+        }
+        if old.collapses_dimension(&self.walls)
+            || self.walls.iter().any(|w| {
+                moved.contains(&w.id)
+                    && self
+                        .walls
+                        .iter()
+                        .any(|other| w.id != other.id && w.overlaps_parallel(other))
+            })
+        {
+            return Err("Locked spacing would overlap walls or collapse a dimension");
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,5 +373,94 @@ mod tests {
         p.save(&path).unwrap();
         assert!(Project::load(&path).is_err());
         std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+    use crate::locks::{Feature, Lock};
+    use crate::model::Editor;
+    fn chain() -> Editor {
+        let mut e = Editor::default();
+        let p = &mut e.plan.project;
+        for x in [0, 40, 80] {
+            p.append_wall(0, Wall::between([x, 0], [x, 50]).unwrap());
+        }
+        for x in [40, 0] {
+            let mut d = Dimension::between(&p.levels[0].walls, [x, 0], [x + 40, 0]).unwrap();
+            d.locked_squared = Some(1600);
+            p.add_dimension(0, d);
+        }
+        assert!(p.valid());
+        e
+    }
+    #[test]
+    fn dimension_lock_propagates_in_both_directions_and_rolls_back_on_conflict() {
+        let mut e = chain();
+        e.edit(|p| {
+            let w = &mut p.project.levels[0].walls[0];
+            *w = w.relocated([10, 5]).unwrap();
+        });
+        assert_eq!(e.walls()[2].a, [90, 5]);
+        assert_eq!(e.walls()[1].a, [50, 5]);
+        assert!(e.plan.project.valid());
+        e.history(false);
+        assert_eq!(e.walls()[1].a, [40, 0]);
+        let g = e.plan.project.next_grid(false);
+        e.plan.project.place_grid(g);
+        e.plan.project.locks.push(Lock {
+            grid: g,
+            target: 1,
+            feature: Feature::Axis,
+        });
+        let prior = e.plan.project.clone();
+        e.edit(|p| {
+            let w = &mut p.project.levels[0].walls[2];
+            *w = w.relocated([90, 0]).unwrap();
+        });
+        assert!(e.lock_conflict);
+        assert_eq!(e.plan.project, prior);
+        e.edit(|p| assert!(p.project.place_grid(g.at([10, 0]))));
+        assert_eq!(e.walls()[2].a, [90, 0]);
+        assert!(e.plan.project.valid());
+    }
+    #[test]
+    fn dimension_lock_fixed_point_preserves_radius_and_rejects_stretch() {
+        let mut e = Editor::default();
+        let p = &mut e.plan.project;
+        p.append_wall(0, Wall::between([30, 40], [50, 40]).unwrap());
+        let mut d = Dimension::between(&p.levels[0].walls, [0, 0], [30, 40]).unwrap();
+        d.locked_squared = Some(2500);
+        p.add_dimension(0, d);
+        e.edit(|p| p.project.levels[0].walls[0].a = [40, 30]);
+        assert_eq!(e.walls()[0].a, [40, 30]);
+        e.edit(|p| p.project.levels[0].walls[0].a = [41, 30]);
+        assert!(e.dimension_conflict);
+        assert_eq!(e.walls()[0].a, [40, 30]);
+        e.history(false);
+        assert_eq!(e.walls()[0].a, [30, 40]);
+    }
+    #[test]
+    fn dimension_lock_rejects_bad_lengths_and_follows_copy_and_split() {
+        let mut e = chain();
+        e.plan.project.levels[0].dimensions[1].locked_squared = Some(1601);
+        assert!(!e.plan.project.valid());
+        e.plan.project.levels[0].dimensions[1].locked_squared = Some(1600);
+        let mut d = Dimension::wall(&e.walls()[0]);
+        d.locked_squared = d.squared(e.walls());
+        e.plan.project.add_dimension(0, d);
+        e.plan.selected = Some(0);
+        e.edit(|p| p.split_selected([0, 25]));
+        assert_eq!(e.walls().len(), 4);
+        e.edit(|p| p.add_level(true));
+        assert_eq!(e.plan.project.levels[1].dimensions.len(), 3);
+        assert!(e.plan.project.valid());
+        assert!(
+            e.plan.project.levels[1]
+                .dimensions
+                .iter()
+                .all(|d| d.locked_squared.is_some())
+        );
     }
 }

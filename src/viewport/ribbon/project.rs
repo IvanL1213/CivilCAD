@@ -158,7 +158,12 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
         .iter()
         .map(|d| {
             format!(
-                "Dimension #{} · {:.3} m",
+                "{} #{} · {:.3} m",
+                if d.locked_squared.is_some() {
+                    "Locked"
+                } else {
+                    "Dimension"
+                },
                 d.id,
                 d.length(v.editor.walls()).unwrap_or_default()
             )
@@ -188,16 +193,32 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
         ));
         if let Some(d) = dims.get(k) {
             let id = d.id;
-            for name in ["Move", "Flip", "Remove"] {
-                a = a.child(action(name, move |s| {
-                    if name == "Move" {
-                        s.command("d")
-                    }
-                    s.edit_dimension(id, name)
-                }))
+            if d.lockable(v.editor.walls()) {
+                let label = if d.locked_squared.is_some() {
+                    "Unlock"
+                } else {
+                    "Lock"
+                };
+                a = a.child(
+                    action(label, move |s| s.edit_dimension(id, label)).key("dimension-lock"),
+                );
             }
-            if let Some(i) = d.wall_index(v.editor.walls()) {
-                a = a.child(action("Set length", move |s| s.begin_length(i)))
+            for name in ["Move", "Flip", "Remove"] {
+                a = a.child(
+                    action(name, move |s| {
+                        if name == "Move" {
+                            s.command("d")
+                        }
+                        s.edit_dimension(id, name)
+                    })
+                    .key(format!("dimension-{name}")),
+                )
+            }
+            if d.locked_squared.is_none()
+                && let Some(i) = d.wall_index(v.editor.walls())
+            {
+                a = a
+                    .child(action("Set length", move |s| s.begin_length(i)).key("dimension-length"))
             }
         } else {
             let g = axes[k - dims.len()];

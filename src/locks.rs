@@ -189,7 +189,7 @@ impl Project {
             return false;
         };
         *grid = new;
-        if !next.valid() {
+        if next.resolve_dimensions(self).is_err() || !next.valid() {
             return false;
         }
         *self = next;
