@@ -215,6 +215,15 @@ pub(super) fn status_controls(v: &Viewport) -> El {
                 "Attract to elements and reference grids",
                 |s| s.snaps = !s.snaps,
             ));
+        if v.tool == Tool::Select && v.level_locks().next().is_some() {
+            row = row.child(toggle(
+                "reveal-locks",
+                "Locks",
+                v.ui.show_locks,
+                "Show grid locks · Click a marker to inspect its element",
+                |s| s.ui.show_locks = !s.ui.show_locks,
+            ));
+        }
     }
     row
 }

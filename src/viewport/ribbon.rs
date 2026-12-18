@@ -40,6 +40,7 @@ const TABS: [Tab; 9] = [
 #[derive(Default)]
 pub(super) struct Ribbon {
     tab: Tab,
+    pub(super) show_locks: bool,
     pub(super) align_preference: align::Preference,
     opening: Option<u64>,
     form: Option<Form>,
@@ -348,7 +349,7 @@ fn tools(v: &Viewport) -> El {
                 }
                 return r.child(group(
                     "Align · wall preference",
-                    controls.child(cmd(v, "v", "Finish")),
+                    controls.child(action("Finish", Viewport::cancel).key("finish-align")),
                 ));
             }
             let r = r.child(group("Position", cmd(v, "a", "Align")));

@@ -2020,3 +2020,49 @@ fn grid_lock_wall_face_and_end_follow_grid_without_moving_door() {
     rt.state.editor.edit(|p| assert!(!p.project.place_grid(g)));
     assert_eq!(rt.state.editor.plan.project, before);
 }
+
+#[test]
+fn reveal_grid_locks_selects_exact_owner_and_respects_level_and_history() {
+    let mut rt = workspace("examples/grid-locks.json");
+    let original = rt.state.editor.plan.project.clone();
+    assert!(rt.state.lock_badges().is_empty());
+    press(&mut rt, "reveal-locks");
+    let badges = rt.state.lock_badges();
+    assert_eq!(badges.len(), 6);
+    for b in &badges {
+        assert_eq!(
+            badges
+                .iter()
+                .filter(|other| other.bounds.contains(&b.bounds.center()))
+                .count(),
+            1
+        );
+    }
+    let (x, y) = rt.find("drawing").unwrap();
+    let origin = point(x, y) - rt.state.bounds.get().center();
+    let at = origin + badges[0].bounds.center();
+    tap(&mut rt, at.x, at.y);
+    assert_eq!(rt.state.selected_id(), Some(8));
+    assert_eq!(rt.state.editor.plan.project, original);
+    press(&mut rt, "unlock-grid-0");
+    assert_eq!(rt.state.lock_badges().len(), 5);
+    press(&mut rt, "cmd-z");
+    assert_eq!(rt.state.lock_badges().len(), 6);
+    press(&mut rt, "reveal-locks");
+    assert!(rt.state.lock_badges().is_empty());
+    press(&mut rt, "tab-Annotate");
+    pick(&mut rt, "annotation-picker", 3);
+    press(&mut rt, "move-grid");
+    assert_eq!(rt.state.lock_badges().len(), 2);
+    assert!(
+        rt.state
+            .lock_badges()
+            .iter()
+            .all(|b| b.lock.grid == original.grids[3])
+    );
+    key(&mut rt, Key::Escape);
+    press(&mut rt, "tab-Levels");
+    pick(&mut rt, "active-level", 1);
+    assert!(rt.find("reveal-locks").is_none());
+    assert_eq!(rt.state.editor.plan.project, original);
+}
