@@ -194,6 +194,12 @@ For a specific wall, select it and choose **Dimension wall**, then click to plac
 
 Use **Annotate** to move, flip or remove dimensions. Choose **Export → Dimensions** to write the project’s `.dimensions.csv`. The signed offset is positive to the left of the direction from the first point to the second. Measurements update with the model.
 
+### Place a dimension chain
+
+Open `examples/chain.json`, choose **Annotate → Chain** and click the top ends of the five walls. The first two picks set the direction. You can fill in points out of order along that line. Repeated and off-line picks are ignored. **Backspace** removes the last pick.
+
+Press **Enter** or **Place**, then click above the walls to set the common offset. During placement, **Backspace** resumes picking. **Esc** cancels the draft. Each span becomes a separate permanent dimension with its own wall references. Undo removes the whole placement in one step.
+
 ### Lock a permanent dimension
 
 In **Annotate → Edit annotation**, choose a dimension and click **Lock**. You can also click the padlock beside a dimension in plan when its wall or annotation is selected. Use **Locks** on the bottom bar to reveal locked dimensions. Click the closed padlock to release one.

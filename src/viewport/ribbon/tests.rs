@@ -2230,3 +2230,64 @@ fn equal_gaps_excludes_locked_ambiguous_and_half_grid_targets() {
     p.add_dimension(0, d);
     assert!(p.equal_gap(0, first, 1).is_none());
 }
+
+#[test]
+fn chain_picks_infill_rejects_duplicates_and_places_in_one_undo() {
+    let mut rt = workspace("examples/chain.json");
+    press(&mut rt, "tab-Annotate");
+    press(&mut rt, "cmd-chain");
+    let (x, y) = rt.find("drawing").unwrap();
+    for dx in [-256., 256., 0., 0., 96., -160.] {
+        tap(&mut rt, x + dx, y - 96.);
+    }
+    tap(&mut rt, x, y + 96.);
+    assert_eq!(rt.state.chain.len(), 5);
+    key(&mut rt, Key::Backspace);
+    assert_eq!(rt.state.chain.len(), 4);
+    tap(&mut rt, x - 160., y - 96.);
+    press(&mut rt, "place-chain");
+    press(&mut rt, "chain-back");
+    assert_eq!(rt.state.chain.len(), 5);
+    key(&mut rt, Key::Enter);
+    assert!(rt.state.editor.plan.project.levels[0].dimensions.is_empty());
+    tap(&mut rt, x, y - 144.);
+    let p = &rt.state.editor.plan.project;
+    assert!(p.valid());
+    let dims = &p.levels[0].dimensions;
+    assert_eq!(dims.len(), 4);
+    for (i, d) in dims.iter().enumerate() {
+        assert_eq!(d.offset, 15);
+        assert_eq!(
+            d.anchors.map(|a| a.host().unwrap()),
+            [i as u64 + 1, i as u64 + 2]
+        );
+    }
+    let saved = dims.clone();
+    rt.state.editor.history(false);
+    assert!(rt.state.editor.plan.project.levels[0].dimensions.is_empty());
+    rt.state.editor.history(true);
+    assert_eq!(rt.state.editor.plan.project.levels[0].dimensions, saved);
+}
+
+#[test]
+fn chain_diagonal_keeps_reverse_bearing_and_cancel_discards_draft() {
+    let mut rt = workspace("examples/empty-test.json");
+    press(&mut rt, "tab-Annotate");
+    press(&mut rt, "cmd-chain");
+    press(&mut rt, "cmd-o");
+    let (x, y) = rt.find("drawing").unwrap();
+    for dx in [64., 0., -64.] {
+        tap(&mut rt, x + dx, y - dx);
+    }
+    key(&mut rt, Key::Enter);
+    tap(&mut rt, x + 32., y);
+    let dims = &rt.state.editor.plan.project.levels[0].dimensions;
+    assert_eq!(dims.len(), 2);
+    assert_eq!(dims[0].points(&[]), Some([[20, 20], [0, 0]]));
+    assert!(dims.iter().all(|d| d.offset == 7));
+    tap(&mut rt, x, y);
+    tap(&mut rt, x + 96., y);
+    key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.chain.len(), 0);
+    assert_eq!(rt.state.editor.plan.project.levels[0].dimensions.len(), 2);
+}

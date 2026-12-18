@@ -235,6 +235,7 @@ fn tools(v: &Viewport) -> El {
     let r = strip(format!(
         "tools-{}-{:?}-{}-{}",
         match v.tool {
+            Tool::Chain { .. } => "chain",
             Tool::Spacing { .. } => "spacing",
             Tool::Schedule => "rooms",
             Tool::PadBatch { .. } => "pad-targets",
@@ -271,6 +272,33 @@ fn tools(v: &Viewport) -> El {
     }
     if let Some(form) = v.ui.form {
         return form.controls(v, r);
+    }
+    if let Tool::Chain { placing } = v.tool {
+        let count = v.chain.len();
+        let mut controls = line().child(caption(format!("{count} references"), 13., INK));
+        if !placing {
+            controls = controls.child(
+                button("Place · Enter", count >= 2, count >= 2)
+                    .key("place-chain")
+                    .on_press(|s: &mut Viewport| s.command("enter")),
+            );
+        }
+        controls = controls
+            .child(
+                button(
+                    if placing {
+                        "Resume picking"
+                    } else {
+                        "Remove last"
+                    },
+                    false,
+                    count > 0,
+                )
+                .key("chain-back")
+                .on_press(|s: &mut Viewport| s.command("backspace")),
+            )
+            .child(action("Cancel", Viewport::cancel).key("chain-cancel"));
+        return r.child(group("Aligned dimension chain", controls));
     }
     if let Tool::Spacing { dim, moving } = v.tool {
         let ready = v.typed_walls().is_ok();
@@ -584,7 +612,9 @@ pub fn keyboard(v: &mut Viewport, e: &KeyEvent, tx: &mut Tx) -> bool {
     }
     match v.tool {
         Tool::Wall => v.ui.tab = Draw,
-        Tool::Measure | Tool::Grid(..) | Tool::Spacing { .. } => v.ui.tab = Annotate,
+        Tool::Chain { .. } | Tool::Measure | Tool::Grid(..) | Tool::Spacing { .. } => {
+            v.ui.tab = Annotate
+        }
         Tool::Offset { .. }
         | Tool::Length
         | Tool::Move
