@@ -1,0 +1,301 @@
+{
+  "version": 22,
+  "next_id": 21,
+  "sections": [],
+  "grids": [
+    {
+      "horizontal": false,
+      "number": 1,
+      "coordinate": -50
+    },
+    {
+      "horizontal": false,
+      "number": 2,
+      "coordinate": 0
+    },
+    {
+      "horizontal": false,
+      "number": 3,
+      "coordinate": 50
+    },
+    {
+      "horizontal": true,
+      "number": 1,
+      "coordinate": -30
+    },
+    {
+      "horizontal": true,
+      "number": 2,
+      "coordinate": 30
+    }
+  ],
+  "levels": [
+    {
+      "name": "Ground",
+      "elevation_mm": 0,
+      "walls": [],
+      "columns": [
+        {
+          "id": 1,
+          "center": [
+            -50,
+            -30
+          ],
+          "width": 400,
+          "depth": 600,
+          "height": 3600,
+          "to_next": true
+        },
+        {
+          "id": 2,
+          "center": [
+            0,
+            -30
+          ],
+          "width": 400,
+          "depth": 600,
+          "height": 3600,
+          "to_next": true
+        },
+        {
+          "id": 3,
+          "center": [
+            50,
+            -30
+          ],
+          "width": 400,
+          "depth": 600,
+          "height": 3600,
+          "to_next": true
+        },
+        {
+          "id": 4,
+          "center": [
+            -50,
+            30
+          ],
+          "width": 400,
+          "depth": 600,
+          "height": 3600,
+          "to_next": true
+        },
+        {
+          "id": 5,
+          "center": [
+            0,
+            30
+          ],
+          "width": 400,
+          "depth": 600,
+          "height": 3600,
+          "to_next": true
+        },
+        {
+          "id": 6,
+          "center": [
+            50,
+            30
+          ],
+          "width": 400,
+          "depth": 600,
+          "height": 3600,
+          "to_next": true
+        }
+      ],
+      "beams": [
+        {
+          "id": 8,
+          "supports": [
+            1,
+            2
+          ],
+          "width": 300,
+          "depth": 500
+        },
+        {
+          "id": 9,
+          "supports": [
+            2,
+            3
+          ],
+          "width": 300,
+          "depth": 500
+        },
+        {
+          "id": 10,
+          "supports": [
+            4,
+            5
+          ],
+          "width": 300,
+          "depth": 500
+        },
+        {
+          "id": 11,
+          "supports": [
+            5,
+            6
+          ],
+          "width": 300,
+          "depth": 500
+        },
+        {
+          "id": 12,
+          "supports": [
+            1,
+            4
+          ],
+          "width": 300,
+          "depth": 500
+        },
+        {
+          "id": 13,
+          "supports": [
+            2,
+            5
+          ],
+          "width": 300,
+          "depth": 500
+        },
+        {
+          "id": 14,
+          "supports": [
+            3,
+            6
+          ],
+          "width": 300,
+          "depth": 500
+        }
+      ],
+      "footings": [
+        {
+          "id": 15,
+          "host": 1,
+          "center": [
+            -50,
+            -30
+          ],
+          "width": 1800,
+          "depth": 1500,
+          "thickness": 500
+        },
+        {
+          "id": 16,
+          "host": 2,
+          "center": [
+            0,
+            -30
+          ],
+          "width": 1800,
+          "depth": 1500,
+          "thickness": 500
+        },
+        {
+          "id": 17,
+          "host": 3,
+          "center": [
+            50,
+            -30
+          ],
+          "width": 1800,
+          "depth": 1500,
+          "thickness": 500
+        },
+        {
+          "id": 18,
+          "host": 4,
+          "center": [
+            -50,
+            30
+          ],
+          "width": 1800,
+          "depth": 1500,
+          "thickness": 500
+        },
+        {
+          "id": 19,
+          "host": 5,
+          "center": [
+            0,
+            30
+          ],
+          "width": 1800,
+          "depth": 1500,
+          "thickness": 500
+        },
+        {
+          "id": 20,
+          "host": 6,
+          "center": [
+            50,
+            30
+          ],
+          "width": 1800,
+          "depth": 1500,
+          "thickness": 500
+        }
+      ]
+    },
+    {
+      "name": "Upper",
+      "elevation_mm": 3600,
+      "walls": []
+    }
+  ],
+  "locks": [
+    {
+      "target": 8,
+      "grid": {
+        "horizontal": true,
+        "number": 1,
+        "coordinate": -30
+      },
+      "feature": "Axis"
+    },
+    {
+      "target": 9,
+      "grid": {
+        "horizontal": true,
+        "number": 1,
+        "coordinate": -30
+      },
+      "feature": "Axis"
+    },
+    {
+      "target": 4,
+      "grid": {
+        "horizontal": true,
+        "number": 2,
+        "coordinate": 30
+      },
+      "feature": "Axis"
+    },
+    {
+      "target": 5,
+      "grid": {
+        "horizontal": true,
+        "number": 2,
+        "coordinate": 30
+      },
+      "feature": "Axis"
+    },
+    {
+      "target": 6,
+      "grid": {
+        "horizontal": true,
+        "number": 2,
+        "coordinate": 30
+      },
+      "feature": "Axis"
+    },
+    {
+      "target": 5,
+      "grid": {
+        "horizontal": false,
+        "number": 2,
+        "coordinate": 0
+      },
+      "feature": "Axis"
+    }
+  ]
+}

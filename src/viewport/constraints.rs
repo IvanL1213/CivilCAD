@@ -1,0 +1,163 @@
+//! Screen-space badges share geometry for painting and picking. They are
+//! transient plan aids and never enter the model or drawing exports.
+use super::*;
+use crate::locks::{Feature, Lock};
+use crate::model::Level;
+
+pub(super) struct Badge {
+    pub lock: Lock,
+    pub bounds: Bounds,
+    anchor: Point,
+    outline: [[f32; 2]; 4],
+}
+fn geometry(l: &Level, lock: Lock) -> Option<([f32; 2], [[f32; 2]; 4])> {
+    let id = lock.target;
+    let metres = |xy: XY| xy.map(|x| x as f32 / 10.);
+    let middle = |w: &Wall| [0, 1].map(|i| (w.a[i] + w.b[i]) as f32 / 20.);
+    if let Some(w) = l.walls.iter().find(|w| w.id == id) {
+        let anchor = match lock.feature {
+            Feature::Start => metres(w.a),
+            Feature::End => metres(w.b),
+            _ => middle(w),
+        };
+        return Some((anchor, w.footprint(0., w.length())));
+    }
+    if let Some(c) = l.columns.iter().find(|c| c.id == id) {
+        return Some((metres(c.center), c.footprint()));
+    }
+    if let Some(f) = l.footings.iter().find(|c| c.id == id) {
+        return Some((metres(f.center), f.footprint()));
+    }
+    let span = l.beams.iter().find(|c| c.id == id)?.span(l)?;
+    Some((middle(&span.axis), span.footprint()))
+}
+impl Viewport {
+    pub(super) fn level_locks(&self) -> impl Iterator<Item = Lock> + '_ {
+        let p = &self.editor.plan;
+        let l = &p.project.levels[p.level];
+        p.project
+            .locks
+            .iter()
+            .copied()
+            .filter(move |&lock| geometry(l, lock).is_some())
+    }
+    pub(super) fn lock_badges(&self) -> Vec<Badge> {
+        let filter = match self.tool {
+            Tool::Grid(_, Some(g)) => Some(g),
+            Tool::Select if self.ui.show_locks => None,
+            _ => return Vec::new(),
+        };
+        let p = &self.editor.plan;
+        let l = &p.project.levels[p.level];
+        let area = self.bounds.get();
+        let mut result: Vec<Badge> = vec![];
+        for &lock in &p.project.locks {
+            if filter.is_some_and(|g| g != lock.grid) {
+                continue;
+            }
+            let Some((mut xy, outline)) = geometry(l, lock) else {
+                continue;
+            };
+            xy[lock.grid.axis()] = lock.grid.coordinate as f32 / 10.;
+            let anchor = self.camera.origin(area) + point(xy[0], -xy[1]) * self.camera.scale;
+            if !area.contains(&anchor) {
+                continue;
+            }
+            let width = Drawing::label_width(&lock.grid.label(), 12.).ceil() + 27.;
+            let dx = width * 0.5 + 10.;
+            let lift = if l.beams.iter().any(|b| b.id == lock.target) {
+                42.0_f32
+            } else {
+                23.
+            };
+            let offsets: [(f32, f32); 4] = if lock.grid.horizontal {
+                [(dx, -lift), (-dx, -lift), (dx, lift), (-dx, lift)]
+            } else {
+                [(-dx, 23.), (dx, 23.), (-dx, -23.), (dx, -23.)]
+            };
+            let bounds =
+                offsets
+                    .into_iter()
+                    .cycle()
+                    .take(20)
+                    .enumerate()
+                    .find_map(|(i, (x, y))| {
+                        let origin = anchor
+                            + point(
+                                x - width / 2.,
+                                y.signum() * (y.abs() + 25. * (i / 4) as f32) - 11.,
+                            );
+                        let b = Bounds {
+                            origin,
+                            size: size(width, 22.),
+                        };
+                        (area.contains(&origin)
+                            && b.right() <= area.right()
+                            && b.bottom() <= area.bottom()
+                            && result.iter().all(|other| {
+                                let a = other.bounds;
+                                a.left() > b.right() + 2.
+                                    || a.right() + 2. < b.left()
+                                    || a.top() > b.bottom() + 2.
+                                    || a.bottom() + 2. < b.top()
+                            }))
+                        .then_some(b)
+                    });
+            if let Some(bounds) = bounds {
+                result.push(Badge {
+                    lock,
+                    bounds,
+                    anchor,
+                    outline,
+                });
+            }
+        }
+        result
+    }
+    pub(super) fn paint_locks(&self, window: &mut Drawing, badges: &[Badge]) {
+        let area = self.bounds.get();
+        let screen = |[x, y]: [f32; 2]| self.camera.origin(area) + point(x, -y) * self.camera.scale;
+        for b in badges {
+            let active = matches!(self.tool, Tool::Grid(..))
+                || self.selected_id() == Some(b.lock.target)
+                || self.cursor.is_some_and(|p| b.bounds.contains(&p));
+            if active {
+                let mut path = rune::shape::Path::new().move_to(screen(b.outline[0]).to_array());
+                for &v in b.outline[1..].iter().chain(b.outline.first()) {
+                    path = path.line_to(screen(v).to_array());
+                }
+                window.path(path, Some(2.), rgb(0xffffff));
+            }
+            let bg = rgb(if active { 0xffffff } else { 0x232323 });
+            let ink = rgb(if active { 0x101010 } else { 0xffffff });
+            let leader = rune::shape::Path::new()
+                .move_to(b.anchor.to_array())
+                .line_to(b.bounds.center().to_array());
+            window.path(leader, Some(1.), rgb(0xffffff));
+            window.rect(b.bounds, rgb(0xffffff));
+            window.rect(
+                Bounds {
+                    origin: b.bounds.origin + point(1., 1.),
+                    size: size(b.bounds.size.width - 2., 20.),
+                },
+                bg,
+            );
+            let at = b.bounds.origin;
+            for (x, y, w, h) in [
+                (6., 10., 10., 7.),
+                (7., 6., 2., 4.),
+                (13., 6., 2., 4.),
+                (8., 5., 6., 2.),
+            ] {
+                window.rect(
+                    Bounds {
+                        origin: at + point(x, y),
+                        size: size(w, h),
+                    },
+                    ink,
+                );
+            }
+            window.label(b.lock.grid.label(), at + point(20., 2.), 12., ink);
+        }
+    }
+}

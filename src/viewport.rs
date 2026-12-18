@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::{cell::Cell, rc::Rc};
 
 mod align;
+mod constraints;
 mod footings;
 mod preselection;
 mod section_box;
@@ -864,6 +865,10 @@ impl Viewport {
                 }
             }
             Tool::Select => {
+                if let Some(b) = self.lock_badges().iter().find(|b| b.bounds.contains(&at)) {
+                    self.select_instance(self.editor.plan.level, b.lock.target);
+                    return;
+                }
                 let pos = self.world(at);
                 let p = &mut self.editor.plan;
                 p.beam = None;
@@ -1589,8 +1594,20 @@ impl Viewport {
             None
         };
         let column_preview = cursor.and_then(|at| self.candidate_column(self.snap(at)));
+        let badges = self.lock_badges();
+        let hovered_lock = cursor
+            .and_then(|at| badges.iter().find(|b| b.bounds.contains(&at)))
+            .map(|b| b.lock);
         let alignment = self.align_preview(cursor);
-        let hint = if let Some(a) = &alignment {
+        let hint = if let Some(lock) = hovered_lock
+            && self.tool == Tool::Select
+        {
+            format!(
+                "Grid {} · Click to inspect element #{} and unlock in Properties",
+                lock.grid.label(),
+                lock.target
+            )
+        } else if let Some(a) = &alignment {
             a.hint.clone()
         } else if let Some(c) = &hover {
             c.hint(&self.editor.plan.project, self.orientation.is_bottom())
@@ -1982,7 +1999,11 @@ impl Viewport {
             }
             for (i, g) in grids.into_iter().enumerate() {
                 let active = matches!(self.tool, Tool::PadBatch { grids: true })
-                    && self.pad_targets.get(i) == Some(&true);
+                    && self.pad_targets.get(i) == Some(&true)
+                    || hovered_lock.is_some_and(|c| c.grid == g)
+                    || badges
+                        .iter()
+                        .any(|b| b.lock.grid == g && self.selected_id() == Some(b.lock.target));
                 g.paint(window, area, screen([g.coordinate; 2]), active);
             }
             if let Some(g) = grid_cursor {
@@ -2035,6 +2056,7 @@ impl Viewport {
                     rgb(0xffffff),
                 );
             }
+            self.paint_locks(window, &badges);
         };
         paint(window);
         (drawing.element(), hint, coordinates)

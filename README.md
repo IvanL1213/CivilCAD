@@ -180,6 +180,12 @@ Use **Annotate → Edit annotation** to choose that grid and **Move** it. Locked
 
 Select an element and use **Unlock grid** in Properties to release its constraint, or choose the grid under **Annotate** and use **Unlock all**. Removing a grid releases its targets without moving them. Undo restores the constraints. Locking to a wall or beam as the reference is unavailable.
 
+### Inspect grid locks in plan
+
+Open `examples/grid-locks.json`, choose **Fit**, then **Locks** on the bottom bar. In Select mode the toggle appears only on levels containing grid constraints. Hover over a lock to highlight the element and its grid. Click the marker to select the element and unlock it in Properties. When moving a grid, the affected targets on the current level appear automatically.
+
+Markers are view aids and stay out of exported drawings. In a crowded plan, zoom in to separate nearby markers.
+
 ## Measure and annotate a plan
 
 Open `examples/dimensions.json` or choose **Measure** (D) in a plan. With Ortho on, the second point aligns horizontally or vertically with the first. Press **O** for a diagonal measurement. Click two points to read the distance, then press Escape to discard the measurement or click a third time to position a permanent aligned dimension. The grid interval is 100 mm. Labels show metres rounded to the nearest millimetre. The displayed precision does not change the snap interval.
