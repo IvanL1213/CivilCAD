@@ -35,7 +35,7 @@ impl Anchor {
             Self::Endpoint { wall, .. } => Some(wall),
         }
     }
-    fn label(self) -> String {
+    pub fn label(self) -> String {
         match self {
             Self::Fixed(_) => "Grid".into(),
             Self::Endpoint { wall, end } => {
@@ -195,26 +195,88 @@ pub fn paint(window: &mut Drawing, ends: [Point; 2], offset: f32, length: f64, l
         }
     }
     window.path(lines, Some(1.25), color);
-    let text = format!("{length:.3} m");
-    let ink = color;
-    let font = 12.;
-    let label_width = Drawing::label_width(&text, font);
-    let mut center = (u + v) * 0.5;
-    if span < label_width + 18. {
-        center += normal * 16.;
-    }
-    let origin = center - point(label_width * 0.5, 9.);
-    window.rect(
-        Bounds {
-            origin: origin - point(4., 0.),
-            size: size(label_width + 8., 18.),
-        },
-        rgb(0x090909),
+    let bounds = label_bounds(ends, offset, length).unwrap();
+    window.rect(bounds, rgb(0x090909));
+    window.label(
+        format!("{length:.3} m"),
+        bounds.origin + point(4., 0.),
+        12.,
+        color,
     );
-    window.label(text, origin, font, ink);
+}
+
+pub fn label_bounds([a, b]: [Point; 2], offset: f32, length: f64) -> Option<Bounds> {
+    let span = a.distance(b);
+    if span < 1. {
+        return None;
+    }
+    let normal = point(b.y - a.y, a.x - b.x) / span;
+    let width = Drawing::label_width(&format!("{length:.3} m"), 12.);
+    let shift = offset + if span < width + 18. { 16. } else { 0. };
+    let center = (a + b) * 0.5 + normal * shift;
+    Some(Bounds {
+        origin: center - point(width * 0.5 + 4., 9.),
+        size: size(width + 8., 18.),
+    })
 }
 
 impl Project {
+    /// Move one host along the measured bearing. The other reference is fixed,
+    /// even if it is also reachable through a chain of locked dimensions.
+    pub fn spacing_preview(
+        &self,
+        level: usize,
+        dim: Dimension,
+        moving: usize,
+        mm: u32,
+    ) -> Result<Vec<Wall>, String> {
+        let l = &self.levels[level];
+        if moving > 1
+            || !l.dimensions.contains(&dim)
+            || dim.locked_squared.is_some()
+            || dim.wall_index(&l.walls).is_some()
+        {
+            return Err("Choose an unlocked spacing dimension".into());
+        }
+        let id = dim.anchors[moving]
+            .host()
+            .ok_or("Fixed points cannot move")?;
+        let points = dim.points(&l.walls).ok_or("Missing dimension reference")?;
+        let fixed = points[1 - moving];
+        let start = points[moving];
+        let vector = Wall::between(fixed, start)
+            .ok_or("References coincide")?
+            .grid_vector(mm)?;
+        let end = [0, 1].map(|i| fixed[i] + vector[i]);
+        let mut trial = self.clone();
+        let floor = &mut trial.levels[level];
+        let w = floor
+            .walls
+            .iter_mut()
+            .find(|w| w.id == id)
+            .ok_or("Missing wall")?;
+        let at = [0, 1].map(|i| w.a[i] + end[i] - start[i]);
+        *w = w.relocated(at).ok_or("Outside model limits")?;
+        floor.resolve_spacing(l)?;
+        let next = dim
+            .points(&floor.walls)
+            .ok_or("Missing dimension reference")?;
+        if next[1 - moving] != fixed || next[moving] != end {
+            return Err("A locked dimension controls this spacing".into());
+        }
+        let wall = floor.walls.iter().find(|w| w.id == id).unwrap();
+        if floor
+            .walls
+            .iter()
+            .any(|other| other.id != id && wall.overlaps_parallel(other))
+        {
+            return Err("Walls would overlap".into());
+        }
+        if !trial.valid_locks() {
+            return Err("Unlock the grid or choose the other wall".into());
+        }
+        Ok(std::mem::take(&mut trial.levels[level].walls))
+    }
     /// Resolve on the pending transaction. Never mutate the original project.
     pub fn resolve_dimensions(&mut self, before: &Project) -> Result<(), &'static str> {
         for level in &mut self.levels {
@@ -462,5 +524,19 @@ mod lock_tests {
                 .iter()
                 .all(|d| d.locked_squared.is_some())
         );
+    }
+
+    #[test]
+    fn spacing_uses_exact_diagonal_steps_and_keeps_fixed_anchor() {
+        let mut p = Project::default();
+        p.append_wall(0, Wall::between([30, 40], [30, 70]).unwrap());
+        let d = Dimension::between(&p.levels[0].walls, [30, 40], [0, 0]).unwrap();
+        p.add_dimension(0, d);
+        let d = p.levels[0].dimensions[0];
+        assert!(p.spacing_preview(0, d, 1, 6000).is_err());
+        assert!(p.spacing_preview(0, d, 0, 6100).is_err());
+        let walls = p.spacing_preview(0, d, 0, 6000).unwrap();
+        assert_eq!(walls[0].a, [36, 48]);
+        assert_eq!(walls[0].b, [36, 78]);
     }
 }

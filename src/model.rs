@@ -92,7 +92,7 @@ fn grid_steps([x, y]: [i64; 2]) -> i64 {
 }
 
 impl Wall {
-    fn grid_vector(&self, mm: u32) -> Result<XY, String> {
+    pub(crate) fn grid_vector(&self, mm: u32) -> Result<XY, String> {
         if mm == 0 || mm > 28_284_272 {
             return Err("Distance outside model limits".into());
         }

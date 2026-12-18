@@ -271,6 +271,36 @@ fn tools(v: &Viewport) -> El {
     if let Some(form) = v.ui.form {
         return form.controls(v, r);
     }
+    if let Tool::Spacing { dim, moving } = v.tool {
+        let ready = v.typed_walls().is_ok();
+        let mut controls = line().child(caption(
+            format!(
+                "Move {}   ·   {} mm",
+                dim.anchors[moving].label(),
+                if v.distance_input.is_empty() {
+                    "…"
+                } else {
+                    &v.distance_input
+                }
+            ),
+            13.,
+            INK,
+        ));
+        if dim.anchors[1 - moving].host().is_some() {
+            controls = controls.child(
+                action("Switch side · F", move |s| s.change_side(dim, 1 - moving))
+                    .key("spacing-side"),
+            );
+        }
+        controls = controls
+            .child(
+                button("Apply", ready, ready)
+                    .key("apply-spacing")
+                    .on_press(|s: &mut Viewport| s.key_down("enter")),
+            )
+            .child(action("Cancel", Viewport::cancel));
+        return r.child(group("Set spacing · type whole millimetres", controls));
+    }
     match v.ui.tab {
         Structure if matches!(v.tool, Tool::Footing | Tool::PadBatch { .. }) => {
             footings::tools(v, r)
@@ -525,7 +555,7 @@ pub fn keyboard(v: &mut Viewport, e: &KeyEvent, tx: &mut Tx) -> bool {
     }
     match v.tool {
         Tool::Wall => v.ui.tab = Draw,
-        Tool::Measure | Tool::Grid(..) => v.ui.tab = Annotate,
+        Tool::Measure | Tool::Grid(..) | Tool::Spacing { .. } => v.ui.tab = Annotate,
         Tool::Offset { .. }
         | Tool::Length
         | Tool::Move

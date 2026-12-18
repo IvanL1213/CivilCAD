@@ -64,6 +64,7 @@ enum Tool {
     Split,
     Join,
     Length,
+    Spacing { dim: Dimension, moving: usize },
     Offset { right: bool, openings: bool },
     Place(Opening),
     Preview,
@@ -891,6 +892,16 @@ impl Viewport {
                     self.select_instance(self.editor.plan.level, b.lock.target);
                     return;
                 }
+                if let Some(d) = self.dimension_at(at) {
+                    if d.locked_squared.is_none() {
+                        if let Some(i) = d.wall_index(self.editor.walls()) {
+                            self.begin_length(i);
+                        } else {
+                            self.begin_spacing(d, usize::from(d.anchors[1].host().is_some()));
+                        }
+                    }
+                    return;
+                }
                 let pos = self.world(at);
                 let p = &mut self.editor.plan;
                 p.beam = None;
@@ -942,6 +953,20 @@ impl Viewport {
             }
         }
     }
+    fn begin_spacing(&mut self, dim: Dimension, moving: usize) {
+        if dim.locked_squared.is_some() || dim.anchors[moving].host().is_none() {
+            return;
+        }
+        self.cancel();
+        self.distance_input.clear();
+        self.change_side(dim, moving);
+    }
+    fn change_side(&mut self, dim: Dimension, moving: usize) {
+        if let Some(id) = dim.anchors[moving].host() {
+            self.select_instance(self.editor.plan.level, id);
+            self.tool = Tool::Spacing { dim, moving };
+        }
+    }
     pub fn begin_length(&mut self, index: usize) {
         if index >= self.editor.walls().len() {
             return;
@@ -970,6 +995,9 @@ impl Viewport {
             .distance_input
             .parse::<u32>()
             .map_err(|_| "Type whole millimetres")?;
+        if let Tool::Spacing { dim, moving } = self.tool {
+            return p.project.spacing_preview(p.level, dim, moving, mm);
+        }
         let floor = &p.project.levels[p.level];
         let walls = floor.length_preview(p.selected.ok_or("Select a wall")?, mm)?;
         if !p.project.locks.is_empty()
@@ -987,12 +1015,18 @@ impl Viewport {
         }
     }
     fn key_down(&mut self, key: &str) {
-        if !matches!(self.tool, Tool::Length | Tool::Offset { .. }) {
+        if !matches!(
+            self.tool,
+            Tool::Length | Tool::Spacing { .. } | Tool::Offset { .. }
+        ) {
             self.command(key);
             return;
         }
         match key {
             "f" => {
+                if let Tool::Spacing { dim, moving } = self.tool {
+                    self.change_side(dim, 1 - moving);
+                }
                 if let Tool::Offset { right, .. } = &mut self.tool {
                     *right = !*right;
                 }
@@ -1089,7 +1123,10 @@ impl Viewport {
                 self.show_in_plan();
             }
         }
-        if matches!(self.tool, Tool::Length | Tool::Offset { .. }) {
+        if matches!(
+            self.tool,
+            Tool::Length | Tool::Spacing { .. } | Tool::Offset { .. }
+        ) {
             self.tool = Tool::Select;
         }
 
@@ -1387,7 +1424,8 @@ impl Viewport {
             self.candidate_3d(g, cursor?, 0)
         });
         let level = self.editor.plan.level;
-        let typed = (self.tool == Tool::Length).then(|| self.typed_walls());
+        let typed =
+            matches!(self.tool, Tool::Length | Tool::Spacing { .. }).then(|| self.typed_walls());
         let length_hint = typed.as_ref().map(|result| {
             let value = if self.distance_input.is_empty() {
                 "…"
@@ -1410,7 +1448,12 @@ impl Viewport {
                 }
                 Err(error) => error.clone(),
             };
-            format!("Length  [ {value} mm ]   ·   {status}   ·   Esc to cancel")
+            let name = if matches!(self.tool, Tool::Spacing { .. }) {
+                "Spacing"
+            } else {
+                "Length"
+            };
+            format!("{name}  [ {value} mm ]   ·   {status}   ·   Esc to cancel")
         });
         let interfaces: Vec<_> = self
             .editor
@@ -1533,6 +1576,7 @@ impl Viewport {
                         | Tool::Rooms
                         | Tool::Offset { .. }
                         | Tool::Length
+                        | Tool::Spacing { .. }
                         | Tool::Align(_)
                         | Tool::Trim(_)
                         | Tool::Split
@@ -1649,6 +1693,14 @@ impl Viewport {
                 },
                 d.id
             )
+        } else if let Some(d) = cursor.and_then(|at| self.dimension_at(at)) {
+            if d.locked_squared.is_some() {
+                "Unlock this dimension in Annotate to edit it".into()
+            } else if d.wall_index(self.editor.walls()).is_some() {
+                "Click to set wall length".into()
+            } else {
+                "Click to set wall spacing".into()
+            }
         } else if let Some(lock) = hovered_lock
             && self.tool == Tool::Select
         {

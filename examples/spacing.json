@@ -1,0 +1,92 @@
+{
+  "version": 23,
+  "next_id": 6,
+  "levels": [
+    {
+      "elevation_mm": 0,
+      "walls": [
+        {
+          "id": 1,
+          "a": [
+            -40,
+            -30
+          ],
+          "b": [
+            -40,
+            30
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": []
+        },
+        {
+          "id": 2,
+          "a": [
+            0,
+            -30
+          ],
+          "b": [
+            0,
+            30
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": []
+        },
+        {
+          "id": 3,
+          "a": [
+            40,
+            -30
+          ],
+          "b": [
+            40,
+            30
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": []
+        }
+      ],
+      "dimensions": [
+        {
+          "id": 4,
+          "anchors": [
+            {
+              "Endpoint": {
+                "wall": 1,
+                "end": true
+              }
+            },
+            {
+              "Endpoint": {
+                "wall": 2,
+                "end": true
+              }
+            }
+          ],
+          "offset": 10
+        },
+        {
+          "id": 5,
+          "anchors": [
+            {
+              "Endpoint": {
+                "wall": 2,
+                "end": true
+              }
+            },
+            {
+              "Endpoint": {
+                "wall": 3,
+                "end": true
+              }
+            }
+          ],
+          "offset": 10,
+          "locked_squared": 1600
+        }
+      ]
+    }
+  ]
+}

@@ -202,6 +202,12 @@ A wall with a locked length can move without changing its length. With two walls
 
 Moving or flipping the label keeps its lock. Removing the dimension or deleting its host removes the lock. Fixed-to-fixed measurements have no movable target. After moving a wall, check junctions with other walls that have no spacing constraint.
 
+## Edit wall spacing
+
+Open `examples/spacing.json`. In Select, click the left **4.000 m** label or choose its dimension in **Annotate → Set spacing**. Type **5000** to preview moving the middle wall. The right wall follows to preserve its locked 4 m gap. Press **F** to move the left wall instead. **Enter** or **Apply** commits the preview in one undo step. **Esc** cancels.
+
+The moving wall and its openings translate along the measured direction. A fixed point stays put. CivilCAD checks the 100 mm model grid, other locks and parallel wall overlaps, and warns when a wall junction will separate. Unlock a locked dimension before editing it. Clicking an unlocked dimension between the ends of one wall opens the length tool.
+
 ## Set a wall length
 
 Select a wall and press **L**, or choose **Set length** under a wall dimension in **Annotate**. Type whole millimetres. The drawing previews the new endpoints and measurements. Press Enter to apply, Escape to cancel, Backspace to correct a digit or Delete to clear the value. Undo restores the entire edit.

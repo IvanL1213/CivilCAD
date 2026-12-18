@@ -2145,3 +2145,42 @@ fn dimension_lock_label_edits_and_host_deletion_are_undoable() {
             .contains(&moved)
     );
 }
+
+#[test]
+fn spacing_value_moves_locked_chain_or_switches_side_as_one_edit() {
+    let mut rt = workspace("examples/spacing.json");
+    let original = rt.state.editor.plan.project.clone();
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x + 64., y - 128.);
+    assert!(rt.state.tool == Tool::Select);
+    tap(&mut rt, x - 64., y - 128.);
+    assert!(matches!(rt.state.tool, Tool::Spacing { moving: 1, .. }));
+    for c in "5000".chars() {
+        key(&mut rt, Key::Text(c.to_string()));
+    }
+    let positions = |walls: &[Wall]| walls.iter().map(|w| w.a[0]).collect::<Vec<_>>();
+    assert_eq!(positions(&rt.state.typed_walls().unwrap()), [-40, 10, 50]);
+    press(&mut rt, "spacing-side");
+    assert_eq!(positions(&rt.state.typed_walls().unwrap()), [-50, 0, 40]);
+    assert_eq!(rt.state.editor.plan.project, original);
+    press(&mut rt, "apply-spacing");
+    assert_eq!(positions(rt.state.editor.walls()), [-50, 0, 40]);
+    rt.state.editor.history(false);
+    assert_eq!(rt.state.editor.plan.project, original);
+    rt.state.editor.history(true);
+    assert_eq!(positions(rt.state.editor.walls()), [-50, 0, 40]);
+}
+
+#[test]
+fn spacing_ribbon_commits_connected_walls() {
+    let mut rt = workspace("examples/spacing.json");
+    press(&mut rt, "tab-Annotate");
+    pick(&mut rt, "annotation-picker", 0);
+    press(&mut rt, "set-spacing");
+    for c in "5000".chars() {
+        key(&mut rt, Key::Text(c.to_string()));
+    }
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.editor.walls()[2].a, [50, -30]);
+    assert!(rt.state.editor.plan.project.valid());
+}
