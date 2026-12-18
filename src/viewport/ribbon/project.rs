@@ -215,6 +215,16 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
                 )
             }
             if d.locked_squared.is_none()
+                && d.lockable(v.editor.walls())
+                && d.wall_index(v.editor.walls()).is_none()
+            {
+                let dim = *d;
+                let moving = usize::from(dim.anchors[1].host().is_some());
+                a = a.child(
+                    action("Set spacing", move |s| s.begin_spacing(dim, moving)).key("set-spacing"),
+                );
+            }
+            if d.locked_squared.is_none()
                 && let Some(i) = d.wall_index(v.editor.walls())
             {
                 a = a

@@ -184,6 +184,33 @@ pub(super) fn paint_badge(
 }
 
 impl Viewport {
+    fn dimension_label(&self, d: Dimension) -> Option<Bounds> {
+        let area = self.bounds.get();
+        let walls = self.editor.walls();
+        let screen = |[x, y]: XY| {
+            self.camera.origin(area) + point(x as f32, -(y as f32)) * (self.camera.scale / 10.)
+        };
+        crate::dimensions::label_bounds(
+            d.points(walls)?.map(screen),
+            d.offset as f32 * self.camera.scale / 10.,
+            d.length(walls)?,
+        )
+    }
+    pub(super) fn dimension_at(&self, at: Point) -> Option<Dimension> {
+        if self.tool != Tool::Select {
+            return None;
+        }
+        let p = &self.editor.plan;
+        p.project.levels[p.level]
+            .dimensions
+            .iter()
+            .rev()
+            .copied()
+            .find(|d| {
+                d.lockable(self.editor.walls())
+                    && self.dimension_label(*d).is_some_and(|b| b.contains(&at))
+            })
+    }
     pub(super) fn dimension_badges(&self) -> Vec<(Dimension, Bounds)> {
         if self.tool != Tool::Select {
             return vec![];
@@ -191,9 +218,6 @@ impl Viewport {
         let p = &self.editor.plan;
         let level = &p.project.levels[p.level];
         let area = self.bounds.get();
-        let screen = |[x, y]: XY| {
-            self.camera.origin(area) + point(x as f32, -(y as f32)) * (self.camera.scale / 10.)
-        };
         let mut badges: Vec<(Dimension, Bounds)> = vec![];
         for (i, &d) in level.dimensions.iter().enumerate() {
             let selected = self
@@ -206,19 +230,12 @@ impl Viewport {
             {
                 continue;
             }
-            let [a, b] = d.points(&level.walls).unwrap().map(screen);
-            let span = a.distance(b);
-            if span < 1. {
+            let Some(label) = self.dimension_label(d) else {
                 continue;
-            }
-            let normal = point(b.y - a.y, a.x - b.x) / span;
-            let width =
-                Drawing::label_width(&format!("{:.3} m", d.length(&level.walls).unwrap()), 12.);
-            let offset = d.offset as f32 * self.camera.scale / 10.
-                + if span < width + 18. { 16. } else { 0. };
-            let center = (a + b) * 0.5 + normal * offset;
+            };
+            let center = label.center();
             for side in [1., -1.] {
-                let at = center + point(side * (width * 0.5 + 19.), 0.);
+                let at = center + point(side * (label.size.width * 0.5 + 15.), 0.);
                 let bounds = Bounds {
                     origin: at - point(11., 11.),
                     size: size(22., 22.),
