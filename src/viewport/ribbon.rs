@@ -40,6 +40,7 @@ const TABS: [Tab; 9] = [
 #[derive(Default)]
 pub(super) struct Ribbon {
     tab: Tab,
+    pub(super) align_preference: align::Preference,
     opening: Option<u64>,
     form: Option<Form>,
     view_options: named::Options,
@@ -314,11 +315,24 @@ fn tools(v: &Viewport) -> El {
         }
         Modify => {
             if matches!(v.tool, Tool::Align(_)) {
+                use align::Preference::*;
+                let prefs = [Centre, Face, CoreFace, CoreCentre];
+                let preference = picker(
+                    "align-preference",
+                    ["Wall centreline", "Wall face", "Core face", "Core centre"]
+                        .map(String::from)
+                        .to_vec(),
+                    prefs.iter().position(|p| *p == v.ui.align_preference),
+                    "Prefer",
+                    move |s, i| s.ui.align_preference = prefs[i],
+                );
+                let mut controls = line().child(preference);
+                if matches!(v.tool, Tool::Align(Some(_))) {
+                    controls = controls.child(cmd(v, "a", "New reference"));
+                }
                 return r.child(group(
-                    "Align · centrelines",
-                    line()
-                        .child(cmd(v, "a", "New reference"))
-                        .child(cmd(v, "v", "Finish")),
+                    "Align · wall preference",
+                    controls.child(cmd(v, "v", "Finish")),
                 ));
             }
             let r = r.child(group("Position", cmd(v, "a", "Align")));

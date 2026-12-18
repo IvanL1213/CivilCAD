@@ -164,7 +164,9 @@ Reference grids appear on every floor plan and A3 plan sheet. While drawing, poi
 
 ## Align elements in plan
 
-Choose **Modify → Align** or press **A**. Click a grid, wall centreline or beam axis. Hover over a target to preview its new outline and displacement, then click to apply. Pick more targets against the same reference, press **A** for a new reference, or finish with **Esc**. Undo reverses one target at a time.
+Choose **Modify → Align** or press **A**. Click a grid, wall or beam axis. Hover over a target to preview its new outline and displacement, then click to apply. Pick more targets against the same reference, press **A** for a new reference, or finish with **Esc**. Undo reverses one target at a time.
+
+The **wall preference** menu offers **Wall centreline**, **Wall face**, **Core face** and **Core centre**. Pick near the desired side for a face. The dashed guide shows the reference. Change the preference after picking it to align a different part of the target wall. The reference stays fixed. CivilCAD remembers the preference until you close the app. When a wall covers a grid, pick the grid beyond the wall.
 
 - Parallel walls move with their openings. For a crossing wall, click near the end to trim. If the reference is beyond the wall, the nearer end extends. Doors and windows keep their world positions to the nearest millimetre when resizing.
 - A column moves with its linked footing. Moving a parallel beam moves both supporting columns, their linked footings and connected framing. Click a freestanding footing to move it independently.

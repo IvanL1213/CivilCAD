@@ -1869,3 +1869,63 @@ fn align_wall_to_wall_keeps_doors_on_their_world_station() {
     key(&mut rt, Key::Escape);
     assert!(rt.state.tool == Tool::Select);
 }
+
+#[test]
+fn align_faces_uses_clicked_side_and_preserves_reference_across_preference_changes() {
+    let mut rt = workspace("examples/empty-test.json");
+    let p = &mut rt.state.editor.plan.project;
+    p.append_wall(0, Wall::between([-60, 0], [-10, 0]).unwrap());
+    p.append_wall(0, Wall::between([60, 30], [10, 30]).unwrap());
+    p.set_width(0, 1, 400);
+    assert!(p.place_grid(Grid {
+        horizontal: true,
+        number: 1,
+        coordinate: 0
+    }));
+    key(&mut rt, Key::Text("a".into()));
+    pick(&mut rt, "align-preference", 1);
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x - 90., y - 3.);
+    tap(&mut rt, x - 90., y + 3.);
+    assert_eq!(rt.state.editor.walls()[0].a, [-60, 0]);
+    tap(&mut rt, x + 90., y - 96. - 5.);
+    assert_eq!(rt.state.editor.walls()[1].a, [60, -1]);
+    pick(&mut rt, "align-preference", 0);
+    tap(&mut rt, x + 90., y + 3.);
+    assert_eq!(rt.state.editor.walls()[1].a, [60, 1]);
+    assert!(rt.state.editor.plan.project.valid());
+    press(&mut rt, "cmd-z");
+    assert_eq!(rt.state.editor.walls()[1].a, [60, -1]);
+}
+
+#[test]
+fn align_core_centre_follows_asymmetric_finishes_across_sessions_of_the_tool() {
+    let mut rt = workspace("examples/empty-test.json");
+    let p = &mut rt.state.editor.plan.project;
+    p.append_wall(0, Wall::between([-40, 30], [40, 30]).unwrap());
+    p.create_type(0, 0, "Cavity".into());
+    p.change_layers(0, |layers| {
+        layers.push(crate::compound::Layer {
+            left: true,
+            width: 200,
+            material: None,
+        })
+    });
+    assert!(p.place_grid(Grid {
+        horizontal: true,
+        number: 1,
+        coordinate: 0
+    }));
+    key(&mut rt, Key::Text("a".into()));
+    pick(&mut rt, "align-preference", 3);
+    key(&mut rt, Key::Escape);
+    key(&mut rt, Key::Text("a".into()));
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y);
+    tap(&mut rt, x, y - 96.);
+    assert_eq!(rt.state.editor.walls()[0].a, [-40, 1]);
+    assert!(rt.state.editor.plan.project.valid());
+    pick(&mut rt, "align-preference", 2);
+    tap(&mut rt, x, y - 8.);
+    assert_eq!(rt.state.editor.walls()[0].a, [-40, 0]);
+}
