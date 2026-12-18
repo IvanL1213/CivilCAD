@@ -182,7 +182,7 @@ Select an element and use **Unlock grid** in Properties to release its constrain
 
 ### Inspect grid locks in plan
 
-Open `examples/grid-locks.json`, choose **Fit**, then **Locks** on the bottom bar. In Select mode the toggle appears only on levels containing grid constraints. Hover over a lock to highlight the element and its grid. Click the marker to select the element and unlock it in Properties. When moving a grid, the affected targets on the current level appear automatically.
+Open `examples/grid-locks.json`, choose **Fit**, then **Locks** on the bottom bar. In Select mode the toggle appears only on levels containing grid or dimension constraints. Hover over a lock to highlight the element and its grid. Click the marker to select the element and unlock it in Properties. When moving a grid, the affected targets on the current level appear automatically.
 
 Markers are view aids and stay out of exported drawings. In a crowded plan, zoom in to separate nearby markers.
 
@@ -192,7 +192,15 @@ Open `examples/dimensions.json` or choose **Measure** (D) in a plan. With Ortho 
 
 For a specific wall, select it and choose **Dimension wall**, then click to place the label. A snapped wall endpoint follows its wall when it moves or changes length. If both ends match the same wall, both anchors follow that wall. Other shared corners use the first matching wall on the level. Free grid points stay fixed. Deleting a referenced wall deletes its dimensions. Copying a whole level rebinds dimensions to the copied walls.
 
-Use **Annotate** to move, flip or remove dimensions. Choose **Export → Dimensions** to write the project’s `.dimensions.csv`. The signed offset is positive to the left of the direction from the first point to the second. Measurements update with the model. Editing a length changes geometry once and leaves the wall free to move in later edits.
+Use **Annotate** to move, flip or remove dimensions. Choose **Export → Dimensions** to write the project’s `.dimensions.csv`. The signed offset is positive to the left of the direction from the first point to the second. Measurements update with the model.
+
+### Lock a permanent dimension
+
+In **Annotate → Edit annotation**, choose a dimension and click **Lock**. You can also click the padlock beside a dimension in plan when its wall or annotation is selected. Use **Locks** on the bottom bar to reveal locked dimensions. Click the closed padlock to release one.
+
+A wall with a locked length can move without changing its length. With two walls, moving one referenced endpoint translates the other wall to preserve spacing. This can move a chain of walls in the same undo step. A fixed anchor stays in place. CivilCAD rejects edits that conflict with a locked distance or grid, including a grid move that would force an invalid length. It uses exact model coordinates even when the displayed length is rounded.
+
+Moving or flipping the label keeps its lock. Removing the dimension or deleting its host removes the lock. Fixed-to-fixed measurements have no movable target. After moving a wall, check junctions with other walls that have no spacing constraint.
 
 ## Set a wall length
 
@@ -324,7 +332,7 @@ Select a wall and choose **To next level**, or use **Extend all to next level** 
 
 Wall schedules report the base elevation in metres and the top level for linked walls. Opening schedules include both the host level elevation and the absolute bottom of each opening in metres. Sill height remains relative to the host level in millimetres.
 
-**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Version 8 files retain optional level names. Version 9 files retain room labels. Version 10 files retain shared wall types. Earlier projects open with independent wall widths. Version 11 files retain materials. Older files start with unassigned materials. Version 12 files retain compound layers. Earlier wall types open with a single core. Version 13 adds structural columns. Version 14 adds supported beams. Version 15 adds isolated footings. Version 16 adds named 3D views and an optional Home view. Version 17 adds signed beam end cutbacks. Version 18 adds section boxes in saved 3D views. Version 19 adds section box rotation. Earlier boxes have zero rotation. Version 20 adds named PDF sheet sets. Version 21 adds optional filename rules. Earlier sets default to one combined PDF. Saving writes version 22 with persistent grid locks. Older projects start with empty collections for missing categories. Keep a separate copy if you need to open a project in an earlier build.
+**File compatibility** — CivilCAD reads version 1 and 2 projects with the original 3 m level spacing. It assigns IDs to version 1 elements and preserves version 2 IDs. Version 3 files retain their elevations and constraints. Version 4 files retain automatic slabs. Version 5 files retain aligned dimensions. Version 6 files retain saved section views. Version 7 files retain project-wide reference grids. Version 8 files retain optional level names. Version 9 files retain room labels. Version 10 files retain shared wall types. Earlier projects open with independent wall widths. Version 11 files retain materials. Older files start with unassigned materials. Version 12 files retain compound layers. Earlier wall types open with a single core. Version 13 adds structural columns. Version 14 adds supported beams. Version 15 adds isolated footings. Version 16 adds named 3D views and an optional Home view. Version 17 adds signed beam end cutbacks. Version 18 adds section boxes in saved 3D views. Version 19 adds section box rotation. Earlier boxes have zero rotation. Version 20 adds named PDF sheet sets. Version 21 adds optional filename rules. Earlier sets default to one combined PDF. Version 22 adds persistent grid locks. Saving writes version 23 with dimension locks. Older dimensions start unlocked. Older projects start with empty collections for missing categories. Keep a separate copy if you need to open a project in an earlier build.
 
 Undo (Z), redo (Y) and save (S) work while the drawing has focus. Undo retains up to 100 edits per session. Gross wall quantities count each segment independently, including overlaps. The orthographic 3D preview supports a full horizontal turn and a tilt of 1° to 89° above the horizon. Slabs and overlapping levels can still show incorrect occlusion. CivilCAD uses its own JSON format and cannot open RVT files.
 

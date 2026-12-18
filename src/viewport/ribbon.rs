@@ -513,10 +513,16 @@ pub fn keyboard(v: &mut Viewport, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Delete => "delete".into(),
         _ => return false,
     };
+    // Selection changes resize the drawing when Properties opens or closes.
+    // Keep pointer hit testing aligned with its new bounds on the next frame.
+    let had_selection = v.selected_id().is_some();
     if v.tool == Tool::Preview {
         tx.instant();
     }
     v.key_down(&key);
+    if had_selection != v.selected_id().is_some() {
+        tx.instant();
+    }
     match v.tool {
         Tool::Wall => v.ui.tab = Draw,
         Tool::Measure | Tool::Grid(..) => v.ui.tab = Annotate,
@@ -801,7 +807,9 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
         .child(caption(coords, 12., INK).truncate().shrink())
         .child(
             caption(
-                if v.editor.lock_conflict {
+                if v.editor.dimension_conflict {
+                    "Dimension lock blocks edit · Unlock in Annotate".into()
+                } else if v.editor.lock_conflict {
                     "Grid lock blocks edit · Unlock in Properties".into()
                 } else if v.message.is_empty() || v.message == "Opened" {
                     v.path
@@ -866,3 +874,9 @@ impl Ribbon {
 
 #[cfg(test)]
 mod tests;
+
+impl Ribbon {
+    pub(super) fn active_dimension(&self) -> Option<usize> {
+        (self.tab == Annotate).then_some(self.annotation_index)
+    }
+}

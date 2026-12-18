@@ -317,13 +317,14 @@ impl Viewport {
     }
     fn align_change(&self, at: Point, line: Line) -> Result<Change> {
         let p = &self.editor.plan;
-        let change = line.change(
+        let mut change = line.change(
             &p.project.levels[p.level],
             self.world(at),
             40. / self.camera.scale,
             self.ui.align_preference,
             &p.project.wall_types,
         )?;
+        change.floor.resolve_spacing(&p.project.levels[p.level])?;
         if change
             .lock
             .is_some_and(|lock| p.project.locks.contains(&lock))

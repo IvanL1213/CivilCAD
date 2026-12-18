@@ -696,7 +696,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 22,
+            version: 23,
             materials: vec![],
             wall_types: vec![],
             grids: vec![],
@@ -1124,9 +1124,9 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3..=22 => {
+            3..=23 => {
                 let mut p: Self = serde_json::from_slice(bytes)?;
-                p.version = 22;
+                p.version = 23;
                 p
             }
             _ => return Err(invalid()),
@@ -1196,6 +1196,7 @@ impl Project {
                         && d.offset.unsigned_abs() <= 300000
                         && d.anchors[0] != d.anchors[1]
                         && d.points(&l.walls).is_some()
+                        && d.lock_valid(&l.walls)
                 })
             })
             || !project.levels.iter().enumerate().all(|(i, l)| {
@@ -1433,6 +1434,7 @@ impl Plan {
 #[derive(Default)]
 pub struct Editor {
     pub lock_conflict: bool,
+    pub dimension_conflict: bool,
     pub plan: Plan,
     undo: Vec<Plan>,
     redo: Vec<Plan>,
@@ -1449,8 +1451,9 @@ impl Editor {
         }
         change(&mut next);
         next.project.prune_locks();
+        self.dimension_conflict = next.project.resolve_dimensions(&self.plan.project).is_err();
         self.lock_conflict = !next.project.valid_locks();
-        if self.lock_conflict {
+        if self.lock_conflict || self.dimension_conflict {
             return;
         }
         if next.project.views.len() != self.plan.project.views.len()
@@ -1486,6 +1489,7 @@ impl Editor {
     /// Returns whether the geometry or active level needs reframing.
     pub fn history(&mut self, redo: bool) -> bool {
         self.lock_conflict = false;
+        self.dimension_conflict = false;
         let (src, dst) = if redo {
             (&mut self.redo, &mut self.undo)
         } else {
@@ -1514,7 +1518,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 22);
+        assert_eq!(p.version, 23);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -1641,7 +1645,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 22);
+        assert_eq!(p.version, 23);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -1965,7 +1969,7 @@ fn diagonal_walls_preserve_station_and_dimensions() {
 #[test]
 fn slab_follows_boundaries_and_level_copy() {
     let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
-    assert_eq!(project.version, 22);
+    assert_eq!(project.version, 23);
     assert!(
         project
             .slab_schedule()
