@@ -140,7 +140,14 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
     let dims = &p.project.levels[p.level].dimensions;
     r = r.child(group(
         "Dimensions",
-        commands(v, &[("d", "Measure"), ("dimension-wall", "Dimension wall")]),
+        commands(
+            v,
+            &[
+                ("d", "Measure"),
+                ("chain", "Chain"),
+                ("dimension-wall", "Dimension wall"),
+            ],
+        ),
     ));
     let mut grid = line().child(cmd(v, "g", "Grid"));
     if let Some(horizontal) = v.grid_mode() {

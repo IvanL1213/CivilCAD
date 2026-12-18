@@ -132,6 +132,67 @@ impl Dimension {
     }
 }
 
+/// Pick order is preserved for Backspace. Only the output is sorted along
+/// the bearing of the first two references, including on reversed diagonals.
+#[derive(Default)]
+pub struct Chain(Vec<XY>);
+impl Chain {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+    pub fn pop(&mut self) {
+        self.0.pop();
+    }
+    pub fn anchor(&self) -> Option<XY> {
+        match self.0.as_slice() {
+            [a] => Some(*a),
+            _ => None,
+        }
+    }
+    pub fn accepts(&self, p: XY) -> bool {
+        if self.0.contains(&p) {
+            return false;
+        }
+        let [a, b, ..] = self.0.as_slice() else {
+            return true;
+        };
+        i64::from(b[0] - a[0]) * i64::from(p[1] - a[1])
+            == i64::from(b[1] - a[1]) * i64::from(p[0] - a[0])
+    }
+    pub fn push(&mut self, p: XY) {
+        if self.accepts(p) {
+            self.0.push(p);
+        }
+    }
+    pub fn segments(
+        &self,
+        walls: &[Wall],
+        candidate: Option<XY>,
+        placement: Option<XY>,
+    ) -> Vec<Dimension> {
+        let mut points = self.0.clone();
+        if let Some(p) = candidate.filter(|&p| self.accepts(p)) {
+            points.push(p);
+        }
+        if points.len() < 2 {
+            return vec![];
+        }
+        let a = points[0];
+        let b = points[1];
+        let k = usize::from(a[0] == b[0]);
+        points.sort_unstable_by_key(|p| if a[k] < b[k] { p[k] } else { -p[k] });
+        let mut segments = points
+            .windows(2)
+            .map(|pair| Dimension::between(walls, pair[0], pair[1]).unwrap())
+            .collect::<Vec<_>>();
+        let offset = placement.map_or(10, |p| segments[0].placed(walls, p).offset);
+        for d in &mut segments {
+            d.offset = offset;
+        }
+        segments
+    }
+}
+
 impl Level {
     pub fn delete_wall(&mut self, index: usize) {
         let id = self.walls.remove(index).id;

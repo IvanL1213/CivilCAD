@@ -74,6 +74,7 @@ enum Tool {
     ColumnSchedule,
     Review,
     Measure,
+    Chain { placing: bool },
     Grid(bool, Option<Grid>),
 }
 #[derive(Clone, Copy)]
@@ -131,6 +132,7 @@ pub struct Viewport {
     pub room: Option<usize>,
     start: Option<XY>,
     pending: Option<Dimension>,
+    chain: crate::dimensions::Chain,
     path: PathBuf,
     downloads: Option<PathBuf>,
     pub usage: crate::usage::Usage,
@@ -174,6 +176,7 @@ impl Viewport {
             closing: false,
             start: None,
             pending: None,
+            chain: Default::default(),
             tool: Tool::Select,
             underlay: None,
             column_defaults: Default::default(),
@@ -239,6 +242,7 @@ impl Viewport {
         self.cache.borrow_mut().get(self.editor.walls())
     }
     pub fn edit_dimension(&mut self, id: u64, action: &str) {
+        self.chain = Default::default();
         self.pending = None;
         self.start = None;
         if action == "Move" {
@@ -663,6 +667,7 @@ impl Viewport {
         self.tool = Tool::Select;
         self.room = None;
         self.pad_targets.clear();
+        self.chain = Default::default();
         self.pending = None;
         self.start = None;
     }
@@ -691,6 +696,7 @@ impl Viewport {
     fn snap(&self, at: Point) -> XY {
         let anchor = match self.tool {
             Tool::Wall => self.start,
+            Tool::Chain { .. } => self.chain.anchor(),
             Tool::Measure if self.pending.is_none() => self.start,
             Tool::Resize => self.editor.plan.selected.map(|i| self.editor.walls()[i].a),
             _ => None,
@@ -836,6 +842,17 @@ impl Viewport {
             }
             Tool::Section(side) => {
                 self.open_section(Section::at(side, end));
+            }
+            Tool::Chain { placing: false } => self.chain.push(end),
+            Tool::Chain { placing: true } => {
+                let segments = self.chain.segments(self.editor.walls(), None, Some(end));
+                self.editor.edit(|p| {
+                    for d in segments {
+                        p.project.add_dimension(p.level, d);
+                    }
+                });
+                self.chain = Default::default();
+                self.tool = Tool::Chain { placing: false };
             }
             Tool::Measure => {
                 if let Some(dim) = self.pending.take() {
@@ -1189,6 +1206,15 @@ impl Viewport {
                 _ => {}
             }
         }
+        if key == "backspace"
+            && let Tool::Chain { placing } = self.tool
+        {
+            if !placing {
+                self.chain.pop();
+            }
+            self.tool = Tool::Chain { placing: false };
+            return;
+        }
         if key == "delete" || key == "backspace" {
             if self.editor.plan.selected.is_none() {
                 return;
@@ -1232,6 +1258,15 @@ impl Viewport {
                 }
             }
             "r" if self.grid_mode().is_some() => self.begin_grid(!self.grid_mode().unwrap(), None),
+            "chain" => {
+                self.cancel();
+                self.tool = Tool::Chain { placing: false };
+            }
+            "enter" | "return"
+                if matches!(self.tool, Tool::Chain { .. }) && self.chain.len() >= 2 =>
+            {
+                self.tool = Tool::Chain { placing: true };
+            }
             "d" => {
                 self.cancel();
                 self.tool = Tool::Measure;
@@ -1354,6 +1389,7 @@ impl Viewport {
                     self.tool = Tool::Select;
                 }
                 self.start = None;
+                self.chain = Default::default();
                 self.pending = None;
                 let reframe = self.editor.history(key == "y");
                 self.named_view = self
@@ -1616,6 +1652,29 @@ impl Viewport {
         {
             dimensions.push(Dimension::wall(&walls[i]));
         }
+        let chain_hint = if let Tool::Chain { placing } = self.tool {
+            let point = cursor.map(|c| self.snap(c));
+            let (candidate, placement) = if placing {
+                (None, point)
+            } else {
+                (point, None)
+            };
+            dimensions.extend(self.chain.segments(&walls, candidate, placement));
+            let step = if placing {
+                "Click to place · Backspace to resume picking"
+            } else if self.chain.len() == 0 {
+                "Pick first point"
+            } else if self.chain.len() == 1 {
+                "Pick second point to set direction"
+            } else if point.is_some_and(|p| !self.chain.accepts(p)) {
+                "Pick a different point on the line · Enter to place"
+            } else {
+                "Add point · Backspace to remove last · Enter to place"
+            };
+            Some(format!("Chain · {} references · {step}", self.chain.len()))
+        } else {
+            None
+        };
         let live = if self.measuring() {
             self.pending
                 .map(|d| cursor.map_or(d, |c| d.placed(&walls, self.snap(c))))
@@ -1777,6 +1836,8 @@ impl Viewport {
                 "{name}   ·   {}   ·   Cut in white   ·   Esc for plan",
                 cut.label()
             )
+        } else if let Some(hint) = chain_hint {
+            hint
         } else if self.measuring() {
             if let Some(d) = live {
                 let distance = d.length(&walls).unwrap_or_default();
