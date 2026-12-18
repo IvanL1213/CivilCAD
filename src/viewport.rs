@@ -48,6 +48,12 @@ impl Camera {
 }
 
 #[derive(PartialEq, Clone, Copy)]
+enum GapMode {
+    Once,
+    Lock,
+    Equal,
+}
+#[derive(PartialEq, Clone, Copy)]
 enum Tool {
     Column(Placement),
     Beam(Option<u64>),
@@ -273,7 +279,9 @@ impl Viewport {
         self.editor.edit(|p| {
             let l = &mut p.project.levels[p.level];
             let dims = &mut l.dimensions;
-            if action == "Remove" {
+            if action == "Release EQ" {
+                l.equalities.retain(|g| !g.spans.contains(&id));
+            } else if action == "Remove" {
                 dims.retain(|d| d.id != id);
             } else if let Some(d) = dims.iter_mut().find(|d| d.id == id) {
                 match action {
@@ -993,6 +1001,13 @@ impl Viewport {
         }
         self.cancel();
         self.distance_input.clear();
+        if let Some(i) = self.editor.plan.project.levels[self.editor.plan.level]
+            .dimensions
+            .iter()
+            .position(|d| d.id == dim.id)
+        {
+            self.ui.annotation_index = i;
+        }
         self.change_side(dim, moving);
     }
     fn change_side(&mut self, dim: Dimension, moving: usize) {
@@ -1023,7 +1038,7 @@ impl Viewport {
             openings,
         )
     }
-    fn apply_equal_gaps(&mut self, lock: bool) {
+    fn apply_equal_gaps(&mut self, mode: GapMode) {
         let Tool::Equalize { dim, .. } = self.tool else {
             return;
         };
@@ -1034,7 +1049,16 @@ impl Viewport {
         self.editor.edit(|p| {
             let l = &mut p.project.levels[p.level];
             l.walls = preview.walls;
-            if lock {
+            if mode == GapMode::Equal {
+                let mut group = crate::dimensions::Equality {
+                    spans: preview.ids,
+                    anchor: 0,
+                };
+                if let Some(refs) = group.references(l) {
+                    group.anchor = refs.iter().position(|a| a.host().is_none()).unwrap_or(0);
+                    l.equalities.push(group);
+                }
+            } else if mode == GapMode::Lock {
                 for d in &mut l.dimensions {
                     if preview.ids.contains(&d.id) {
                         d.locked_squared = d.squared(&l.walls);
@@ -1063,6 +1087,7 @@ impl Viewport {
         let floor = &p.project.levels[p.level];
         let walls = floor.length_preview(p.selected.ok_or("Select a wall")?, mm)?;
         if !p.project.locks.is_empty()
+            || !floor.equalities.is_empty()
             || floor.dimensions.iter().any(|d| d.locked_squared.is_some())
         {
             let mut preview = p.project.clone();
@@ -1079,7 +1104,7 @@ impl Viewport {
     fn key_down(&mut self, key: &str) {
         if let Tool::Equalize { dim, moving, .. } = self.tool {
             match key {
-                "enter" | "return" => self.apply_equal_gaps(false),
+                "enter" | "return" => self.apply_equal_gaps(GapMode::Once),
                 "backspace" => {
                     self.tool = Tool::Spacing { dim, moving };
                 }
@@ -1097,7 +1122,11 @@ impl Viewport {
         }
         match key {
             "f" => {
-                if let Tool::Spacing { dim, moving } = self.tool {
+                if let Tool::Spacing { dim, moving } = self.tool
+                    && self.editor.plan.project.levels[self.editor.plan.level]
+                        .equality(dim.id)
+                        .is_none()
+                {
                     self.change_side(dim, 1 - moving);
                 }
                 if let Tool::Offset { right, .. } = &mut self.tool {
@@ -1567,7 +1596,8 @@ impl Viewport {
         let mut walls = typed
             .and_then(Result::ok)
             .unwrap_or_else(|| self.editor.walls().to_vec());
-        let changed = matches!(self.tool, Tool::Equalize { .. }).then(|| {
+        let eq_spacing = matches!(self.tool,Tool::Spacing{dim,..} if self.editor.plan.project.levels[level].equality(dim.id).is_some());
+        let changed = (matches!(self.tool, Tool::Equalize { .. }) || eq_spacing).then(|| {
             walls
                 .iter()
                 .zip(self.editor.walls())
@@ -1826,7 +1856,9 @@ impl Viewport {
                 d.id
             )
         } else if let Some(d) = cursor.and_then(|at| self.dimension_at(at)) {
-            if d.locked_squared.is_some() {
+            if let Some(g) = self.editor.plan.project.levels[level].equality(d.id) {
+                format!("EQ · Click to resize all {} gaps", g.spans.len())
+            } else if d.locked_squared.is_some() {
                 "Unlock this dimension in Annotate to edit it".into()
             } else if d.wall_index(self.editor.walls()).is_some() {
                 "Click to set wall length".into()
@@ -2220,7 +2252,7 @@ impl Viewport {
             }
             if let Some([a, b]) = offset_span {
                 let length = f64::from(b[0] - a[0]).hypot(f64::from(b[1] - a[1])) / 10.;
-                crate::dimensions::paint(window, [screen(a), screen(b)], 22., length, true);
+                crate::dimensions::paint(window, [screen(a), screen(b)], 22., length, true, false);
             }
             self.paint_pads(window, camera.origin(area), camera.scale, cursor);
             self.paint_beams(window, camera.origin(area), camera.scale, cursor);
@@ -2233,6 +2265,9 @@ impl Viewport {
                         dim.offset as f32 * camera.scale / 10.,
                         dim.length(&walls).unwrap(),
                         dim.id == 0,
+                        self.editor.plan.project.levels[level]
+                            .equality(dim.id)
+                            .is_some(),
                     );
                 }
             }

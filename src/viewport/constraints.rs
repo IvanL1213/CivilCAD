@@ -194,6 +194,9 @@ impl Viewport {
             d.points(walls)?.map(screen),
             d.offset as f32 * self.camera.scale / 10.,
             d.length(walls)?,
+            self.editor.plan.project.levels[self.editor.plan.level]
+                .equality(d.id)
+                .is_some(),
         )
     }
     pub(super) fn dimension_at(&self, at: Point) -> Option<Dimension> {
@@ -226,6 +229,7 @@ impl Viewport {
             if !(selected
                 || self.ui.active_dimension() == Some(i)
                 || self.ui.show_locks && d.locked_squared.is_some())
+                || level.equality(d.id).is_some()
                 || !d.lockable(&level.walls)
             {
                 continue;

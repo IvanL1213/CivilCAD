@@ -460,6 +460,8 @@ pub struct Level {
     pub name: Option<String>,
     #[serde(default)]
     pub dimensions: Vec<Dimension>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub equalities: Vec<crate::dimensions::Equality>,
     #[serde(default)]
     pub slab: Option<Slab>,
     pub elevation_mm: i32,
@@ -644,6 +646,7 @@ impl Level {
             elevation_mm,
             slab: None,
             dimensions: vec![],
+            equalities: vec![],
             walls: vec![],
         }
     }
@@ -696,7 +699,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 23,
+            version: 24,
             materials: vec![],
             wall_types: vec![],
             grids: vec![],
@@ -1124,9 +1127,9 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3..=23 => {
+            3..=24 => {
                 let mut p: Self = serde_json::from_slice(bytes)?;
-                p.version = 23;
+                p.version = 24;
                 p
             }
             _ => return Err(invalid()),
@@ -1191,13 +1194,14 @@ impl Project {
                 .filter_map(|l| l.slab.as_ref())
                 .all(|s| unique(s.id) && (50..=1000).contains(&s.thickness_mm))
             || !project.levels.iter().all(|l| {
-                l.dimensions.iter().all(|d| {
-                    unique(d.id)
-                        && d.offset.unsigned_abs() <= 300000
-                        && d.anchors[0] != d.anchors[1]
-                        && d.points(&l.walls).is_some()
-                        && d.lock_valid(&l.walls)
-                })
+                l.valid_equalities()
+                    && l.dimensions.iter().all(|d| {
+                        unique(d.id)
+                            && d.offset.unsigned_abs() <= 300000
+                            && d.anchors[0] != d.anchors[1]
+                            && d.points(&l.walls).is_some()
+                            && d.lock_valid(&l.walls)
+                    })
             })
             || !project.levels.iter().enumerate().all(|(i, l)| {
                 l.name
@@ -1403,13 +1407,21 @@ impl Plan {
                 wall.to_next = false;
                 self.project.append_wall(self.level, wall);
             }
+            let mut ids = std::collections::HashMap::new();
             for mut dim in self.project.levels[source].dimensions.clone() {
+                ids.insert(dim.id, self.project.next_id);
                 for anchor in &mut dim.anchors {
                     if let Anchor::Endpoint { wall, .. } = anchor {
                         *wall = hosts[wall];
                     }
                 }
                 self.project.add_dimension(self.level, dim);
+            }
+            for mut group in self.project.levels[source].equalities.clone() {
+                for id in &mut group.spans {
+                    *id = ids[id];
+                }
+                self.project.levels[self.level].equalities.push(group);
             }
         }
     }
@@ -1518,7 +1530,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 23);
+        assert_eq!(p.version, 24);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -1645,7 +1657,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 23);
+        assert_eq!(p.version, 24);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -1969,7 +1981,7 @@ fn diagonal_walls_preserve_station_and_dimensions() {
 #[test]
 fn slab_follows_boundaries_and_level_copy() {
     let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
-    assert_eq!(project.version, 23);
+    assert_eq!(project.version, 24);
     assert!(
         project
             .slab_schedule()

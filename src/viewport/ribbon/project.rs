@@ -166,7 +166,9 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
         .map(|d| {
             format!(
                 "{} #{} · {:.3} m",
-                if d.locked_squared.is_some() {
+                if p.project.levels[p.level].equality(d.id).is_some() {
+                    "EQ"
+                } else if d.locked_squared.is_some() {
                     "Locked"
                 } else {
                     "Dimension"
@@ -200,7 +202,12 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
         ));
         if let Some(d) = dims.get(k) {
             let id = d.id;
-            if d.lockable(v.editor.walls()) {
+            if p.project.levels[p.level].equality(id).is_some() {
+                a = a.child(
+                    action("Release EQ", move |s| s.edit_dimension(id, "Release EQ"))
+                        .key("release-eq"),
+                );
+            } else if d.lockable(v.editor.walls()) {
                 let label = if d.locked_squared.is_some() {
                     "Unlock"
                 } else {
