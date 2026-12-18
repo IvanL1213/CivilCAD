@@ -282,6 +282,21 @@ impl Wall {
         };
         moved.valid().then_some(moved)
     }
+    /// Resize from the start without shifting openings in world coordinates.
+    pub fn resized_start(&self, a: XY) -> Option<Self> {
+        let mut wall = self.clone();
+        wall.a = a;
+        let delta = [0, 1].map(|i| f64::from(a[i] - self.a[i]));
+        let sign = (0..2)
+            .map(|i| delta[i] * f64::from(self.b[i] - self.a[i]))
+            .sum::<f64>()
+            .signum();
+        let shift = (sign * delta[0].hypot(delta[1]) * 100.).round() as i32;
+        for insert in &mut wall.inserts {
+            insert.offset -= shift;
+        }
+        wall.valid().then_some(wall)
+    }
     pub fn resized(&self, b: XY) -> Option<Self> {
         let resized = Self { b, ..self.clone() };
         resized.valid().then_some(resized)
@@ -312,7 +327,7 @@ impl Wall {
         (self.length() * 1000.).round() as i32
     }
     /// Signed distance along the wall axis in grid units.
-    fn station(&self, p: [f32; 2]) -> f32 {
+    pub(crate) fn station(&self, p: [f32; 2]) -> f32 {
         let [x, y] = self.unit();
         (p[0] - self.a[0] as f32) * x + (p[1] - self.a[1] as f32) * y
     }

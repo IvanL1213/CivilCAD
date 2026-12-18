@@ -6,6 +6,7 @@ use crate::model::{Editor, Opening, Project, Wall, XY};
 use std::path::PathBuf;
 use std::{cell::Cell, rc::Rc};
 
+mod align;
 mod footings;
 mod preselection;
 mod section_box;
@@ -57,6 +58,7 @@ enum Tool {
     Move,
     Copy,
     Resize,
+    Align(Option<align::Line>),
     Trim(bool),
     Split,
     Join,
@@ -634,6 +636,9 @@ impl Viewport {
         };
     }
     pub fn cancel(&mut self) {
+        if matches!(self.tool, Tool::Align(_)) {
+            self.message.clear();
+        }
         self.named_view = None;
         self.section_box = None;
         self.visibility = Default::default();
@@ -774,6 +779,7 @@ impl Viewport {
     fn click(&mut self, at: Point) {
         let end = self.snap(at);
         match self.tool {
+            Tool::Align(reference) => self.align_click(at, reference),
             Tool::PadBatch { grids } => self.toggle_pad_target(at, grids),
             Tool::PadTransform { copy } => self.commit_pad_transform(end, copy),
             Tool::Footing => self.place_pads(vec![end]),
@@ -1114,6 +1120,11 @@ impl Viewport {
             return;
         }
         match key {
+            "a" => {
+                self.cancel();
+                self.tool = Tool::Align(None);
+                self.message.clear();
+            }
             "b" => {
                 self.cancel();
                 self.tool = Tool::Beam(None);
@@ -1476,6 +1487,7 @@ impl Viewport {
                         | Tool::Rooms
                         | Tool::Offset { .. }
                         | Tool::Length
+                        | Tool::Align(_)
                         | Tool::Trim(_)
                         | Tool::Split
                         | Tool::Join
@@ -1557,7 +1569,10 @@ impl Viewport {
             None
         };
         let column_preview = cursor.and_then(|at| self.candidate_column(self.snap(at)));
-        let hint = if let Some(c) = &hover {
+        let alignment = self.align_preview(cursor);
+        let hint = if let Some(a) = &alignment {
+            a.hint.clone()
+        } else if let Some(c) = &hover {
             c.hint(&self.editor.plan.project, self.orientation.is_bottom())
         } else if building.is_some() && self.orientation.is_bottom() {
             "Bottom view   ·   Click to select   ·   Drag to pan".into()
@@ -1957,6 +1972,9 @@ impl Viewport {
                 let a = section.cut.coordinate;
                 let anchor = screen([a, a]);
                 section.cut.paint_marker(window, area, anchor, section.id);
+            }
+            if let Some(a) = alignment {
+                a.paint(window, area, camera);
             }
             if let Some((p, valid)) = split_mark {
                 let center = screen(p);

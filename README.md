@@ -24,7 +24,7 @@ CivilCAD uses [Rune](https://github.com/anomalyco/rune) for the desktop window, 
 | --- | --- |
 | Draw | Walls, wall type presets, hosted doors and windows |
 | Structure | Columns, beams, footings, automatic framing and column schedule |
-| Modify | Move, copy, resize, offset, set length, trim, split, join and delete |
+| Modify | Align, move, copy, resize, offset, set length, trim, split, join and delete |
 | Materials | Core materials, finish layers and level takeoffs |
 | Annotate | Measure, aligned dimensions and reference axes |
 | Levels | Floors, underlays, elevation, wall constraints and quantities |
@@ -161,6 +161,14 @@ Try `examples/compound-walls.json`. Select a partition and open **Materials** to
 Open `examples/grids.json` or press **G** in a plan. Click to place numbered vertical axes. Press **R** or choose **Horizontal** to place lettered axes. Escape ends placement. Choose a grid from **Annotate → Edit annotation**. Choose **Move** and click a new position, or **Remove** to delete an axis. Undo and redo apply to grid changes.
 
 Reference grids appear on every floor plan and A3 plan sheet. While drawing, points snap to nearby axes or their intersections. Nearby wall endpoints take priority. Grid positions are shared by all levels. Moving a grid leaves existing walls and dimensions in place. Check labels for overlap on closely spaced axes.
+
+## Align elements in plan
+
+Choose **Modify → Align** or press **A**. Click a grid, wall centreline or beam axis. Hover over a target to preview its new outline and displacement, then click to apply. Pick more targets against the same reference, press **A** for a new reference, or finish with **Esc**. Undo reverses one target at a time.
+
+- Parallel walls move with their openings. For a crossing wall, click near the end to trim. If the reference is beyond the wall, the nearer end extends. Doors and windows keep their world positions to the nearest millimetre when resizing.
+- A column moves with its linked footing. Moving a parallel beam moves both supporting columns, their linked footings and connected framing. Click a freestanding footing to move it independently.
+- Lines extend beyond their visible ends. Align rejects off-grid intersections, overlapping parallel walls, blocked supports, cuts through hosted openings and collapsed dimensions. Check junctions after moving walls. The alignment is a single edit with no persistent lock.
 
 ## Measure and annotate a plan
 
