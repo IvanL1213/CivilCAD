@@ -221,6 +221,45 @@ pub fn label_bounds([a, b]: [Point; 2], offset: f32, length: f64) -> Option<Boun
 }
 
 impl Project {
+    /// A single unambiguous continuation through the moving endpoint.
+    /// Reject midpoints off the lattice before rounding the displayed mm.
+    pub fn equal_gap(
+        &self,
+        level: usize,
+        dim: Dimension,
+        moving: usize,
+    ) -> Option<(Dimension, u32)> {
+        let l = &self.levels[level];
+        let shared = dim.anchors[moving];
+        let first = dim.anchors[1 - moving];
+        let a = first.resolve(&l.walls)?;
+        let b = shared.resolve(&l.walls)?;
+        let delta = |x: XY, y: XY| [0, 1].map(|k| i64::from(y[k] - x[k]));
+        let [dx, dy] = delta(a, b);
+        let mut candidates = l.dimensions.iter().filter_map(|&other| {
+            if other.id == dim.id {
+                return None;
+            }
+            let i = other.anchors.iter().position(|&x| x == shared)?;
+            let last = other.anchors[1 - i];
+            let c = last.resolve(&l.walls)?;
+            let [u, v] = delta(b, c);
+            (dx * v == dy * u && dx * u + dy * v > 0).then_some((other, last, c))
+        });
+        let (other, last, c) = candidates.next()?;
+        if candidates.next().is_some()
+            || other.locked_squared.is_some()
+            || last.host() == shared.host()
+            || (0..2).any(|k| (a[k] + c[k]) % 2 != 0)
+        {
+            return None;
+        }
+        let mm = (f64::from(c[0] - a[0]).hypot(f64::from(c[1] - a[1])) * 50.).round() as u32;
+        let walls = self.spacing_preview(level, dim, moving, mm).ok()?;
+        (last.resolve(&walls) == Some(c) && dim.squared(&walls) == other.squared(&walls))
+            .then_some((other, mm))
+    }
+
     /// Move one host along the measured bearing. The other reference is fixed,
     /// even if it is also reachable through a chain of locked dimensions.
     pub fn spacing_preview(
