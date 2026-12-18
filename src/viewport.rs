@@ -52,8 +52,12 @@ enum Tool {
     Column(Placement),
     Beam(Option<u64>),
     Footing,
-    PadTransform { copy: bool },
-    PadBatch { grids: bool },
+    PadTransform {
+        copy: bool,
+    },
+    PadBatch {
+        grids: bool,
+    },
     Select,
     Wall,
     Move,
@@ -64,8 +68,19 @@ enum Tool {
     Split,
     Join,
     Length,
-    Spacing { dim: Dimension, moving: usize },
-    Offset { right: bool, openings: bool },
+    Spacing {
+        dim: Dimension,
+        moving: usize,
+    },
+    Equalize {
+        dim: Dimension,
+        moving: usize,
+        mm: u32,
+    },
+    Offset {
+        right: bool,
+        openings: bool,
+    },
     Place(Opening),
     Preview,
     Section(Direction),
@@ -74,7 +89,9 @@ enum Tool {
     ColumnSchedule,
     Review,
     Measure,
-    Chain { placing: bool },
+    Chain {
+        placing: bool,
+    },
     Grid(bool, Option<Grid>),
 }
 #[derive(Clone, Copy)]
@@ -1006,8 +1023,36 @@ impl Viewport {
             openings,
         )
     }
+    fn apply_equal_gaps(&mut self, lock: bool) {
+        let Tool::Equalize { dim, .. } = self.tool else {
+            return;
+        };
+        let plan = &self.editor.plan;
+        let Some(preview) = plan.project.equal_gaps(plan.level, dim) else {
+            return;
+        };
+        self.editor.edit(|p| {
+            let l = &mut p.project.levels[p.level];
+            l.walls = preview.walls;
+            if lock {
+                for d in &mut l.dimensions {
+                    if preview.ids.contains(&d.id) {
+                        d.locked_squared = d.squared(&l.walls);
+                    }
+                }
+            }
+        });
+        self.tool = Tool::Select;
+    }
     fn typed_walls(&self) -> Result<Vec<Wall>, String> {
         let p = &self.editor.plan;
+        if let Tool::Equalize { dim, .. } = self.tool {
+            return p
+                .project
+                .equal_gaps(p.level, dim)
+                .map(|preview| preview.walls)
+                .ok_or_else(|| "Cannot equalize this chain".into());
+        }
         let mm = self
             .distance_input
             .parse::<u32>()
@@ -1032,6 +1077,17 @@ impl Viewport {
         }
     }
     fn key_down(&mut self, key: &str) {
+        if let Tool::Equalize { dim, moving, .. } = self.tool {
+            match key {
+                "enter" | "return" => self.apply_equal_gaps(false),
+                "backspace" => {
+                    self.tool = Tool::Spacing { dim, moving };
+                }
+                "escape" => self.cancel(),
+                _ => {}
+            }
+            return;
+        }
         if !matches!(
             self.tool,
             Tool::Length | Tool::Spacing { .. } | Tool::Offset { .. }
@@ -1142,7 +1198,7 @@ impl Viewport {
         }
         if matches!(
             self.tool,
-            Tool::Length | Tool::Spacing { .. } | Tool::Offset { .. }
+            Tool::Length | Tool::Spacing { .. } | Tool::Equalize { .. } | Tool::Offset { .. }
         ) {
             self.tool = Tool::Select;
         }
@@ -1460,10 +1516,17 @@ impl Viewport {
             self.candidate_3d(g, cursor?, 0)
         });
         let level = self.editor.plan.level;
-        let typed =
-            matches!(self.tool, Tool::Length | Tool::Spacing { .. }).then(|| self.typed_walls());
+        let typed = matches!(
+            self.tool,
+            Tool::Length | Tool::Spacing { .. } | Tool::Equalize { .. }
+        )
+        .then(|| self.typed_walls());
         let length_hint = typed.as_ref().map(|result| {
-            let value = if self.distance_input.is_empty() {
+            let equal_mm;
+            let value = if let Tool::Equalize { mm, .. } = self.tool {
+                equal_mm = mm.to_string();
+                &equal_mm
+            } else if self.distance_input.is_empty() {
                 "…"
             } else {
                 &self.distance_input
@@ -1484,7 +1547,9 @@ impl Viewport {
                 }
                 Err(error) => error.clone(),
             };
-            let name = if matches!(self.tool, Tool::Spacing { .. }) {
+            let name = if matches!(self.tool, Tool::Equalize { .. }) {
+                "Equal gaps"
+            } else if matches!(self.tool, Tool::Spacing { .. }) {
                 "Spacing"
             } else {
                 "Length"
@@ -1502,6 +1567,13 @@ impl Viewport {
         let mut walls = typed
             .and_then(Result::ok)
             .unwrap_or_else(|| self.editor.walls().to_vec());
+        let changed = matches!(self.tool, Tool::Equalize { .. }).then(|| {
+            walls
+                .iter()
+                .zip(self.editor.walls())
+                .map(|(w, old)| w != old)
+                .collect::<Vec<_>>()
+        });
         let selected = self.editor.plan.selected;
         let target = cursor.and_then(|at| self.target_candidate(at));
         let target_state = target
@@ -1612,6 +1684,7 @@ impl Viewport {
                         | Tool::Rooms
                         | Tool::Offset { .. }
                         | Tool::Length
+                        | Tool::Equalize { .. }
                         | Tool::Spacing { .. }
                         | Tool::Align(_)
                         | Tool::Trim(_)
@@ -2125,18 +2198,21 @@ impl Viewport {
                 }
             };
             for (i, w) in walls.iter().enumerate() {
+                let active = changed
+                    .as_ref()
+                    .map_or(selected == Some(i), |flags| flags[i]);
                 draw(
                     w,
                     if target_state == Some((i, true)) {
                         0xffffff
                     } else if target_state == Some((i, false)) {
                         0x575757
-                    } else if selected == Some(i) {
+                    } else if active {
                         0xffffff
                     } else {
                         0xb7b7b7
                     },
-                    selected == Some(i),
+                    active,
                 );
             }
             if let Some(w) = preview {
