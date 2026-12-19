@@ -3,7 +3,7 @@
 mod equality;
 use crate::drawing::*;
 use crate::model::{Level, Project, Wall, XY};
-pub use equality::Equality;
+pub use equality::{Equality, Witness};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
@@ -238,6 +238,7 @@ pub fn paint(
     length: f64,
     live: bool,
     label: DimensionLabel,
+    witnesses: [Witness; 2],
 ) {
     let [a, b] = ends;
     let dx = b.x - a.x;
@@ -252,18 +253,21 @@ pub fn paint(
     let v = b + shift;
     let color = rgb(if live { 0xacacac } else { 0xb3b3b3 });
     let tick = (normal + point(dx / span, dy / span)) * 3.;
-    let mut lines = rune::shape::Path::new();
-    for (start, end) in [
-        (a, u),
-        (b, v),
-        (u, v),
-        (u - tick, u + tick),
-        (v - tick, v + tick),
-    ] {
+    let mut lines = rune::shape::Path::new()
+        .move_to(u.to_array())
+        .line_to(v.to_array());
+    for ((base, p), style) in [(a, u), (b, v)].into_iter().zip(witnesses) {
+        let (start, end) = match style {
+            Witness::Line => (base, p),
+            Witness::Tick => (p - normal * 4., p + normal * 4.),
+            Witness::Hidden => continue,
+        };
         if start != end {
-            lines = lines.move_to((start).to_array());
-            lines = lines.line_to((end).to_array());
+            lines = lines.move_to(start.to_array()).line_to(end.to_array());
         }
+        lines = lines
+            .move_to((p - tick).to_array())
+            .line_to((p + tick).to_array());
     }
     window.path(lines, Some(1.25), color);
     let bounds = label_bounds(ends, offset, length, label).unwrap();

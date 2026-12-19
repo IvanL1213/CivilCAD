@@ -1053,6 +1053,7 @@ impl Viewport {
                 let mut group = crate::dimensions::Equality {
                     spans: preview.ids,
                     display: Default::default(),
+                    witnesses: Default::default(),
                     anchor: 0,
                 };
                 if let Some(refs) = group.references(l) {
@@ -2260,6 +2261,7 @@ impl Viewport {
                     length,
                     true,
                     crate::dimensions::DimensionLabel::Value,
+                    Default::default(),
                 );
             }
             self.paint_pads(window, camera.origin(area), camera.scale, cursor);
@@ -2274,6 +2276,7 @@ impl Viewport {
                         dim.length(&walls).unwrap(),
                         dim.id == 0,
                         self.editor.plan.project.levels[level].dimension_label(dim.id),
+                        self.editor.plan.project.levels[level].witnesses(dim),
                     );
                 }
             }

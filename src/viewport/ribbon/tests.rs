@@ -2539,3 +2539,58 @@ fn export_equality_labels_match_plan_and_keep_numeric_schedule() {
     assert_eq!(l.dimension_label(6).text(4.), "EQ");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn export_equality_witnesses_follow_shared_endpoints_and_survive_reopen() {
+    use crate::dimensions::Witness::{Hidden, Line, Tick};
+    let mut rt = workspace("examples/equality.json");
+    let dir = std::env::temp_dir().join(format!("cc-witness-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    rt.state.downloads = Some(dir.clone());
+    let d = &mut rt.state.editor.plan.project.levels[0].dimensions[1];
+    d.anchors.reverse();
+    d.offset = -d.offset;
+    press(&mut rt, "tab-Annotate");
+    pick(&mut rt, "annotation-picker", 1);
+    for (i, style) in [Line, Tick, Hidden].into_iter().enumerate() {
+        pick(&mut rt, "eq-witnesses", i);
+        let project = &rt.state.editor.plan.project;
+        let l = &project.levels[0];
+        let marks = l
+            .dimensions
+            .iter()
+            .map(|d| l.witnesses(*d))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            marks,
+            [
+                [Line, style],
+                [style, Hidden],
+                [Hidden, style],
+                [Hidden, Line]
+            ]
+        );
+        assert!(project.valid());
+        let file = dir.join("row.json");
+        project.save(&file).unwrap();
+        assert_eq!(&crate::model::Project::load(&file).unwrap(), project);
+        let path = rt.state.export("plans.pdf").unwrap();
+        if let Some(target) = std::env::var_os("CIVILCAD_PDF_TEST_DIR") {
+            std::fs::copy(
+                path,
+                std::path::Path::new(&target).join(format!("witness-{i}.pdf")),
+            )
+            .unwrap();
+        }
+    }
+    rt.state.editor.history(false);
+    let l = &rt.state.editor.plan.project.levels[0];
+    assert_eq!(l.equalities[0].witnesses, Tick);
+    let mut separate = l.dimensions[1];
+    separate.offset -= 5;
+    assert_eq!(l.witnesses(separate), [Tick, Tick]);
+    rt.state.edit_dimension(6, "Release EQ");
+    let l = &rt.state.editor.plan.project.levels[0];
+    assert!(l.dimensions.iter().all(|d| l.witnesses(*d) == [Line, Line]));
+    std::fs::remove_dir_all(dir).unwrap();
+}

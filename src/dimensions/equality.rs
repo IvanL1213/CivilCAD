@@ -9,8 +9,51 @@ pub struct Equality {
     pub anchor: usize,
     #[serde(default)]
     pub display: DimensionLabel,
+    #[serde(default)]
+    pub witnesses: Witness,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Witness {
+    #[default]
+    Line,
+    Tick,
+    Hidden,
+}
+impl Level {
+    /// Only shared references are interior. Match the actual anchor even
+    /// when a span was drawn in reverse or the chain was picked out of order.
+    pub fn witnesses(&self, d: Dimension) -> [Witness; 2] {
+        let mut result = [Witness::Line; 2];
+        let Some(group) = self.equality(d.id) else {
+            return result;
+        };
+        for pair in group.spans.windows(2).filter(|pair| pair.contains(&d.id)) {
+            let previous = pair[1] == d.id;
+            let neighbour = pair[usize::from(!previous)];
+            if let Some(other) = self.dimensions.iter().find(|o| o.id == neighbour) {
+                for (i, anchor) in d.anchors.iter().enumerate() {
+                    if other.anchors.contains(anchor) {
+                        // Paint a coincident join just once. Offset dimensions
+                        // still need their own marks on each dimension line.
+                        let same_direction = other.anchors[1 - i] == *anchor;
+                        let aligned = if same_direction {
+                            other.offset == d.offset
+                        } else {
+                            other.offset == -d.offset
+                        };
+                        result[i] = if previous && aligned {
+                            Witness::Hidden
+                        } else {
+                            group.witnesses
+                        };
+                    }
+                }
+            }
+        }
+        result
+    }
+}
 const CONFLICT: &str = "EQ needs equal grid steps · Check the anchor or release EQ";
 
 impl Equality {

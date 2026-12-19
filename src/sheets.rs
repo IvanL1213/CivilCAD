@@ -101,9 +101,19 @@ impl Drawing {
             let (u, n) = axes(a, b);
             let aa = plus(a, n, dim.offset as f64 / 10.);
             let bb = plus(b, n, dim.offset as f64 / 10.);
-            d.paths.push((vec![a, aa, bb, b], 0., ACCENT));
+            d.paths.push((vec![aa, bb], 0., ACCENT));
             let tick = plus(u, n, 1.);
-            for p in [aa, bb] {
+            for ((base, p), style) in [(a, aa), (b, bb)].into_iter().zip(floor.witnesses(*dim)) {
+                use crate::dimensions::Witness;
+                let ends = match style {
+                    Witness::Line => [base, p],
+                    Witness::Tick => [plus(p, n, -0.12), plus(p, n, 0.12)],
+                    Witness::Hidden => continue,
+                };
+                if ends[0] != ends[1] {
+                    d.paths.push((ends.to_vec(), 0., ACCENT));
+                }
+
                 d.paths
                     .push((vec![plus(p, tick, -0.09), plus(p, tick, 0.09)], 0., ACCENT));
             }
