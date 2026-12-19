@@ -148,6 +148,7 @@ pub struct Viewport {
     beam_cutbacks: [i32; 2],
     pad_size: [u16; 3],
     pad_targets: Vec<bool>,
+    chain_walls: bool,
     drawing_type: Option<usize>,
     schedule: crate::schedule::Options,
 
@@ -207,6 +208,7 @@ impl Viewport {
             beam_cutbacks: [127; 2],
             pad_size: [1500, 1500, 450],
             pad_targets: vec![],
+            chain_walls: true,
             drawing_type: None,
             schedule: Default::default(),
 
@@ -1007,7 +1009,7 @@ impl Viewport {
                         }
                     });
                     if tool == Tool::Wall {
-                        self.start = Some(w.b)
+                        self.start = self.chain_walls.then_some(w.b)
                     } else {
                         self.tool = Tool::Select
                     }

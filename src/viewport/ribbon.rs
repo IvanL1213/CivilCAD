@@ -437,15 +437,31 @@ fn tools(v: &Viewport) -> El {
                     ),
                 ));
             }
+            if v.tool == Tool::Wall {
+                let options = line()
+                    .gap(5.)
+                    .child(
+                        button("Chain", v.chain_walls, true)
+                            .key("wall-chain")
+                            .help("Continue drawing from each new wall endpoint")
+                            .on_press(|s: &mut Viewport| s.chain_walls = !s.chain_walls),
+                    )
+                    .child(
+                        button("New start", false, v.start.is_some())
+                            .key("wall-restart")
+                            .help("Discard the pending segment and pick another start point")
+                            .on_press(|s: &mut Viewport| s.start = None),
+                    );
+                r = r.child(group("Wall placement", options).key("wall-placement"));
+            }
             if v.editor.plan.selected.is_none()
                 && v.tool == Tool::Select
                 && !v.editor.walls().is_empty()
             {
-                r = r.child(caption(
-                    "  Select a wall to place a door or window",
-                    13.,
-                    MUTED,
-                ))
+                r = r.child(
+                    caption("  Select a wall to place a door or window", 13., MUTED)
+                        .key("opening-selection-hint"),
+                )
             }
             r
         }
