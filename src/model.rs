@@ -95,6 +95,13 @@ fn grid_steps([x, y]: [i64; 2]) -> i64 {
 }
 
 impl Wall {
+    pub fn midpoint(&self) -> Option<XY> {
+        let sum = [0, 1].map(|i| i64::from(self.a[i]) + i64::from(self.b[i]));
+        sum.iter()
+            .all(|v| v % 2 == 0)
+            .then(|| sum.map(|v| (v / 2) as i32))
+    }
+
     pub(crate) fn grid_vector(&self, mm: u32) -> Result<XY, String> {
         if mm == 0 || mm > 28_284_272 {
             return Err("Distance outside model limits".into());
@@ -526,6 +533,9 @@ impl Level {
         if x * v != y * u || x * u + y * v >= 0 {
             return Err("Choose adjacent walls on one straight line");
         }
+        if self.references_midpoint(a.id) || self.references_midpoint(b.id) {
+            return Err("Detach midpoint dimensions before joining");
+        }
         if a.wall_type != b.wall_type {
             return Err("Match wall types first");
         }
@@ -576,6 +586,11 @@ impl Level {
         Ok(joined)
     }
 
+    pub fn references_midpoint(&self, id: u64) -> bool {
+        self.dimensions
+            .iter()
+            .any(|d| d.anchors.contains(&Anchor::Midpoint { wall: id }))
+    }
     pub fn collapses_dimension(&self, walls: &[Wall]) -> bool {
         self.dimensions.iter().any(|d| {
             d.points(walls).is_some_and(|[a, b]| a == b)
@@ -635,6 +650,13 @@ impl Level {
             if !w.valid() {
                 return Err(format!("Opening no longer fits wall #{}", w.id));
             }
+        }
+        if self
+            .dimensions
+            .iter()
+            .any(|d| d.has_midpoint() && d.points(&walls).is_none())
+        {
+            return Err("Midpoint dimension needs whole-mm points".into());
         }
         if self.collapses_dimension(&walls) {
             return Err("Would collapse an existing dimension".into());
@@ -702,10 +724,11 @@ pub struct Project {
     next_id: u64,
     pub levels: Vec<Level>,
 }
+const PROJECT_VERSION: u8 = 26;
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 25,
+            version: PROJECT_VERSION,
             materials: vec![],
             wall_types: vec![],
             grids: vec![],
@@ -1175,13 +1198,13 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3..=25 => serde_json::from_slice(bytes)?,
+            3..=PROJECT_VERSION => serde_json::from_slice(bytes)?,
             _ => return Err(invalid()),
         };
         if (2..=24).contains(&version) {
             project.upgrade_coordinates().ok_or_else(invalid)?;
         }
-        project.version = 25;
+        project.version = PROJECT_VERSION;
         if !project.valid() {
             return Err(invalid());
         }
@@ -1249,7 +1272,8 @@ impl Project {
                         unique(d.id)
                             && d.offset.unsigned_abs() <= 30_000_000
                             && d.anchors[0] != d.anchors[1]
-                            && d.points(&l.walls).is_some()
+                            && d.points(&l.walls)
+                                .is_some_and(|[a, b]| !d.has_midpoint() || a != b)
                             && d.lock_valid(&l.walls)
                     })
             })
@@ -1403,6 +1427,9 @@ impl Plan {
             return;
         };
         let level = &mut self.project.levels[self.level];
+        if level.references_midpoint(level.walls[index].id) {
+            return;
+        }
         let Ok([first, mut second]) = level.walls[index].split_parts(point) else {
             return;
         };
@@ -1461,7 +1488,7 @@ impl Plan {
             for mut dim in self.project.levels[source].dimensions.clone() {
                 ids.insert(dim.id, self.project.next_id);
                 for anchor in &mut dim.anchors {
-                    if let Anchor::Endpoint { wall, .. } = anchor {
+                    if let Anchor::Endpoint { wall, .. } | Anchor::Midpoint { wall } = anchor {
                         *wall = hosts[wall];
                     }
                 }
@@ -1496,7 +1523,7 @@ impl Plan {
 #[derive(Default)]
 pub struct Editor {
     pub lock_conflict: bool,
-    pub dimension_conflict: bool,
+    pub dimension_error: Option<&'static str>,
     pub plan: Plan,
     undo: Vec<Plan>,
     redo: Vec<Plan>,
@@ -1513,9 +1540,9 @@ impl Editor {
         }
         change(&mut next);
         next.project.prune_locks();
-        self.dimension_conflict = next.project.resolve_dimensions(&self.plan.project).is_err();
+        self.dimension_error = next.project.resolve_dimensions(&self.plan.project).err();
         self.lock_conflict = !next.project.valid_locks();
-        if self.lock_conflict || self.dimension_conflict {
+        if self.lock_conflict || self.dimension_error.is_some() {
             return;
         }
         if next.project.views.len() != self.plan.project.views.len()
@@ -1551,7 +1578,7 @@ impl Editor {
     /// Returns whether the geometry or active level needs reframing.
     pub fn history(&mut self, redo: bool) -> bool {
         self.lock_conflict = false;
-        self.dimension_conflict = false;
+        self.dimension_error = None;
         let (src, dst) = if redo {
             (&mut self.redo, &mut self.undo)
         } else {
@@ -1580,7 +1607,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 25);
+        assert_eq!(p.version, PROJECT_VERSION);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -1707,7 +1734,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 25);
+        assert_eq!(p.version, PROJECT_VERSION);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -2038,7 +2065,7 @@ fn diagonal_walls_preserve_station_and_dimensions() {
 #[test]
 fn slab_follows_boundaries_and_level_copy() {
     let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
-    assert_eq!(project.version, 25);
+    assert_eq!(project.version, PROJECT_VERSION);
     assert!(
         project
             .slab_schedule()
@@ -2844,5 +2871,64 @@ mod precision_tests {
         let a = Wall::between([-10_000_000, 0], [10_000_000, 0]).unwrap();
         let b = Wall::between([9_999_123, -10_000_000], [9_999_123, 10_000_000]).unwrap();
         assert_eq!(a.trim_to(&b, false).unwrap().b, [9_999_123, 0]);
+    }
+}
+
+#[cfg(test)]
+mod midpoint_tests {
+    use super::*;
+    fn sample() -> Project {
+        Project::decode(include_bytes!("../examples/midpoints.json")).unwrap()
+    }
+    #[test]
+    fn locked_midpoints_follow_moves_copy_and_delete() {
+        let mut e = Editor::default();
+        e.plan.project = sample();
+        e.plan.project.levels[0].dimensions[0].locked_squared = Some(16_000_000);
+        e.edit(|p| {
+            let w = &mut p.project.levels[0].walls[0];
+            *w = w.relocated([-1765, -2987]).unwrap();
+        });
+        assert_eq!(e.walls()[1].a, [2235, -2987]);
+        let saved = serde_json::to_vec(&e.plan.project).unwrap();
+        assert_eq!(Project::decode(&saved).unwrap(), e.plan.project);
+        assert!(
+            crate::dimensions::schedule(&e.plan.project)
+                .contains("Wall 1 midpoint,Wall 2 midpoint,-1.765,0.013,2.235,0.013,4.000")
+        );
+        e.edit(|p| p.add_level(true));
+        let copy = &e.plan.project.levels[1];
+        assert_eq!(
+            copy.dimensions[0].anchors.map(Anchor::host),
+            [Some(copy.walls[0].id), Some(copy.walls[1].id)]
+        );
+        e.edit(|p| p.project.levels[1].delete_wall(0));
+        assert!(e.plan.project.levels[1].dimensions.is_empty());
+        assert_eq!(e.plan.project.levels[0].dimensions.len(), 2);
+        e.history(false);
+        assert!(e.plan.project.valid());
+    }
+    #[test]
+    fn midpoint_host_cannot_silently_change_or_disappear() {
+        let mut e = Editor::default();
+        e.plan.project = sample();
+        e.edit(|p| p.project.levels[0].walls[0].b[1] += 1);
+        assert!(e.dimension_error.is_some());
+        assert_eq!(e.plan.project, sample());
+        e.plan.selected = Some(0);
+        e.edit(|p| p.split_selected([-2000, 0]));
+        assert_eq!(e.plan.project, sample());
+        e.plan
+            .project
+            .append_wall(0, Wall::between([-2000, 3000], [-2000, 6000]).unwrap());
+        assert!(
+            e.plan
+                .project
+                .join_preview(0, 0, 2)
+                .unwrap_err()
+                .contains("midpoint")
+        );
+        e.plan.project.levels[0].walls[0].b[1] += 1;
+        assert!(Project::decode(&serde_json::to_vec(&e.plan.project).unwrap()).is_err());
     }
 }

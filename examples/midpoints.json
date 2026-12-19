@@ -1,0 +1,74 @@
+{
+  "version": 26,
+  "next_id": 5,
+  "levels": [
+    {
+      "elevation_mm": 0,
+      "walls": [
+        {
+          "id": 1,
+          "a": [
+            -2000,
+            -3000
+          ],
+          "b": [
+            -2000,
+            3000
+          ],
+          "height": 3000,
+          "width": 200,
+          "inserts": []
+        },
+        {
+          "id": 2,
+          "a": [
+            2000,
+            -3000
+          ],
+          "b": [
+            2000,
+            3000
+          ],
+          "height": 3000,
+          "width": 200,
+          "inserts": []
+        }
+      ],
+      "dimensions": [
+        {
+          "id": 3,
+          "anchors": [
+            {
+              "Midpoint": {
+                "wall": 1
+              }
+            },
+            {
+              "Midpoint": {
+                "wall": 2
+              }
+            }
+          ],
+          "offset": 1000
+        },
+        {
+          "id": 4,
+          "anchors": [
+            {
+              "Endpoint": {
+                "wall": 1,
+                "end": false
+              }
+            },
+            {
+              "Midpoint": {
+                "wall": 1
+              }
+            }
+          ],
+          "offset": 1000
+        }
+      ]
+    }
+  ]
+}

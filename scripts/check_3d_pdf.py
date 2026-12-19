@@ -101,6 +101,10 @@ if __name__ == "__main__":
             check(path, ["FLOOR PLAN"], [101])
             labels = subprocess.check_output(["pdftotext", path, "-"], text=True)
             assert labels.count("EQ") == marker and labels.count("4.000 m") == number, labels
+        midpoint = root / "midpoints.pdf"
+        check(midpoint, ["FLOOR PLAN"], [101])
+        values = subprocess.check_output(["pdftotext", midpoint, "-"], text=True)
+        assert "3.179 m" in values and "4.004 m" in values, values
         formula = root / "formula.pdf"
         check(formula, ["FLOOR PLAN"], [101])
         text = subprocess.check_output(["pdftotext", formula, "-"], text=True)

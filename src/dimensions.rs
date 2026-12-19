@@ -1,4 +1,4 @@
-//! Aligned dimensions reference wall endpoints or fixed grid points.
+//! Aligned dimensions reference wall endpoints, midpoints or fixed grid points.
 //! Values are derived from current geometry and never stored as display text.
 mod equality;
 use crate::drawing::*;
@@ -10,6 +10,7 @@ use std::fmt::Write;
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Anchor {
     Fixed(XY),
+    Midpoint { wall: u64 },
     Endpoint { wall: u64, end: bool },
 }
 impl Anchor {
@@ -28,6 +29,7 @@ impl Anchor {
                 .iter()
                 .all(|v| v.unsigned_abs() <= 10_000_000)
                 .then_some(p),
+            Self::Midpoint { wall } => walls.iter().find(|w| w.id == wall)?.midpoint(),
             Self::Endpoint { wall, end } => walls
                 .iter()
                 .find(|w| w.id == wall)
@@ -37,12 +39,13 @@ impl Anchor {
     pub fn host(self) -> Option<u64> {
         match self {
             Self::Fixed(_) => None,
-            Self::Endpoint { wall, .. } => Some(wall),
+            Self::Endpoint { wall, .. } | Self::Midpoint { wall } => Some(wall),
         }
     }
     pub fn label(self) -> String {
         match self {
             Self::Fixed(_) => "Grid".into(),
+            Self::Midpoint { wall } => format!("Wall {wall} midpoint"),
             Self::Endpoint { wall, end } => {
                 format!("Wall {wall} {}", if end { "end" } else { "start" })
             }
@@ -73,7 +76,18 @@ impl Dimension {
         self.locked_squared
             .is_none_or(|n| self.lockable(walls) && self.squared(walls) == Some(n))
     }
+    pub fn has_midpoint(&self) -> bool {
+        self.anchors
+            .iter()
+            .any(|a| matches!(a, Anchor::Midpoint { .. }))
+    }
+    pub fn half_wall(&self) -> bool {
+        self.has_midpoint() && self.anchors[0].host() == self.anchors[1].host()
+    }
     pub fn wall_index(&self, walls: &[Wall]) -> Option<usize> {
+        if self.has_midpoint() {
+            return None;
+        }
         let id = self.anchors[0].host()?;
         if self.anchors[1].host() != Some(id) {
             return None;
@@ -111,6 +125,30 @@ impl Dimension {
             offset: 0,
             locked_squared: None,
         })
+    }
+    pub fn measured(walls: &[Wall], points: [XY; 2], midpoints: [Option<u64>; 2]) -> Option<Self> {
+        let mut d = Self::between(walls, points[0], points[1])?;
+        for (i, id) in midpoints.into_iter().enumerate() {
+            if let Some(wall) = id {
+                let anchor = Anchor::Midpoint { wall };
+                // Underlays are read-only and cannot host references on this level.
+                if anchor.resolve(walls) == Some(points[i]) {
+                    d.anchors[i] = anchor;
+                    let other = points[1 - i];
+                    if midpoints[1 - i].is_none()
+                        && let Some(w) = walls
+                            .iter()
+                            .find(|w| w.id == wall && (other == w.a || other == w.b))
+                    {
+                        d.anchors[1 - i] = Anchor::Endpoint {
+                            wall,
+                            end: other == w.b,
+                        };
+                    }
+                }
+            }
+        }
+        Some(d)
     }
     pub fn points(&self, walls: &[Wall]) -> Option<[XY; 2]> {
         Some([
@@ -334,7 +372,7 @@ impl Project {
     /// insufficient: a perpendicular branch belongs to another dimension line.
     pub fn equal_gaps(&self, level: usize, dim: Dimension) -> Option<EqualGaps> {
         let l = &self.levels[level];
-        if !l.dimensions.contains(&dim) || dim.locked_squared.is_some() {
+        if !l.dimensions.contains(&dim) || dim.locked_squared.is_some() || dim.half_wall() {
             return None;
         }
         let [a, b] = dim.points(&l.walls)?;
@@ -489,6 +527,13 @@ impl Project {
     /// Resolve on the pending transaction. Never mutate the original project.
     pub fn resolve_dimensions(&mut self, before: &Project) -> Result<(), &'static str> {
         for level in &mut self.levels {
+            if level
+                .dimensions
+                .iter()
+                .any(|d| d.has_midpoint() && d.points(&level.walls).is_none_or(|[a, b]| a == b))
+            {
+                return Err("Midpoint dimension needs distinct whole-mm points");
+            }
             level.prune_equalities();
             let Some(id) = level
                 .dimensions
@@ -724,7 +769,7 @@ mod lock_tests {
         e.edit(|p| p.project.levels[0].walls[0].a = [4000, 3000]);
         assert_eq!(e.walls()[0].a, [4000, 3000]);
         e.edit(|p| p.project.levels[0].walls[0].a = [4100, 3000]);
-        assert!(e.dimension_conflict);
+        assert!(e.dimension_error.is_some());
         assert_eq!(e.walls()[0].a, [4000, 3000]);
         e.history(false);
         assert_eq!(e.walls()[0].a, [3000, 4000]);
@@ -764,5 +809,21 @@ mod lock_tests {
         let walls = p.spacing_preview(0, d, 0, 6000).unwrap();
         assert_eq!(walls[0].a, [3600, 4800]);
         assert_eq!(walls[0].b, [3600, 7800]);
+    }
+}
+
+#[test]
+fn midpoint_prefers_matching_wall_at_shared_corner_and_ignores_underlay_hosts() {
+    let mut p = Project::default();
+    p.append_wall(0, Wall::between([0, 0], [0, 2000]).unwrap());
+    p.append_wall(0, Wall::between([0, 0], [4000, 0]).unwrap());
+    let walls = &p.levels[0].walls;
+    let points = [[0, 0], [2000, 0]];
+    let d = Dimension::measured(walls, points, [None, Some(2)]).unwrap();
+    assert!(d.half_wall());
+    assert_eq!(d.anchors.map(Anchor::host), [Some(2), Some(2)]);
+    for other in [Some(3), None] {
+        let d = Dimension::measured(walls, points, [None, other]).unwrap();
+        assert_eq!(d.anchors[1], Anchor::Fixed([2000, 0]));
     }
 }
