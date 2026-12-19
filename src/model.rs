@@ -334,7 +334,7 @@ impl Wall {
     pub fn volume(&self) -> f32 {
         self.length() * self.width as f32 * self.height as f32 / 1e6
     }
-    fn length_mm(&self) -> i32 {
+    pub(crate) fn length_mm(&self) -> i32 {
         f64::from(self.b[0] - self.a[0])
             .hypot(f64::from(self.b[1] - self.a[1]))
             .round() as i32
@@ -724,7 +724,7 @@ pub struct Project {
     next_id: u64,
     pub levels: Vec<Level>,
 }
-const PROJECT_VERSION: u8 = 26;
+const PROJECT_VERSION: u8 = 27;
 impl Default for Project {
     fn default() -> Self {
         Self {
@@ -1272,8 +1272,9 @@ impl Project {
                         unique(d.id)
                             && d.offset.unsigned_abs() <= 30_000_000
                             && d.anchors[0] != d.anchors[1]
-                            && d.points(&l.walls)
-                                .is_some_and(|[a, b]| !d.has_midpoint() || a != b)
+                            && d.points(&l.walls).is_some_and(|[a, b]| {
+                                !(d.has_midpoint() || d.has_opening()) || a != b
+                            })
                             && d.lock_valid(&l.walls)
                     })
             })
@@ -1409,7 +1410,18 @@ impl Plan {
         };
         let floor = &mut self.project.levels[self.level];
         let other = &floor.walls[remove];
+        let reversed = other.b == joined.a || other.a == joined.b;
         for anchor in floor.dimensions.iter_mut().flat_map(|d| &mut d.anchors) {
+            if let Anchor::Opening {
+                wall, reference, ..
+            } = anchor
+                && *wall == other.id
+            {
+                *wall = joined.id;
+                if reversed {
+                    *reference = reference.reversed();
+                }
+            }
             if let Anchor::Endpoint { wall, end } = anchor
                 && *wall == other.id
             {
@@ -1436,6 +1448,11 @@ impl Plan {
         second.id = self.project.next_id;
         self.project.next_id += 1;
         for anchor in level.dimensions.iter_mut().flat_map(|d| &mut d.anchors) {
+            if let Anchor::Opening { wall, insert, .. } = anchor
+                && second.inserts.iter().any(|o| o.id == *insert)
+            {
+                *wall = second.id;
+            }
             if let Anchor::Endpoint { wall, end: true } = anchor
                 && *wall == first.id
             {
@@ -1482,12 +1499,19 @@ impl Plan {
             for mut wall in self.project.levels[source].walls.clone() {
                 hosts.insert(wall.id, self.project.next_id);
                 wall.to_next = false;
+                let old_ids = wall.inserts.iter().map(|o| o.id).collect::<Vec<_>>();
                 self.project.append_wall(self.level, wall);
+                let copy = self.project.levels[self.level].walls.last().unwrap();
+                hosts.extend(old_ids.into_iter().zip(copy.inserts.iter().map(|o| o.id)));
             }
             let mut ids = std::collections::HashMap::new();
             for mut dim in self.project.levels[source].dimensions.clone() {
                 ids.insert(dim.id, self.project.next_id);
                 for anchor in &mut dim.anchors {
+                    if let Anchor::Opening { wall, insert, .. } = anchor {
+                        *wall = hosts[wall];
+                        *insert = hosts[insert];
+                    }
                     if let Anchor::Endpoint { wall, .. } | Anchor::Midpoint { wall } = anchor {
                         *wall = hosts[wall];
                     }

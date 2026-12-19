@@ -2962,3 +2962,82 @@ fn close_spans_keep_neighbouring_values_clickable_beside_active_lock() {
             .all(|d| d.locked_squared.is_none())
     );
 }
+
+fn wall_dimension_workspace() -> Runtime<Viewport> {
+    let mut rt = workspace("examples/openings.json");
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x - 116., y - 170.);
+    assert_eq!(rt.state.editor.plan.selected, Some(0));
+    press(&mut rt, "tab-Annotate");
+    press(&mut rt, "cmd-dimension-wall");
+    rt
+}
+
+#[test]
+fn export_opening_edges_follow_geometry_and_reopen_as_one_undoable_placement() {
+    let mut rt = wall_dimension_workspace();
+    let before = rt.state.editor.plan.project.clone();
+    pick(&mut rt, "wall-references", 2);
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y - 240.);
+    let lengths = |p: &Project| {
+        let l = &p.levels[0];
+        l.dimensions
+            .iter()
+            .map(|d| (d.length(&l.walls).unwrap() * 1000.).round() as i32)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        lengths(&rt.state.editor.plan.project),
+        [1450, 900, 2600, 1300, 2200, 900, 1650]
+    );
+    rt.state.editor.history(false);
+    assert_eq!(rt.state.editor.plan.project, before);
+    rt.state.editor.history(true);
+    rt.state
+        .editor
+        .edit(|p| p.project.levels[0].walls[0].adjust(2, crate::model::Property::Width, 100));
+    let project = &rt.state.editor.plan.project;
+    assert_eq!(lengths(project), [1450, 900, 2550, 1400, 2150, 900, 1650]);
+    assert!(crate::dimensions::schedule(project).contains("Opening 2 Start,Opening 2 End"));
+    let dir = std::env::temp_dir().join(format!("cc-jambs-{}", std::process::id()));
+    rt.state.downloads = Some(dir.clone());
+    let pdf = rt.state.export("plans.pdf").unwrap();
+    if let Some(target) = std::env::var_os("CIVILCAD_PDF_TEST_DIR") {
+        std::fs::copy(pdf, std::path::Path::new(&target).join("jambs.pdf")).unwrap();
+    }
+    let file = dir.join("jambs.json");
+    let project = &rt.state.editor.plan.project;
+    project.save(&file).unwrap();
+    assert_eq!(&Project::load(&file).unwrap(), project);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn opening_centres_cancel_and_removal_only_drop_dependent_spans() {
+    let mut rt = wall_dimension_workspace();
+    pick(&mut rt, "wall-references", 1);
+    press(&mut rt, "cancel-wall-dimension");
+    assert!(rt.state.editor.plan.project.levels[0].dimensions.is_empty());
+    let mut rt = wall_dimension_workspace();
+    pick(&mut rt, "wall-references", 1);
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y - 214.);
+    key(&mut rt, Key::Escape);
+    let before = rt.state.editor.plan.project.clone();
+    let floor = &before.levels[0];
+    assert_eq!(floor.dimensions.len(), 4);
+    assert_eq!(floor.dimensions[1].length(&floor.walls), Some(3.7));
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x - 116., y - 170.);
+    pick(&mut rt, "opening-picker", 0);
+    let (x, y) = rt.find("opening-picker").unwrap();
+    rt.wheel(x, y, -300.);
+    rt.frame(0.3);
+    press(&mut rt, "remove-opening");
+    let project = &rt.state.editor.plan.project;
+    assert_eq!(project.levels[0].dimensions.len(), 2);
+    assert!(project.valid());
+    rt.state.editor.history(false);
+    assert_eq!(rt.state.editor.plan.project, before);
+}

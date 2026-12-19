@@ -101,6 +101,12 @@ if __name__ == "__main__":
             check(path, ["FLOOR PLAN"], [101])
             labels = subprocess.check_output(["pdftotext", path, "-"], text=True)
             assert labels.count("EQ") == marker and labels.count("4.000 m") == number, labels
+        jambs = root / "jambs.pdf"
+        check(jambs, ["FLOOR PLAN"], [101])
+        labels = subprocess.check_output(["pdftotext", jambs, "-"], text=True)
+        for span in ("1.450", "2.550", "1.400", "2.150", "1.650"):
+            assert f"{span} m" in labels, labels
+        assert labels.count("0.900 m") == 2, labels
         midpoint = root / "midpoints.pdf"
         check(midpoint, ["FLOOR PLAN"], [101])
         values = subprocess.check_output(["pdftotext", midpoint, "-"], text=True)

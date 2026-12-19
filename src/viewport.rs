@@ -1,4 +1,4 @@
-use crate::dimensions::{Dimension, SnapTarget};
+use crate::dimensions::{Dimension, SnapTarget, WallReferences};
 use crate::drawing::*;
 use crate::elevation::{Direction, Elevation, Section};
 use crate::grids::Grid;
@@ -157,6 +157,7 @@ pub struct Viewport {
     pub room: Option<usize>,
     start: Option<SnapTarget>,
     pending: Option<Dimension>,
+    wall_references: Option<WallReferences>,
     chain: crate::dimensions::Chain,
     path: PathBuf,
     downloads: Option<PathBuf>,
@@ -201,6 +202,7 @@ impl Viewport {
             closing: false,
             start: None,
             pending: None,
+            wall_references: None,
             chain: Default::default(),
             tool: Tool::Select,
             underlay: None,
@@ -271,6 +273,7 @@ impl Viewport {
     pub fn edit_dimension(&mut self, id: u64, action: &str) {
         self.chain = Default::default();
         self.pending = None;
+        self.wall_references = None;
         self.start = None;
         if action == "Move" {
             self.pending = self.editor.plan.project.levels[self.editor.plan.level]
@@ -713,6 +716,7 @@ impl Viewport {
         self.pad_targets.clear();
         self.chain = Default::default();
         self.pending = None;
+        self.wall_references = None;
         self.start = None;
     }
     fn world(&self, at: Point) -> [f32; 2] {
@@ -922,9 +926,12 @@ impl Viewport {
             Tool::Measure => {
                 if let Some(dim) = self.pending.take() {
                     let dim = dim.placed(self.editor.walls(), end);
+                    let mode = self.wall_references.take().unwrap_or_default();
                     self.editor.edit(|p| {
                         if dim.id == 0 {
-                            p.project.add_dimension(p.level, dim);
+                            for span in dim.wall_segments(&p.project.levels[p.level].walls, mode) {
+                                p.project.add_dimension(p.level, span);
+                            }
                         } else {
                             p.project.levels[p.level].place_dimension(dim);
                         }
@@ -1418,7 +1425,9 @@ impl Viewport {
             "dimension-wall" => {
                 if let Some(i) = self.editor.plan.selected {
                     let dim = Dimension::wall(&self.editor.walls()[i]);
+                    let openings = !self.editor.walls()[i].inserts.is_empty();
                     self.cancel();
+                    self.wall_references = openings.then_some(WallReferences::Overall);
                     self.tool = Tool::Measure;
                     self.pending = Some(dim);
                 }
@@ -1523,6 +1532,7 @@ impl Viewport {
                 self.start = None;
                 self.chain = Default::default();
                 self.pending = None;
+                self.wall_references = None;
                 let reframe = self.editor.history(key == "y");
                 self.named_view = self
                     .named_view
@@ -1857,7 +1867,7 @@ impl Viewport {
         } else if let Some(mut d) = live {
             dimensions.retain(|old| old.id != d.id);
             d.id = 0;
-            dimensions.push(d);
+            dimensions.extend(d.wall_segments(&walls, self.wall_references.unwrap_or_default()));
         }
         let grids = self.editor.plan.project.grids.clone();
         let grid_cursor = cursor.and_then(|at| self.grid_cursor(at));
@@ -2022,6 +2032,11 @@ impl Viewport {
                 let distance = d.length(&walls).unwrap_or_default();
                 let step = if d.id != 0 {
                     "Click to move dimension"
+                } else if self
+                    .wall_references
+                    .is_some_and(|mode| mode != WallReferences::Overall)
+                {
+                    "Click to place opening dimensions"
                 } else if self.pending.is_some() {
                     "Click to place dimension"
                 } else {
@@ -2353,7 +2368,7 @@ impl Viewport {
                     crate::dimensions::paint_label(
                         window,
                         ends.map(screen),
-                        dim.offset as f32 * camera.scale / 1000.,
+                        dim.label_offset(camera.scale, &walls),
                         text,
                         dim.id == 0,
                     );
