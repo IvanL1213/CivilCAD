@@ -8,6 +8,7 @@ use std::{cell::Cell, rc::Rc};
 
 mod align;
 mod constraints;
+mod flight;
 mod footings;
 mod preselection;
 mod roof;
@@ -56,6 +57,7 @@ enum GapMode {
 }
 #[derive(PartialEq, Clone, Copy)]
 enum Tool {
+    Stair,
     Roof,
     Column(Placement),
     Beam(Option<u64>),
@@ -133,6 +135,8 @@ pub struct Viewport {
     multi: selection::Ids,
     previous: selection::Ids,
     slab_selected: bool,
+    stair_id: Option<u64>,
+    stair_draft: crate::stairs::Stair,
     roof_id: Option<u64>,
     roof_draft: crate::roofs::Roof,
     pub direction: Option<Direction>,
@@ -238,6 +242,8 @@ impl Viewport {
             multi: Default::default(),
             previous: Default::default(),
             slab_selected: false,
+            stair_id: None,
+            stair_draft: Default::default(),
             roof_id: None,
             roof_draft: Default::default(),
             direction: None,
@@ -512,6 +518,7 @@ impl Viewport {
             .or_else(|| p.beam.map(|i| l.beams[i].id))
             .or_else(|| p.footing.map(|i| l.footings[i].id))
             .or_else(|| p.selected.map(|i| l.walls[i].id))
+            .or_else(|| self.selected_stair().map(|(s, _)| s.id))
             .or_else(|| self.selected_roof().map(|r| r.id))
             .or_else(|| l.slab.as_ref().filter(|_| self.slab_selected).map(|s| s.id))
     }
@@ -533,6 +540,7 @@ impl Viewport {
         self.multi.clear();
         self.cycle = None;
         self.slab_selected = false;
+        self.stair_id = None;
         self.roof_id = None;
         self.orbit_target = None;
         let p = &mut self.editor.plan;
@@ -550,6 +558,7 @@ impl Viewport {
         let p = &mut self.editor.plan;
         p.level = level;
         let l = &p.project.levels[level];
+        self.stair_id = l.stairs.iter().find(|s| s.id == id).map(|s| s.id);
         self.roof_id = l.roofs.iter().find(|r| r.id == id).map(|r| r.id);
         self.slab_selected = l.slab.as_ref().is_some_and(|s| s.id == id);
         p.column = l.columns.iter().position(|c| c.id == id);
@@ -573,8 +582,8 @@ impl Viewport {
             self.camera = camera;
         }
         if let Some([x, y, _]) = crate::axon::selection_center(&self.editor.plan).or_else(|| {
-            self.selected_roof()
-                .map(|_| crate::axon::set_center(&self.editor.plan.project, &self.selected_ids()))
+            (self.selected_roof().is_some() || self.selected_stair().is_some())
+                .then(|| crate::axon::set_center(&self.editor.plan.project, &self.selected_ids()))
         }) {
             self.camera.offset = point(-x, y) * self.camera.scale;
         }
@@ -592,9 +601,11 @@ impl Viewport {
         let view = self.axon_view();
         let pivot = crate::axon::selection_center(&self.editor.plan)
             .or_else(|| {
-                (!self.multi.is_empty() || self.slab_selected || self.roof_id.is_some()).then(
-                    || crate::axon::set_center(&self.editor.plan.project, &self.selected_ids()),
-                )
+                (!self.multi.is_empty()
+                    || self.slab_selected
+                    || self.stair_id.is_some()
+                    || self.roof_id.is_some())
+                .then(|| crate::axon::set_center(&self.editor.plan.project, &self.selected_ids()))
             })
             .map(|c| (self.editor.plan.level, c))
             .or(self.orbit_target)
@@ -758,7 +769,7 @@ impl Viewport {
     }
     fn snap_target(&self, at: Point) -> SnapTarget {
         let anchor = match self.tool {
-            Tool::Wall => self.start.map(|s| s.point),
+            Tool::Wall | Tool::Stair => self.start.map(|s| s.point),
             Tool::Chain { .. } => self.chain.anchor(),
             Tool::Measure if self.pending.is_none() => self.start.map(|s| s.point),
             Tool::Resize => self.editor.plan.selected.map(|i| self.editor.walls()[i].a),
@@ -876,6 +887,7 @@ impl Viewport {
         let target = self.snap_target(at);
         let end = target.point;
         match self.tool {
+            Tool::Stair => self.stair_click(target),
             Tool::Roof => {
                 if let Some(a) = self.start {
                     self.finish_roof(self.roof_draft.between(a.point, end));
@@ -1008,6 +1020,7 @@ impl Viewport {
                     return;
                 }
                 let pos = self.world(at);
+                self.stair_id = None;
                 self.roof_id = None;
                 let p = &mut self.editor.plan;
                 p.beam = None;
@@ -1035,6 +1048,14 @@ impl Viewport {
                 if p.selected.is_none() {
                     p.footing = l.footings.iter().rposition(|f| f.contains(pos));
                     if p.footing.is_none() {
+                        self.stair_id = p
+                            .project
+                            .flights(p.level)
+                            .find(|(s, g)| s.hit(pos, *g))
+                            .map(|(s, _)| s.id);
+                        if self.stair_id.is_some() {
+                            return;
+                        }
                         self.roof_id = l
                             .roofs
                             .iter()
@@ -1285,6 +1306,14 @@ impl Viewport {
             }
         }
         if matches!(key, "delete" | "backspace")
+            && let Some((s, _)) = self.selected_stair()
+        {
+            self.editor
+                .edit(|p| p.project.levels[p.level].stairs.retain(|f| f.id != s.id));
+            self.clear_3d_selection();
+            return;
+        }
+        if matches!(key, "delete" | "backspace")
             && let Some(r) = self.selected_roof()
         {
             self.editor.edit(|p| {
@@ -1407,6 +1436,12 @@ impl Viewport {
             return;
         }
         match key {
+            "stair" => {
+                self.cancel();
+                self.message.clear();
+                self.stair_draft.id = 0;
+                self.tool = Tool::Stair;
+            }
             "roof" => self.start_roof(),
             "a" => {
                 self.cancel();
@@ -2065,6 +2100,14 @@ impl Viewport {
                 "{name}   ·   {}   ·   Cut in white   ·   Esc for plan",
                 cut.label()
             )
+        } else if self.tool == Tool::Stair {
+            if self.stair_gap().is_none() {
+                "Stair · Requires a level above, 0.3–20 m higher".into()
+            } else if self.start.is_some() {
+                "Pick the up direction · Run follows tread depth · Esc cancels".into()
+            } else {
+                "Stair · Pick the centre of the first riser".into()
+            }
         } else if self.tool == Tool::Roof {
             if let Some((a, c)) = self.start.zip(cursor) {
                 let b = self.snap(c);
@@ -2399,6 +2442,7 @@ impl Viewport {
                 crate::dimensions::paint(window, ends, 22., true, Default::default());
                 crate::dimensions::paint_label(window, ends, 22., format!("{length:.3} m"), true);
             }
+            self.paint_stairs(window, camera.origin(area), camera.scale, cursor);
             self.paint_roofs(window, camera.origin(area), camera.scale, cursor);
             self.paint_pads(window, camera.origin(area), camera.scale, cursor);
             self.paint_beams(window, camera.origin(area), camera.scale, cursor);

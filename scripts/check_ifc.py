@@ -26,6 +26,17 @@ def check(path):
         volume = ifcopenshell.util.shape.get_volume(shape.geometry)
         assert math.isfinite(volume) and volume > 0, (path, obj, volume)
         volumes[obj.id()] = volume
+    if path.stem == "stairs":
+        flight, = model.by_type("IfcStairFlight")
+        assert flight.PredefinedType == "STRAIGHT"
+        assert (flight.NumberOfRisers, flight.NumberOfTreads) == (17, 16)
+        assert math.isclose(flight.RiserHeight, 3 / 17, abs_tol=1e-8)
+        assert math.isclose(flight.TreadLength, 0.28)
+        shape = ifcopenshell.geom.create_shape(settings, flight)
+        assert math.isclose(max(shape.geometry.verts[2::3]), 3 * 16 / 17, abs_tol=1e-6)
+        slabs = {s.Tag: s for s in model.by_type("IfcSlab")}
+        assert math.isclose(volumes[slabs["20"].id()], (85.8 - 4.48 * 1.1) * 0.25, abs_tol=1e-5)
+        assert math.isclose(volumes[slabs["22"].id()], 85.8 * 0.2, abs_tol=1e-5)
     if path.stem == "gable":
         walls = {w.Tag: w for w in model.by_type("IfcWall")}
         wall = walls["3"]

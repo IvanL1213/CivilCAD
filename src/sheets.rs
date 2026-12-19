@@ -5,7 +5,7 @@ use navigation::Marker;
 mod room_schedule;
 pub mod sets;
 use crate::{
-    model::{Level, Opening, Project, XY},
+    model::{Opening, Project, XY},
     rooms,
 };
 pub use room_schedule::room_schedule;
@@ -31,7 +31,8 @@ struct Drawing {
     tags: Vec<(Pt, String, f64)>,
 }
 impl Drawing {
-    fn plan(floor: &Level, project: &Project) -> Self {
+    fn plan(level: usize, project: &Project) -> Self {
+        let floor = &project.levels[level];
         let mut d = Self {
             paths: vec![],
             tags: vec![],
@@ -92,6 +93,23 @@ impl Drawing {
             let [a, b, c, d1] = c.footprint().map(|pt| pt.map(f64::from));
             d.paths.push((vec![a, b, c, d1, a, c], 0., INK));
             d.paths.push((vec![b, d1], 0., INK));
+        }
+        for (s, gap) in project.flights(level) {
+            for line in s.lines(gap) {
+                d.paths
+                    .push((line.map(|p| p.map(|v| v / 1000.)).to_vec(), 0., INK));
+            }
+        }
+        if level > 0 && floor.slab.is_some() {
+            let cuts = project.slab_geometry(level).1;
+            for (s, gap) in project
+                .flights(level - 1)
+                .filter(|(s, _)| cuts.contains(&s.id))
+            {
+                let mut ring = s.footprint(gap).map(|p| p.map(|v| v / 1000.)).to_vec();
+                ring.push(ring[0]);
+                d.paths.push((ring, 0., INK));
+            }
         }
         for roof in &floor.roofs {
             for panel in roof.panels() {
@@ -183,11 +201,9 @@ impl Drawing {
 }
 
 pub fn plan_bounds(project: &Project, level: usize, reference: Option<usize>) -> Option<(Pt, Pt)> {
-    let mut drawing = Drawing::plan(&project.levels[level], project);
+    let mut drawing = Drawing::plan(level, project);
     if let Some(i) = reference {
-        drawing
-            .paths
-            .extend(Drawing::plan(&project.levels[i], project).paths);
+        drawing.paths.extend(Drawing::plan(i, project).paths);
     }
     drawing.bounds(&project.grids)
 }
@@ -222,7 +238,7 @@ fn page(
     markers: &mut Vec<Marker>,
 ) -> String {
     let floor = &project.levels[index];
-    let drawing = Drawing::plan(floor, project);
+    let drawing = Drawing::plan(index, project);
     let (center, scale) = drawing.frame(&project.grids);
     let unit = 1000. / scale as f64;
     let place = |[x, y]: Pt| [210. + (x - center[0]) * unit, 164. + (y - center[1]) * unit];
@@ -546,22 +562,15 @@ fn vertical_page(
             x(p.right) - x(p.left),
             y(p.top) - y(p.bottom),
         );
-        let outline = matches!(p.material, Material::Door | Material::Window);
         writeln!(
             out,
-            "{color} rg {INK} RG 0.18 w {l:.4} {b:.4} {w:.4} {h:.4} re {}",
-            if outline { "B" } else { "f" }
+            "{color} rg {INK} RG 0.18 w {l:.4} {b:.4} {w:.4} {h:.4} re f"
         )
         .unwrap();
-        if p.material == Material::Window && w > 3. {
-            writeln!(
-                out,
-                "{:.4} {b:.4} m {:.4} {:.4} l S",
-                l + w / 2.,
-                l + w / 2.,
-                b + h
-            )
-            .unwrap();
+    }
+    for p in &view.panels {
+        for [[a, b], [c, d]] in p.frame_lines() {
+            writeln!(out, "{:.4} {:.4} m {:.4} {:.4} l S", x(a), y(b), x(c), y(d)).unwrap();
         }
     }
     for face in &view.roofs {
@@ -845,7 +854,7 @@ mod tests {
     #[test]
     fn annotations_fit_the_scaled_drawing_frame() {
         let p = Project::load(std::path::Path::new("examples/dimensions.json")).unwrap();
-        let drawing = Drawing::plan(&p.levels[0], &p);
+        let drawing = Drawing::plan(0, &p);
         let (center, scale) = drawing.frame(&[]);
         assert_eq!(scale, 75);
         for (path, width, _) in drawing.paths {

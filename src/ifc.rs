@@ -324,7 +324,26 @@ impl Step {
             let body = self.panel_body(roof.panels());
             products.push(self.element("ROOF", roof.id, "Roof", &at, body, kind));
         }
+        for (s, gap) in project.flights(index) {
+            let solids = s
+                .steps(gap)
+                .map(|step| {
+                    let outer = self.curve(step.ring);
+                    self.solid(&outer, &[], step.base, step.top - step.base)
+                })
+                .collect::<Vec<_>>();
+            let body = self.body(&solids);
+            let n = s.count(gap);
+            let tail = format!(
+                "{n},{},{:.9},{:.3},.STRAIGHT.",
+                n - 1,
+                f64::from(gap) / 1000. / f64::from(n),
+                f64::from(s.going) / 1000.
+            );
+            products.push(self.element("STAIRFLIGHT", s.id, "Straight flight", &at, body, &tail));
+        }
         let rooms = crate::rooms::detect(&floor.walls);
+        let slab_rooms = project.slab_rooms(index);
         let assignments = crate::rooms::Assignments::new(&rooms, &floor.tags);
         let mut spaces = vec![];
         let mut slabs = vec![];
@@ -353,7 +372,7 @@ impl Step {
             );
             spaces.push(space);
             if let Some(s) = &floor.slab {
-                let rings = room
+                let rings = slab_rooms[i]
                     .rings
                     .iter()
                     .map(|ring| self.curve(ring.iter().map(|p| p.map(|n| n / 1000.))))
