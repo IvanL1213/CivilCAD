@@ -223,6 +223,32 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
                     },
                 ));
 
+                use crate::dimensions::Witness::{Hidden, Line, Tick};
+                let styles = [Line, Tick, Hidden];
+                a = a.child(
+                    picker(
+                        "eq-witnesses",
+                        vec![
+                            "Tick and line".into(),
+                            "Tick only".into(),
+                            "Hide interior".into(),
+                        ],
+                        styles.iter().position(|style| *style == group.witnesses),
+                        "Witness lines",
+                        move |s, i| {
+                            s.editor.edit(|p| {
+                                if let Some(g) = p.project.levels[p.level]
+                                    .equalities
+                                    .iter_mut()
+                                    .find(|g| g.spans.contains(&id))
+                                {
+                                    g.witnesses = styles[i];
+                                }
+                            });
+                        },
+                    )
+                    .help("Interior witness lines"),
+                );
                 a = a.child(
                     action("Release EQ", move |s| s.edit_dimension(id, "Release EQ"))
                         .key("release-eq"),

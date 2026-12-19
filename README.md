@@ -228,6 +228,8 @@ Open `examples/equality.json` and click any **EQ 4.000 m** label. Type **5000** 
 
 **Annotate → Release EQ** keeps the dimensions and positions. Deleting a member dimension or its host releases that group. Copying a level gives it an independent group. Conflicting locks, fixed points, off-grid steps and overlaps can prevent resizing. The grouping applies to collinear endpoint dimensions. In **Annotate**, choose an EQ dimension and set **EQ + value**, **EQ only** or **Value only**. The entire group uses that setting on screen and in PDF plans. Changing the labels leaves the constraint and numeric dimension schedule intact.
 
+For a less crowded drawing, select an EQ dimension in **Annotate** and choose **Tick and line**, **Tick only** or **Hide interior**. The setting applies to the row in plan and on PDF sheets. Both outside witness lines and their ticks remain visible. Tick only uses a short extension on each side of the dimension line.
+
 ## Set a wall length
 
 Select a wall and press **L**, or choose **Set length** under a wall dimension in **Annotate**. Type whole millimetres. The drawing previews the new endpoints and measurements. Press Enter to apply, Escape to cancel, Backspace to correct a digit or Delete to clear the value. Undo restores the entire edit.

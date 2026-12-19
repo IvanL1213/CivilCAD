@@ -35,6 +35,27 @@ def check(path, titles, references=None, position=None):
     return renders
 
 
+def witness_graphics(root):
+    import pymupdf as pdf
+
+    # The five walls span 16 m. This A3 plan is at 1:50, so one metre is 20 mm.
+    unit = 20 * 72 / 25.4
+    for index, (full, short, ticks) in enumerate([(5, 0, 5), (2, 3, 5), (2, 0, 2)]):
+        with pdf.open(root / f"witness-{index}.pdf") as doc:
+            strokes = [p["rect"] for p in doc[0].get_drawings() if p["color"]]
+
+            def matching(w, h):
+                return [r for r in strokes if abs(r.width - unit * w) < 0.1
+                        and abs(r.height - unit * h) < 0.1]
+
+            lines = matching(0, 1.5)
+            assert len(lines) == full
+            assert abs(max(r.x0 for r in lines) - min(r.x0 for r in lines) - 16 * unit) < 0.1
+            assert len(matching(0, 0.24)) == short
+            assert len(matching(0.18, 0.18)) == ticks
+            assert len(matching(4, 0)) == 4
+
+
 def navigation(root, separate, refs):
     import pymupdf as pdf
 
@@ -80,6 +101,10 @@ if __name__ == "__main__":
             check(path, ["FLOOR PLAN"], [101])
             labels = subprocess.check_output(["pdftotext", path, "-"], text=True)
             assert labels.count("EQ") == marker and labels.count("4.000 m") == number, labels
+        for i in range(3):
+            check(root / f"witness-{i}.pdf", ["FLOOR PLAN"], [101])
+        if args.links:
+            witness_graphics(root)
         saved = check(root / "saved.pdf", ["Frame overview", "Footings below", "Corner joint"])
         assert len({drawing for drawing, _ in saved}) == 3
         fit = check(root / "fit.pdf", ["Crossing beams"])
