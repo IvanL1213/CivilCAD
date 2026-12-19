@@ -886,6 +886,9 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
         format!("{}   {}", l.title(p.level), l.label())
     };
     let hint = match v.ui.form {
+        Some(Form::Formula(_)) => {
+            "Enter a label pattern or choose a preset · Apply aligns the row · Esc to cancel".into()
+        }
         Some(Form::BeamEnds(_) | Form::BoxLimits(_) | Form::BoxAngle) if !v.message.is_empty() => {
             v.message.clone()
         }

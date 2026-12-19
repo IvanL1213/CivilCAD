@@ -2594,3 +2594,101 @@ fn export_equality_witnesses_follow_shared_endpoints_and_survive_reopen() {
     assert!(l.dimensions.iter().all(|d| l.witnesses(*d) == [Line, Line]));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn export_formula_updates_from_geometry_and_reopens_as_one_clickable_label() {
+    let mut rt = workspace("examples/equality.json");
+    let dir = std::env::temp_dir().join(format!("cc-formula-{}", std::process::id()));
+    rt.state.downloads = Some(dir.clone());
+    press(&mut rt, "tab-Annotate");
+    pick(&mut rt, "eq-display", 3);
+    press(&mut rt, "formula-mm");
+    press(&mut rt, "apply-form");
+    let labels = |l: &crate::model::Level| {
+        l.dimensions
+            .iter()
+            .filter_map(|d| l.annotation(*d, &l.walls).map(|a| a.1))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        labels(&rt.state.editor.plan.project.levels[0]),
+        ["4 x 4000 = 16000 mm"]
+    );
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y - 144.);
+    assert!(rt.find("eq-anchor").is_some());
+    for c in "5000".chars() {
+        key(&mut rt, Key::Text(c.to_string()));
+    }
+    key(&mut rt, Key::Enter);
+    let project = &rt.state.editor.plan.project;
+    assert_eq!(labels(&project.levels[0]), ["4 x 5000 = 20000 mm"]);
+    let path = rt.state.export("plans.pdf").unwrap();
+    let doc = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(doc.matches("(4 x 5000 = 20000 mm)").count(), 1);
+    assert!(!doc.contains("(EQ 5.000 m)"));
+    if let Some(target) = std::env::var_os("CIVILCAD_PDF_TEST_DIR") {
+        std::fs::copy(path, std::path::Path::new(&target).join("formula.pdf")).unwrap();
+    }
+    let file = dir.join("row.json");
+    project.save(&file).unwrap();
+    let mut rt = workspace(file.to_str().unwrap());
+    std::fs::remove_dir_all(dir).unwrap();
+    press(&mut rt, "tab-Annotate");
+    press(&mut rt, "edit-formula");
+    press(&mut rt, "first");
+    key(&mut rt, Key::Command('a'));
+    key(&mut rt, Key::Text("{unknown}".into()));
+    press(&mut rt, "apply-form");
+    assert!(rt.state.ui.form.is_some());
+    assert_eq!(
+        labels(&rt.state.editor.plan.project.levels[0]),
+        ["4 x 5000 = 20000 mm"]
+    );
+    press(&mut rt, "first");
+    key(&mut rt, Key::Command('a'));
+    key(&mut rt, Key::Text("{n} bays @ {gap} m".into()));
+    key(&mut rt, Key::Enter);
+    assert_eq!(
+        labels(&rt.state.editor.plan.project.levels[0]),
+        ["4 bays @ 5.000 m"]
+    );
+    pick(&mut rt, "eq-display", 1);
+    assert_eq!(labels(&rt.state.editor.plan.project.levels[0]), ["EQ"; 4]);
+    rt.state.editor.history(false);
+    assert_eq!(
+        labels(&rt.state.editor.plan.project.levels[0]),
+        ["4 bays @ 5.000 m"]
+    );
+}
+
+#[test]
+fn formula_aligns_reversed_spans_and_flips_as_one_row() {
+    let mut rt = workspace("examples/equality.json");
+    let l = &mut rt.state.editor.plan.project.levels[0];
+    l.dimensions[0].anchors.reverse();
+    l.dimensions[0].offset = 3;
+    press(&mut rt, "tab-Annotate");
+    pick(&mut rt, "annotation-picker", 2);
+    pick(&mut rt, "eq-display", 3);
+    press(&mut rt, "apply-form");
+    let l = &rt.state.editor.plan.project.levels[0];
+    assert_eq!(l.dimensions[0].offset, -15);
+    let (ends, label) = l.annotation(l.dimensions[0], &l.walls).unwrap();
+    assert_eq!(ends, [[80, 30], [-80, 30]]);
+    assert_eq!(label, "4 x 4.000 = 16.000 m");
+    press(&mut rt, "dimension-Flip");
+    let l = &rt.state.editor.plan.project.levels[0];
+    assert_eq!(
+        l.dimensions.iter().map(|d| d.offset).collect::<Vec<_>>(),
+        [15, -15, -15, -15]
+    );
+    press(&mut rt, "dimension-Move");
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y - 160.);
+    let l = &rt.state.editor.plan.project.levels[0];
+    assert_eq!(
+        l.dimensions.iter().map(|d| d.offset).collect::<Vec<_>>(),
+        [-20, 20, 20, 20]
+    );
+}

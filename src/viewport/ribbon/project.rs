@@ -207,10 +207,23 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
                 let modes = [Both, Equality, Value];
                 a = a.child(picker(
                     "eq-display",
-                    vec!["EQ + value".into(), "EQ only".into(), "Value only".into()],
-                    modes.iter().position(|m| *m == group.display),
+                    vec![
+                        "EQ + value".into(),
+                        "EQ only".into(),
+                        "Value only".into(),
+                        "Formula…".into(),
+                    ],
+                    if group.formula.is_some() {
+                        Some(3)
+                    } else {
+                        modes.iter().position(|m| *m == group.display)
+                    },
                     "Label",
                     move |s, i| {
+                        if i == 3 {
+                            open_formula(s, id);
+                            return;
+                        }
                         s.editor.edit(|p| {
                             if let Some(g) = p.project.levels[p.level]
                                 .equalities
@@ -218,11 +231,17 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
                                 .find(|g| g.spans.contains(&id))
                             {
                                 g.display = modes[i];
+                                g.formula = None;
                             }
                         });
                     },
                 ));
 
+                if group.formula.is_some() {
+                    a = a.child(
+                        action("Edit formula", move |s| open_formula(s, id)).key("edit-formula"),
+                    );
+                }
                 use crate::dimensions::Witness::{Hidden, Line, Tick};
                 let styles = [Line, Tick, Hidden];
                 a = a.child(
@@ -437,4 +456,16 @@ pub(super) fn views(v: &Viewport, r: El) -> El {
                 }),
         ),
     ))
+}
+
+fn open_formula(s: &mut Viewport, id: u64) {
+    let p = &s.editor.plan;
+    let Some(g) = p.project.levels[p.level].equality(id) else {
+        return;
+    };
+    let pattern = g
+        .formula
+        .clone()
+        .unwrap_or_else(|| crate::dimensions::Equality::DEFAULT_FORMULA.to_owned());
+    Form::Formula(id).open(s, &pattern, "");
 }
