@@ -2727,3 +2727,47 @@ fn drawing_step_changes_without_disabling_ortho_or_endpoint_snaps() {
     assert!(rt.state.ortho && rt.state.snaps);
     assert_eq!(rt.state.step_mm, 25);
 }
+
+#[test]
+fn midpoint_snap_places_wall_and_respects_global_snaps_and_ortho() {
+    let mut rt = workspace("examples/empty-test.json");
+    rt.state.editor.edit(|p| {
+        p.project
+            .append_wall(0, Wall::between([-2000, 0], [2070, 0]).unwrap())
+    });
+    press(&mut rt, "cmd-w");
+    let (x, y) = rt.find("drawing").unwrap();
+    let cursor = rt.state.bounds.get().center() + point(5., 2.);
+    let target = rt.state.snap_target(cursor);
+    assert!(target.midpoint);
+    assert_eq!(target.point, [35, 0]);
+    press(&mut rt, "snaps");
+    assert_eq!(rt.state.snap(cursor), [200, -100]);
+    press(&mut rt, "snaps");
+    tap(&mut rt, x + 5., y + 2.);
+    tap(&mut rt, x + 4., y - 96.);
+    let wall = &rt.state.editor.walls()[1];
+    assert_eq!((wall.a, wall.b), ([35, 0], [35, 3000]));
+    assert!(!rt.state.snap_target(cursor).midpoint);
+}
+
+#[test]
+fn measure_picks_diagonal_midpoints_but_never_rounds_a_half_millimetre() {
+    let mut rt = workspace("examples/empty-test.json");
+    rt.state.editor.edit(|p| {
+        p.project
+            .append_wall(0, Wall::between([-2000, -1000], [2000, 1000]).unwrap());
+        p.project
+            .append_wall(0, Wall::between([1000, 0], [5001, 0]).unwrap());
+    });
+    press(&mut rt, "tab-Annotate");
+    press(&mut rt, "cmd-d");
+    let (x, y) = rt.find("drawing").unwrap();
+    let center = rt.state.bounds.get().center();
+    assert!(!rt.state.snap_target(center + point(96., 0.)).midpoint);
+    assert!(rt.state.snap_target(center + point(5., 0.)).midpoint);
+    tap(&mut rt, x + 5., y);
+    assert_eq!(rt.state.start, Some([0, 0]));
+    tap(&mut rt, x, y - 96.);
+    assert!(!rt.state.snap_target(center + point(5., 0.)).midpoint);
+}
