@@ -1,7 +1,9 @@
 //! Aligned dimensions reference wall endpoints or fixed grid points.
 //! Values are derived from current geometry and never stored as display text.
+mod equality;
 use crate::drawing::*;
 use crate::model::{Level, Project, Wall, XY};
+pub use equality::Equality;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
@@ -198,6 +200,7 @@ impl Level {
         let id = self.walls.remove(index).id;
         self.dimensions
             .retain(|d| !d.anchors.iter().any(|a| a.host() == Some(id)));
+        self.prune_equalities();
     }
 }
 pub fn schedule(project: &Project) -> String {
@@ -228,7 +231,14 @@ pub fn schedule(project: &Project) -> String {
     text
 }
 
-pub fn paint(window: &mut Drawing, ends: [Point; 2], offset: f32, length: f64, live: bool) {
+pub fn paint(
+    window: &mut Drawing,
+    ends: [Point; 2],
+    offset: f32,
+    length: f64,
+    live: bool,
+    eq: bool,
+) {
     let [a, b] = ends;
     let dx = b.x - a.x;
     let dy = b.y - a.y;
@@ -256,23 +266,30 @@ pub fn paint(window: &mut Drawing, ends: [Point; 2], offset: f32, length: f64, l
         }
     }
     window.path(lines, Some(1.25), color);
-    let bounds = label_bounds(ends, offset, length).unwrap();
+    let bounds = label_bounds(ends, offset, length, eq).unwrap();
     window.rect(bounds, rgb(0x090909));
     window.label(
-        format!("{length:.3} m"),
+        label_text(length, eq),
         bounds.origin + point(4., 0.),
         12.,
         color,
     );
 }
 
-pub fn label_bounds([a, b]: [Point; 2], offset: f32, length: f64) -> Option<Bounds> {
+fn label_text(length: f64, eq: bool) -> String {
+    if eq {
+        format!("EQ {length:.3} m")
+    } else {
+        format!("{length:.3} m")
+    }
+}
+pub fn label_bounds([a, b]: [Point; 2], offset: f32, length: f64, eq: bool) -> Option<Bounds> {
     let span = a.distance(b);
     if span < 1. {
         return None;
     }
     let normal = point(b.y - a.y, a.x - b.x) / span;
-    let width = Drawing::label_width(&format!("{length:.3} m"), 12.);
+    let width = Drawing::label_width(&label_text(length, eq), 12.);
     let shift = offset + if span < width + 18. { 16. } else { 0. };
     let center = (a + b) * 0.5 + normal * shift;
     Some(Bounds {
@@ -330,8 +347,9 @@ impl Project {
                 anchors.push(next);
             }
             anchors.reverse();
+            ids.reverse();
         }
-        if ids.len() < 2 {
+        if ids.len() < 2 || ids.iter().any(|&id| l.equality(id).is_some()) {
             return None;
         }
         let start = anchors.first()?.resolve(&l.walls)?;
@@ -401,6 +419,9 @@ impl Project {
         {
             return Err("Choose an unlocked spacing dimension".into());
         }
+        if let Some(group) = l.equality(dim.id) {
+            return self.resize_equality(level, group, mm);
+        }
         let id = dim.anchors[moving]
             .host()
             .ok_or("Fixed points cannot move")?;
@@ -443,20 +464,34 @@ impl Project {
     /// Resolve on the pending transaction. Never mutate the original project.
     pub fn resolve_dimensions(&mut self, before: &Project) -> Result<(), &'static str> {
         for level in &mut self.levels {
-            let Some(invalid) = level
+            level.prune_equalities();
+            let Some(id) = level
                 .dimensions
                 .iter()
                 .find(|d| !d.lock_valid(&level.walls))
+                .map(|d| d.id)
+                .or_else(|| {
+                    level
+                        .equalities
+                        .iter()
+                        .find(|g| !g.satisfied(level))
+                        .and_then(|g| g.spans.first().copied())
+                })
             else {
+                if !level.valid_equalities() {
+                    return Err("Invalid equality group");
+                }
                 continue;
             };
-            let id = invalid.id;
             let old = before
                 .levels
                 .iter()
                 .find(|l| l.dimensions.iter().any(|d| d.id == id))
                 .ok_or("Invalid dimension lock")?;
             level.resolve_spacing(old)?;
+            if !level.valid_equalities() {
+                return Err("Invalid equality group");
+            }
         }
         Ok(())
     }
@@ -469,7 +504,7 @@ impl Level {
         const CONFLICT: &str = "Locked dimension · Unlock in Annotate first";
         let mut moved = std::collections::HashSet::new();
         loop {
-            let mut changed = false;
+            let mut changed = self.resolve_equalities(old, &mut moved)?;
             for d in self
                 .dimensions
                 .iter()

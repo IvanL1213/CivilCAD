@@ -2359,3 +2359,141 @@ fn equal_gaps_checks_distant_conflicts_before_offering_preview() {
     p.append_wall(0, Wall::between([40, -25], [40, 25]).unwrap());
     assert!(p.equal_gaps(0, first).is_none());
 }
+
+#[test]
+fn equality_create_from_inner_span_reanchor_resize_release_and_undo() {
+    let mut rt = workspace("examples/chain.json");
+    press(&mut rt, "tab-Annotate");
+    press(&mut rt, "cmd-chain");
+    let (x, y) = rt.find("drawing").unwrap();
+    for dx in [-256., -160., 0., 96., 256.] {
+        tap(&mut rt, x + dx, y - 96.);
+    }
+    key(&mut rt, Key::Enter);
+    tap(&mut rt, x, y - 144.);
+    key(&mut rt, Key::Escape);
+    pick(&mut rt, "annotation-picker", 1);
+    press(&mut rt, "set-spacing");
+    press(&mut rt, "equal-gaps");
+    press(&mut rt, "keep-equal");
+    let l = &rt.state.editor.plan.project.levels[0];
+    assert_eq!(l.equalities[0].spans, [6, 7, 8, 9]);
+    assert!(rt.find("dimension-lock").is_none());
+    assert!(rt.state.dimension_badges().is_empty());
+    press(&mut rt, "set-spacing");
+    assert!(rt.find("spacing-side").is_none());
+    pick(&mut rt, "eq-anchor", 2);
+    for c in "5000".chars() {
+        key(&mut rt, Key::Text(c.to_string()));
+    }
+    let xs = |w: &[Wall]| w.iter().map(|w| w.a[0]).collect::<Vec<_>>();
+    assert_eq!(
+        xs(&rt.state.typed_walls().unwrap()),
+        [-100, -50, 0, 50, 100]
+    );
+    assert_eq!(xs(rt.state.editor.walls()), [-80, -40, 0, 40, 80]);
+    press(&mut rt, "apply-spacing");
+    assert_eq!(xs(rt.state.editor.walls()), [-100, -50, 0, 50, 100]);
+    let project = rt.state.editor.plan.project.clone();
+    assert!(project.valid());
+    let file = std::env::temp_dir().join(format!("cc-eq-{}.json", std::process::id()));
+    project.save(&file).unwrap();
+    let reopened = workspace(file.to_str().unwrap());
+    std::fs::remove_file(file).unwrap();
+    assert_eq!(reopened.state.editor.plan.project, project);
+    press(&mut rt, "release-eq");
+    assert!(rt.state.editor.plan.project.levels[0].equalities.is_empty());
+    rt.state.editor.history(false);
+    assert_eq!(rt.state.editor.plan.project, project);
+    rt.state.editor.history(false);
+    assert_eq!(xs(rt.state.editor.walls()), [-80, -40, 0, 40, 80]);
+}
+
+#[test]
+fn equality_driven_move_rejects_fractional_step_and_remaps_copied_level() {
+    let mut rt = workspace("examples/equality.json");
+    let e = &mut rt.state.editor;
+    let move_end = |x| {
+        move |p: &mut crate::model::Plan| {
+            let w = &mut p.project.levels[0].walls[4];
+            *w = w.relocated([x, -30]).unwrap();
+        }
+    };
+    let original = e.plan.project.clone();
+    e.edit(move_end(91));
+    assert!(e.dimension_conflict);
+    assert_eq!(e.plan.project, original);
+    e.edit(move_end(100));
+    assert_eq!(e.walls()[0].a, [-100, -30]);
+    assert_eq!(e.walls()[2].a, [0, -30]);
+    e.edit(|p| p.add_level(true));
+    assert!(e.plan.project.valid());
+    let levels = &e.plan.project.levels;
+    assert_ne!(levels[0].equalities[0].spans, levels[1].equalities[0].spans);
+    e.edit(|p| p.project.levels[1].delete_wall(1));
+    assert!(e.plan.project.levels[1].equalities.is_empty());
+    assert_eq!(e.plan.project.levels[0].equalities.len(), 1);
+    e.history(false);
+    assert!(e.plan.project.valid());
+    assert_eq!(e.plan.project.levels[1].equalities.len(), 1);
+}
+
+#[test]
+fn equality_rejects_incomplete_repeated_locked_and_distorted_rows() {
+    let rt = workspace("examples/equality.json");
+    let p = &rt.state.editor.plan.project;
+    for spans in [
+        vec![],
+        vec![6],
+        vec![6, 9],
+        vec![6, 7, 7],
+        vec![6, 7, 8, 111],
+    ] {
+        let mut copy = p.clone();
+        copy.levels[0].equalities[0].spans = spans;
+        assert!(!copy.valid());
+    }
+    let mut copy = p.clone();
+    copy.levels[0].dimensions[2].locked_squared = Some(1600);
+    assert!(!copy.valid());
+    let mut copy = p.clone();
+    copy.levels[0].equalities[0].anchor = 5;
+    assert!(!copy.valid());
+    let mut copy = p.clone();
+    copy.levels[0].walls[0].b[0] += 1;
+    assert!(!copy.valid());
+}
+
+#[test]
+fn equality_grid_drives_row_and_conflicting_lock_rolls_back() {
+    use crate::locks::{Feature, Lock};
+    let mut rt = workspace("examples/equality.json");
+    let p = &mut rt.state.editor.plan.project;
+    let g = p.next_grid(false).at([80, 0]);
+    assert!(p.place_grid(g));
+    p.locks.push(Lock {
+        grid: g,
+        target: 5,
+        feature: Feature::Axis,
+    });
+    let d = p.levels[0].dimensions[0];
+    assert!(p.spacing_preview(0, d, 1, 5000).is_err());
+    let next = g.at([100, 0]);
+    assert!(p.place_grid(next));
+    assert_eq!(p.levels[0].walls[0].a, [-100, -30]);
+    let left = p.next_grid(false).at([-100, 0]);
+    assert!(p.place_grid(left));
+    p.locks.push(Lock {
+        grid: left,
+        target: 1,
+        feature: Feature::Axis,
+    });
+    assert!(p.valid());
+    let original = p.clone();
+    assert!(!p.place_grid(next.at([120, 0])));
+    assert_eq!(*p, original);
+    rt.state.edit_dimension(d.id, "Remove");
+    assert!(rt.state.editor.plan.project.levels[0].equalities.is_empty());
+    rt.state.editor.history(false);
+    assert_eq!(rt.state.editor.plan.project, original);
+}

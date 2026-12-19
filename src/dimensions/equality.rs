@@ -1,0 +1,180 @@
+//! An EQ relationship is ordered by reference, independent of the direction
+//! each individual dimension was drawn. The anchor is an index in that row.
+use super::*;
+use std::collections::HashSet;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Equality {
+    pub spans: Vec<u64>,
+    pub anchor: usize,
+}
+
+const CONFLICT: &str = "EQ needs equal grid steps · Check the anchor or release EQ";
+
+impl Equality {
+    pub fn references(&self, l: &Level) -> Option<Vec<Anchor>> {
+        if self.spans.len() < 2 || self.anchor > self.spans.len() {
+            return None;
+        }
+        let endpoints = |id: &u64| {
+            l.dimensions
+                .iter()
+                .find(|d| d.id == *id && d.locked_squared.is_none())
+                .map(|d| d.anchors)
+        };
+        let mut first = endpoints(&self.spans[0])?;
+        if endpoints(&self.spans[1])?.contains(&first[0]) {
+            first.reverse();
+        }
+        let mut refs = first.to_vec();
+        for id in &self.spans[1..] {
+            let pair = endpoints(id)?;
+            let i = pair.iter().position(|a| Some(a) == refs.last())?;
+            refs.push(pair[1 - i]);
+        }
+        let mut hosts = HashSet::new();
+        refs.iter()
+            .all(|a| a.host().is_none_or(|id| hosts.insert(id)))
+            .then_some(refs)
+    }
+    fn points(&self, l: &Level) -> Option<Vec<XY>> {
+        self.references(l)?
+            .iter()
+            .map(|a| a.resolve(&l.walls))
+            .collect()
+    }
+    pub(super) fn satisfied(&self, l: &Level) -> bool {
+        let Some(points) = self.points(l) else {
+            return false;
+        };
+        points[0] != points[1]
+            && points
+                .windows(3)
+                .all(|w| (0..2).all(|k| w[0][k] + w[2][k] == 2 * w[1][k]))
+    }
+    fn solve(
+        &self,
+        l: &mut Level,
+        old: &Level,
+        moved: &mut HashSet<u64>,
+    ) -> Result<(), &'static str> {
+        let refs = self.references(l).ok_or(CONFLICT)?;
+        let points = self.points(l).ok_or(CONFLICT)?;
+        let original = self.points(old).ok_or(CONFLICT)?;
+        let fixed = self.anchor;
+        let driver = (0..points.len()).find(|&i| i != fixed && points[i] != original[i]);
+        // Dragging the anchor translates the row. Dragging any other
+        // reference changes the common step while the anchor stays put.
+        let step = if let Some(i) = driver {
+            let count = i as i64 - fixed as i64;
+            let delta = [0, 1].map(|k| i64::from(points[i][k] - points[fixed][k]));
+            if delta.iter().any(|v| v % count != 0) {
+                return Err(CONFLICT);
+            }
+            delta.map(|v| v / count)
+        } else {
+            [0, 1].map(|k| i64::from(original[1][k] - original[0][k]))
+        };
+        if step == [0, 0] {
+            return Err(CONFLICT);
+        }
+        for (i, a) in refs.iter().enumerate() {
+            let target =
+                [0, 1].map(|k| i64::from(points[fixed][k]) + step[k] * (i as i64 - fixed as i64));
+            if target.iter().any(|v| v.abs() > 100000) {
+                return Err(CONFLICT);
+            }
+            let target = target.map(|v| v as i32);
+            if target == points[i] {
+                continue;
+            }
+            let id = a.host().ok_or(CONFLICT)?;
+            if points[i] != original[i] || !moved.insert(id) {
+                return Err(CONFLICT);
+            }
+            let w = l.walls.iter_mut().find(|w| w.id == id).ok_or(CONFLICT)?;
+            *w = w
+                .relocated([0, 1].map(|k| w.a[k] + target[k] - points[i][k]))
+                .ok_or(CONFLICT)?;
+        }
+        if !self.satisfied(l) {
+            return Err(CONFLICT);
+        }
+        Ok(())
+    }
+}
+
+impl Level {
+    pub fn equality(&self, id: u64) -> Option<&Equality> {
+        self.equalities.iter().find(|g| g.spans.contains(&id))
+    }
+    pub fn valid_equalities(&self) -> bool {
+        let mut used = HashSet::new();
+        self.equalities
+            .iter()
+            .all(|g| g.spans.iter().all(|id| used.insert(*id)) && g.satisfied(self))
+    }
+    pub fn prune_equalities(&mut self) {
+        self.equalities.retain(|g| {
+            g.spans
+                .iter()
+                .all(|id| self.dimensions.iter().any(|d| d.id == *id))
+        });
+    }
+    pub(super) fn resolve_equalities(
+        &mut self,
+        old: &Level,
+        moved: &mut HashSet<u64>,
+    ) -> Result<bool, &'static str> {
+        let mut changed = false;
+        for i in 0..self.equalities.len() {
+            if !self.equalities[i].satisfied(self) {
+                self.equalities[i].clone().solve(self, old, moved)?;
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+}
+
+impl Project {
+    pub(super) fn resize_equality(
+        &self,
+        level: usize,
+        group: &Equality,
+        mm: u32,
+    ) -> Result<Vec<Wall>, String> {
+        let old = &self.levels[level];
+        let refs = group.references(old).ok_or(CONFLICT)?;
+        let points = group.points(old).ok_or(CONFLICT)?;
+        let i = group.anchor;
+        let j = if i == 0 { 1 } else { i - 1 };
+        let step = Wall::between(points[i], points[j])
+            .ok_or(CONFLICT)?
+            .grid_vector(mm)?;
+        let id = refs[j]
+            .host()
+            .ok_or("Choose the fixed point as EQ anchor")?;
+        let mut trial = self.clone();
+        let l = &mut trial.levels[level];
+        let w = l.walls.iter_mut().find(|w| w.id == id).ok_or(CONFLICT)?;
+        *w = w
+            .relocated([0, 1].map(|k| w.a[k] + points[i][k] + step[k] - points[j][k]))
+            .ok_or(CONFLICT)?;
+        l.resolve_spacing(old)?;
+        let next = group.points(l).ok_or(CONFLICT)?;
+        let driver = l.walls.iter().find(|w| w.id == id).ok_or(CONFLICT)?;
+        if next[i] != points[i]
+            || next[j] != [0, 1].map(|k| points[i][k] + step[k])
+            || l.walls
+                .iter()
+                .any(|w| w.id != id && w.overlaps_parallel(driver))
+        {
+            return Err(CONFLICT.into());
+        }
+        if !trial.valid_locks() {
+            return Err("EQ conflicts with a grid lock".into());
+        }
+        Ok(std::mem::take(&mut trial.levels[level].walls))
+    }
+}

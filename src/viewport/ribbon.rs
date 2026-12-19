@@ -50,7 +50,7 @@ pub(super) struct Ribbon {
     search: TextEdit,
     column_sort: (usize, bool),
     side: usize,
-    annotation_index: usize,
+    pub(super) annotation_index: usize,
     csv_index: usize,
     sheet_index: usize,
     sheet_set: Option<u64>,
@@ -309,7 +309,10 @@ fn tools(v: &Viewport) -> El {
             let n = preview.ids.len();
             controls = controls
                 .child(caption(format!("{n} gaps × {} mm", preview.mm), 13., INK))
-                .child(action("Apply", |s| s.apply_equal_gaps(false)).key("apply-spacing"))
+                .child(action("Apply", |s| s.apply_equal_gaps(GapMode::Once)).key("apply-spacing"))
+                .child(
+                    action("Keep equal", |s| s.apply_equal_gaps(GapMode::Equal)).key("keep-equal"),
+                )
                 .child(
                     action(
                         if n == 2 {
@@ -317,7 +320,7 @@ fn tools(v: &Viewport) -> El {
                         } else {
                             "Apply & lock all"
                         },
-                        |s| s.apply_equal_gaps(true),
+                        |s| s.apply_equal_gaps(GapMode::Lock),
                     )
                     .key("lock-equal-gaps"),
                 );
@@ -329,26 +332,58 @@ fn tools(v: &Viewport) -> El {
     }
     if let Tool::Spacing { dim, moving } = v.tool {
         let ready = v.typed_walls().is_ok();
-        let mut controls = line().child(caption(
-            format!(
-                "Move {}   ·   {} mm",
-                dim.anchors[moving].label(),
-                if v.distance_input.is_empty() {
-                    "…"
-                } else {
-                    &v.distance_input
-                }
-            ),
-            13.,
-            INK,
-        ));
-        if dim.anchors[1 - moving].host().is_some() {
-            controls = controls.child(
-                action("Switch side · F", move |s| s.change_side(dim, 1 - moving))
-                    .key("spacing-side"),
-            );
-        }
         let plan = &v.editor.plan;
+        let floor = &plan.project.levels[plan.level];
+        let mut controls = line();
+        if let Some(g) = floor.equality(dim.id) {
+            let id = dim.id;
+            let labels = g
+                .references(floor)
+                .unwrap_or_default()
+                .iter()
+                .map(|a| format!("Anchor · {}", a.label()))
+                .collect();
+            controls = controls
+                .child(caption(format!("EQ · {} gaps", g.spans.len()), 13., INK))
+                .child(picker(
+                    "eq-anchor",
+                    labels,
+                    Some(g.anchor),
+                    "Anchor",
+                    move |s, i| {
+                        s.editor.edit(|p| {
+                            if let Some(group) = p.project.levels[p.level]
+                                .equalities
+                                .iter_mut()
+                                .find(|g| g.spans.contains(&id))
+                                && i <= group.spans.len()
+                            {
+                                group.anchor = i;
+                            }
+                        });
+                    },
+                ));
+        } else {
+            controls = controls.child(caption(
+                format!(
+                    "Move {}   ·   {} mm",
+                    dim.anchors[moving].label(),
+                    if v.distance_input.is_empty() {
+                        "…"
+                    } else {
+                        &v.distance_input
+                    }
+                ),
+                13.,
+                INK,
+            ));
+            if dim.anchors[1 - moving].host().is_some() {
+                controls = controls.child(
+                    action("Switch side · F", move |s| s.change_side(dim, 1 - moving))
+                        .key("spacing-side"),
+                );
+            }
+        }
         if let Some(preview) = plan.project.equal_gaps(plan.level, dim) {
             let label = format!("Equal gaps · {} × {} mm", preview.ids.len(), preview.mm);
             controls = controls.child(
@@ -912,7 +947,7 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
         .child(
             caption(
                 if v.editor.dimension_conflict {
-                    "Dimension lock blocks edit · Unlock in Annotate".into()
+                    "Constraint blocks edit · Check locks or EQ in Annotate".into()
                 } else if v.editor.lock_conflict {
                     "Grid lock blocks edit · Unlock in Properties".into()
                 } else if v.message.is_empty() || v.message == "Opened" {

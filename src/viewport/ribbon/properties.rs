@@ -462,52 +462,61 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
     let kind = w.wall_type;
     let core = kind.map_or(w.width, |k| project.wall_types[k].core());
     let extra = w.width - core;
-    r = r.child(detail(
-        format!("Wall {} · {:.1}°", w.id, w.angle()),
-        caption(format!("Length  {:.3} m", w.length()), 14., INK),
-    ));
-    r = r.child(detail(
-        if let Some(k) = kind {
-            let count = project
-                .levels
-                .iter()
-                .flat_map(|l| &l.walls)
-                .filter(|w| w.wall_type == Some(k))
-                .count();
-            format!("Shared core width · {count} walls")
-        } else {
-            "Width".to_owned()
-        },
-        stepper(
-            format!("{core} mm"),
-            50,
-            |d| if d < 0 { core > 50 } else { w.width < 1000 },
-            move |s, d| {
-                s.editor.edit(|p| {
-                    let width = (p.project.levels[p.level].walls[i].width as i32 + d)
-                        .clamp(50 + extra as i32, 1000);
-                    p.project.set_width(p.level, i, width as u16)
-                })
+    r = r.child(
+        detail(
+            format!("Wall {} · {:.1}°", w.id, w.angle()),
+            caption(format!("Length  {:.3} m", w.length()), 14., INK),
+        )
+        .key("wall-length"),
+    );
+    r = r.child(
+        detail(
+            if let Some(k) = kind {
+                let count = project
+                    .levels
+                    .iter()
+                    .flat_map(|l| &l.walls)
+                    .filter(|w| w.wall_type == Some(k))
+                    .count();
+                format!("Shared core width · {count} walls")
+            } else {
+                "Width".to_owned()
             },
-        ),
-    ));
-    if !w.to_next {
-        let height = w.height as i32;
-        let min = w.minimum_height();
-        r = r.child(detail(
-            "Height",
             stepper(
-                format!("{height} mm"),
-                100,
-                |d| if d < 0 { height > min } else { height < 20000 },
+                format!("{core} mm"),
+                50,
+                |d| if d < 0 { core > 50 } else { w.width < 1000 },
                 move |s, d| {
                     s.editor.edit(|p| {
-                        p.project.levels[p.level].walls[i].height =
-                            (height + d).clamp(min, 20000) as u16
+                        let width = (p.project.levels[p.level].walls[i].width as i32 + d)
+                            .clamp(50 + extra as i32, 1000);
+                        p.project.set_width(p.level, i, width as u16)
                     })
                 },
             ),
-        ))
+        )
+        .key("wall-width"),
+    );
+    if !w.to_next {
+        let height = w.height as i32;
+        let min = w.minimum_height();
+        r = r.child(
+            detail(
+                "Height",
+                stepper(
+                    format!("{height} mm"),
+                    100,
+                    |d| if d < 0 { height > min } else { height < 20000 },
+                    move |s, d| {
+                        s.editor.edit(|p| {
+                            p.project.levels[p.level].walls[i].height =
+                                (height + d).clamp(min, 20000) as u16
+                        })
+                    },
+                ),
+            )
+            .key("wall-height"),
+        )
     }
     if p.level + 1 < project.levels.len() {
         r = r.child(detail("Wall top", link(v, Some(i))))
@@ -542,7 +551,7 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
             },
         ))
     }
-    r = r.child(detail("Wall type", types));
+    r = r.child(detail("Wall type", types).key("wall-type-controls"));
     if !w.inserts.is_empty() {
         let current = w.inserts.iter().position(|o| Some(o.id) == v.ui.opening);
         let labels = w
