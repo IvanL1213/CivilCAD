@@ -464,6 +464,8 @@ pub struct Level {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub footings: Vec<crate::footings::Footing>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roofs: Vec<crate::roofs::Roof>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beams: Vec<crate::beams::Beam>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub columns: Vec<crate::columns::Column>,
@@ -669,6 +671,7 @@ impl Level {
             columns: vec![],
             beams: vec![],
             footings: vec![],
+            roofs: vec![],
             tags: vec![],
             name: None,
             elevation_mm,
@@ -724,7 +727,7 @@ pub struct Project {
     next_id: u64,
     pub levels: Vec<Level>,
 }
-const PROJECT_VERSION: u8 = 27;
+const PROJECT_VERSION: u8 = 28;
 impl Default for Project {
     fn default() -> Self {
         Self {
@@ -955,6 +958,7 @@ impl Project {
         self.levels.len() > 1
             && self.levels[i].columns.is_empty()
             && self.levels[i].footings.is_empty()
+            && self.levels[i].roofs.is_empty()
             && (i == 0 || !self.levels[i - 1].columns.iter().any(|c| c.to_next))
             && self.levels[i].walls.is_empty()
             && self.levels[i].slab.is_none()
@@ -979,6 +983,15 @@ impl Project {
             .collect())
     }
 
+    pub fn add_roof(&mut self, level: usize, mut roof: crate::roofs::Roof) -> Option<u64> {
+        if !roof.valid() {
+            return None;
+        }
+        roof.id = self.next_id;
+        self.next_id += 1;
+        self.levels[level].roofs.push(roof);
+        Some(roof.id)
+    }
     pub fn add_slab(&mut self, level: usize, thickness_mm: u16) {
         if self.levels[level].slab.is_none() && (50..=1000).contains(&thickness_mm) {
             self.levels[level].slab = Some(Slab {
@@ -1264,6 +1277,11 @@ impl Project {
             || !project
                 .levels
                 .iter()
+                .flat_map(|l| &l.roofs)
+                .all(|r| unique(r.id) && r.valid())
+            || !project
+                .levels
+                .iter()
                 .filter_map(|l| l.slab.as_ref())
                 .all(|s| unique(s.id) && (50..=1000).contains(&s.thickness_mm))
             || !project.levels.iter().all(|l| {
@@ -1492,6 +1510,9 @@ impl Plan {
                 self.project.place_beam(self.level, b);
             }
             self.project.levels[self.level].tags = self.project.levels[source].tags.clone();
+            for roof in self.project.levels[source].roofs.clone() {
+                self.project.add_roof(self.level, roof);
+            }
             if let Some(s) = &self.project.levels[source].slab {
                 self.project.add_slab(self.level, s.thickness_mm);
             }

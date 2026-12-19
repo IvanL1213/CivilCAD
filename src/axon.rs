@@ -160,6 +160,7 @@ fn solids(building: &Project, view: View) -> Vec<Solid> {
         if !view.visible(level) {
             continue;
         }
+        roof_solids(&mut solids, level, floor, view);
         for f in &floor.footings {
             push_solid(
                 &mut solids,
@@ -426,4 +427,59 @@ fn select_in_3d_respects_wall_cutouts_and_floor_isolation() {
     );
     view.only = Some(0);
     assert_eq!(pick(&plan.project, view, upper), None);
+}
+
+fn roof_solids(solids: &mut Vec<Solid>, level: usize, floor: &crate::model::Level, view: View) {
+    use crate::roofs::clip;
+    for roof in &floor.roofs {
+        for panel in roof.panels() {
+            let z = |p| panel.z(p) + f64::from(floor.metres());
+            let t = panel.thickness;
+            let mut rings = vec![panel.ring.clone()];
+            let mut lo = f64::NEG_INFINITY;
+            let mut hi = f64::INFINITY;
+            if let Some(b) = view.section {
+                lo = b.min[2].into();
+                hi = b.max[2].into();
+                let ring = b.ring(panel.ring.iter().map(|p| p.map(|v| v as f32)).collect());
+                let ring = ring
+                    .into_iter()
+                    .map(|p| p.map(f64::from))
+                    .collect::<Vec<_>>();
+                rings = vec![clip(&clip(&ring, |q| z(q) + t - lo), |q| hi - z(q))];
+                // Subdivide where either sloping face transitions into a horizontal cut.
+                for cut in [lo, hi - t] {
+                    let mut next = vec![];
+                    for ring in rings {
+                        if ring.iter().any(|&p| z(p) > cut + 1e-8)
+                            && ring.iter().any(|&p| z(p) < cut - 1e-8)
+                        {
+                            next.push(clip(&ring, |q| z(q) - cut));
+                            next.push(clip(&ring, |q| cut - z(q)));
+                        } else {
+                            next.push(ring);
+                        }
+                    }
+                    rings = next;
+                }
+            }
+            for ring in rings {
+                if ring.len() < 3
+                    || !ring
+                        .iter()
+                        .any(|&q| z(q) < hi - 1e-7 && z(q) + t > lo + 1e-7)
+                {
+                    continue;
+                }
+                let mut vertices = Vec::new();
+                for h in [0., t] {
+                    for &p in &ring {
+                        let [x, y] = view.rotate(p.map(|v| v as f32));
+                        vertices.push([x, y, (z(p) + h).clamp(lo, hi) as f32]);
+                    }
+                }
+                solids.push((level, roof.id, vertices));
+            }
+        }
+    }
 }

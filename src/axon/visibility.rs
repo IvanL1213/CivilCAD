@@ -5,6 +5,7 @@ use glam::DVec3;
 
 // Yaw is already applied to the vertices. Only the signs of the
 // facing tests matter for vertical sides and horizontal tops.
+#[cfg(test)]
 const EYE: DVec3 = DVec3::new(1., -1., 1.);
 const EPS: f64 = 1e-6;
 pub(super) struct Face {
@@ -15,15 +16,13 @@ pub(super) struct Face {
     pub source: usize,
 }
 impl Face {
-    fn new(source: usize, vertices: Vec<DVec3>, side: Option<usize>) -> Option<Self> {
-        let normal = if side.is_none() {
-            DVec3::Z
-        } else {
-            (vertices[1] - vertices[0])
-                .cross(vertices[2] - vertices[0])
-                .normalize_or_zero()
-        };
-        let dot = normal.dot(EYE);
+    fn new(source: usize, vertices: Vec<DVec3>, side: Option<usize>, eye: DVec3) -> Option<Self> {
+        let normal = vertices[1..]
+            .windows(2)
+            .map(|v| (v[0] - vertices[0]).cross(v[1] - vertices[0]))
+            .sum::<DVec3>()
+            .normalize_or_zero();
+        let dot = normal.dot(eye);
         if dot <= 1e-10 {
             return None;
         }
@@ -32,7 +31,18 @@ impl Face {
             source,
             normal,
             side,
-            shade: side.map_or(2, |i| i % 2),
+            shade: if normal.z < -0.0001 {
+                3
+            } else if normal.z > 0.0001 && normal.z < 0.99999 {
+                match normal.dot(DVec3::new(-0.4, -0.65, 0.7)) {
+                    n if n > 0.85 => 2,
+                    n if n > 0.6 => 4,
+                    n if n > 0.4 => 1,
+                    _ => 3,
+                }
+            } else {
+                side.map_or(2, |i| i % 2)
+            },
         })
     }
     fn split(
@@ -85,21 +95,28 @@ impl Face {
 pub(super) fn surface(vertices: &[[f32; 3]], side: Option<usize>) -> Vec<[f32; 3]> {
     let n = vertices.len() / 2;
     if let Some(i) = side {
+        if i == n {
+            return vertices[..n].iter().rev().copied().collect();
+        }
         let j = (i + 1) % n;
         vec![vertices[i], vertices[j], vertices[j + n], vertices[i + n]]
     } else {
         vertices[n..].to_vec()
     }
 }
+#[cfg(test)]
 pub(super) fn ordered(solids: &[Solid]) -> Vec<Face> {
+    ordered_from(solids, EYE)
+}
+pub(super) fn ordered_from(solids: &[Solid], eye: DVec3) -> Vec<Face> {
     let mut faces = Vec::with_capacity(3 * solids.len());
     for (source, (_, _, corners)) in solids.iter().enumerate() {
-        for side in (0..corners.len() / 2).map(Some).chain([None]) {
+        for side in (0..=corners.len() / 2).map(Some).chain([None]) {
             let vertices = surface(corners, side)
                 .into_iter()
                 .map(|v| DVec3::from(v.map(f64::from)))
                 .collect();
-            if let Some(face) = Face::new(source, vertices, side) {
+            if let Some(face) = Face::new(source, vertices, side, eye) {
                 faces.push(face);
             }
         }

@@ -16,6 +16,10 @@ pub(super) fn symbol(key: &str) -> Option<&'static Icon> {
             "column",
             "M4 3H20V6H4ZM4 18H20V21H4ZM7 6V18M17 6V18M12 6V18"
         ),
+        "roof" => symbol!(
+            "roof",
+            "M2 15L9 6H16L22 15H2ZM9 6L6 15M16 6L18 15M4 15V19H20V15"
+        ),
         "w" => symbol!("wall", "M3 20V4H21V9H8V20ZM3 9H8M8 4V9M14 4V9M3 15H8"),
         "door" => symbol!("door", "M2 20H22M5 20V4H18V20M5 4L14 7V22L5 20M11 13V14"),
         "window" => symbol!("window", "M3 4H21V20H3ZM12 4V20M3 12H21"),

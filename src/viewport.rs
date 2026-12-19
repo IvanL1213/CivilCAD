@@ -10,6 +10,7 @@ mod align;
 mod constraints;
 mod footings;
 mod preselection;
+mod roof;
 mod section_box;
 mod selection;
 mod structure;
@@ -55,6 +56,7 @@ enum GapMode {
 }
 #[derive(PartialEq, Clone, Copy)]
 enum Tool {
+    Roof,
     Column(Placement),
     Beam(Option<u64>),
     Footing,
@@ -131,6 +133,8 @@ pub struct Viewport {
     multi: selection::Ids,
     previous: selection::Ids,
     slab_selected: bool,
+    roof_id: Option<u64>,
+    roof_draft: crate::roofs::Roof,
     pub direction: Option<Direction>,
     pub cut: Option<Section>,
     elevation_cache: std::cell::RefCell<Option<(Project, Rc<Elevation>)>>,
@@ -234,6 +238,8 @@ impl Viewport {
             multi: Default::default(),
             previous: Default::default(),
             slab_selected: false,
+            roof_id: None,
+            roof_draft: Default::default(),
             direction: None,
             cut: None,
             elevation_cache: Default::default(),
@@ -506,6 +512,7 @@ impl Viewport {
             .or_else(|| p.beam.map(|i| l.beams[i].id))
             .or_else(|| p.footing.map(|i| l.footings[i].id))
             .or_else(|| p.selected.map(|i| l.walls[i].id))
+            .or_else(|| self.selected_roof().map(|r| r.id))
             .or_else(|| l.slab.as_ref().filter(|_| self.slab_selected).map(|s| s.id))
     }
     fn clear_3d_selection(&mut self) {
@@ -526,6 +533,7 @@ impl Viewport {
         self.multi.clear();
         self.cycle = None;
         self.slab_selected = false;
+        self.roof_id = None;
         self.orbit_target = None;
         let p = &mut self.editor.plan;
         p.selected = None;
@@ -542,6 +550,7 @@ impl Viewport {
         let p = &mut self.editor.plan;
         p.level = level;
         let l = &p.project.levels[level];
+        self.roof_id = l.roofs.iter().find(|r| r.id == id).map(|r| r.id);
         self.slab_selected = l.slab.as_ref().is_some_and(|s| s.id == id);
         p.column = l.columns.iter().position(|c| c.id == id);
         p.beam = l.beams.iter().position(|b| b.id == id);
@@ -563,7 +572,10 @@ impl Viewport {
         if let Some(camera) = self.plan_camera.take() {
             self.camera = camera;
         }
-        if let Some([x, y, _]) = crate::axon::selection_center(&self.editor.plan) {
+        if let Some([x, y, _]) = crate::axon::selection_center(&self.editor.plan).or_else(|| {
+            self.selected_roof()
+                .map(|_| crate::axon::set_center(&self.editor.plan.project, &self.selected_ids()))
+        }) {
             self.camera.offset = point(-x, y) * self.camera.scale;
         }
         self.slab_selected = false;
@@ -580,9 +592,9 @@ impl Viewport {
         let view = self.axon_view();
         let pivot = crate::axon::selection_center(&self.editor.plan)
             .or_else(|| {
-                (!self.multi.is_empty() || self.slab_selected).then(|| {
-                    crate::axon::set_center(&self.editor.plan.project, &self.selected_ids())
-                })
+                (!self.multi.is_empty() || self.slab_selected || self.roof_id.is_some()).then(
+                    || crate::axon::set_center(&self.editor.plan.project, &self.selected_ids()),
+                )
             })
             .map(|c| (self.editor.plan.level, c))
             .or(self.orbit_target)
@@ -864,6 +876,13 @@ impl Viewport {
         let target = self.snap_target(at);
         let end = target.point;
         match self.tool {
+            Tool::Roof => {
+                if let Some(a) = self.start {
+                    self.finish_roof(self.roof_draft.between(a.point, end));
+                } else {
+                    self.start = Some(target);
+                }
+            }
             Tool::Align(reference) => self.align_click(at, reference),
             Tool::PadBatch { grids } => self.toggle_pad_target(at, grids),
             Tool::PadTransform { copy } => self.commit_pad_transform(end, copy),
@@ -989,6 +1008,7 @@ impl Viewport {
                     return;
                 }
                 let pos = self.world(at);
+                self.roof_id = None;
                 let p = &mut self.editor.plan;
                 p.beam = None;
                 p.footing = None;
@@ -1014,6 +1034,14 @@ impl Viewport {
                 });
                 if p.selected.is_none() {
                     p.footing = l.footings.iter().rposition(|f| f.contains(pos));
+                    if p.footing.is_none() {
+                        self.roof_id = l
+                            .roofs
+                            .iter()
+                            .rev()
+                            .find(|r| r.hit(pos, 6. / self.camera.scale))
+                            .map(|r| r.id);
+                    }
                 }
             }
 
@@ -1256,6 +1284,17 @@ impl Viewport {
                 _ => {}
             }
         }
+        if matches!(key, "delete" | "backspace")
+            && let Some(r) = self.selected_roof()
+        {
+            self.editor.edit(|p| {
+                p.project.levels[p.level]
+                    .roofs
+                    .retain(|roof| roof.id != r.id)
+            });
+            self.clear_3d_selection();
+            return;
+        }
         if self.tool == Tool::Preview && self.selected_id().is_some() {
             if self.slab_selected && matches!(key, "delete" | "backspace") {
                 self.editor.edit(|p| p.project.levels[p.level].slab = None);
@@ -1368,6 +1407,7 @@ impl Viewport {
             return;
         }
         match key {
+            "roof" => self.start_roof(),
             "a" => {
                 self.cancel();
                 self.tool = Tool::Align(None);
@@ -2025,6 +2065,17 @@ impl Viewport {
                 "{name}   ·   {}   ·   Cut in white   ·   Esc for plan",
                 cut.label()
             )
+        } else if self.tool == Tool::Roof {
+            if let Some((a, c)) = self.start.zip(cursor) {
+                let b = self.snap(c);
+                format!(
+                    "Opposite corner · {} × {} mm · Esc cancels",
+                    a.point[0].abs_diff(b[0]),
+                    a.point[1].abs_diff(b[1])
+                )
+            } else {
+                "Roof · Pick two opposite corners or use the wall extents".into()
+            }
         } else if let Some(hint) = chain_hint {
             hint
         } else if self.measuring() {
@@ -2348,6 +2399,7 @@ impl Viewport {
                 crate::dimensions::paint(window, ends, 22., true, Default::default());
                 crate::dimensions::paint_label(window, ends, 22., format!("{length:.3} m"), true);
             }
+            self.paint_roofs(window, camera.origin(area), camera.scale, cursor);
             self.paint_pads(window, camera.origin(area), camera.scale, cursor);
             self.paint_beams(window, camera.origin(area), camera.scale, cursor);
             self.paint_columns(window, camera.origin(area), camera.scale, column_preview);

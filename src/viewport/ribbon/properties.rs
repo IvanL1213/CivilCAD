@@ -473,6 +473,9 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
     if !v.multi.is_empty() {
         return Some(multi::inspector(v, panel));
     }
+    if let Some(r) = v.selected_roof() {
+        return Some(roofs::details(panel, r));
+    }
     if v.slab_selected
         && let Some(slab) = &p.project.levels[p.level].slab
     {

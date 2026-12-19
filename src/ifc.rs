@@ -100,6 +100,41 @@ impl Step {
         ));
         self.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,({rep}))"))
     }
+    fn roof_body(&mut self, roof: crate::roofs::Roof) -> String {
+        let mut bodies = vec![];
+        for panel in roof.panels() {
+            let points = panel
+                .vertices()
+                .into_iter()
+                .map(|[x, y, z]| self.add(format!("IFCCARTESIANPOINT(({x:.8},{y:.8},{z:.8}))")))
+                .collect::<Vec<_>>();
+            let n = points.len() / 2;
+            let mut faces = vec![];
+            let mut loops = vec![(0..n).rev().collect::<Vec<_>>(), (n..2 * n).collect()];
+            for i in 0..n {
+                let j = (i + 1) % n;
+                loops.push(vec![i, j, j + n, i + n]);
+            }
+            for ring in loops {
+                let ids = ring
+                    .iter()
+                    .map(|&i| points[i].as_str())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let poly = self.add(format!("IFCPOLYLOOP(({ids}))"));
+                let bound = self.add(format!("IFCFACEOUTERBOUND({poly},.T.)"));
+                faces.push(self.add(format!("IFCFACE(({bound}))")));
+            }
+            let shell = self.add(format!("IFCCLOSEDSHELL(({}))", faces.join(",")));
+            bodies.push(self.add(format!("IFCFACETEDBREP({shell})")));
+        }
+        let rep = self.add(format!(
+            "IFCSHAPEREPRESENTATION({},'Body','Brep',({}))",
+            self.context,
+            bodies.join(",")
+        ));
+        self.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,({rep}))"))
+    }
     fn prism(&mut self, points: [[f32; 2]; 4], bottom: f64, height: f64) -> String {
         let outer = self.curve(points.map(|p| p.map(f64::from)));
         let solid = self.solid(&outer, &[], bottom, height);
@@ -272,6 +307,17 @@ impl Step {
                 self.typed_walls[i].push(wall.clone());
             }
             products.push(wall);
+        }
+        for &roof in &floor.roofs {
+            use crate::roofs::Form::*;
+            let kind = match roof.form {
+                Hip => ".HIP_ROOF.",
+                GableX | GableY => ".GABLE_ROOF.",
+                Flat => ".FLAT_ROOF.",
+                ShedX | ShedY => ".SHED_ROOF.",
+            };
+            let body = self.roof_body(roof);
+            products.push(self.element("ROOF", roof.id, "Roof", &at, body, kind));
         }
         let rooms = crate::rooms::detect(&floor.walls);
         let assignments = crate::rooms::Assignments::new(&rooms, &floor.tags);

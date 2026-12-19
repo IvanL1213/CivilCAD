@@ -484,7 +484,72 @@ fn visible(faces: &[Face]) -> Vec<Panel> {
     result
 }
 
+pub struct RoofFace {
+    pub points: Vec<[f32; 2]>,
+    pub cut: bool,
+    pub edge: bool,
+    depth: f32,
+}
+fn roof_faces(project: &Project, side: Direction, cut: Option<Section>) -> Vec<RoofFace> {
+    let depth = cut.map(|c| side.project([c.coordinate as f32 / 1000.; 2])[1]);
+    let mut faces = vec![];
+    for floor in &project.levels {
+        for roof in &floor.roofs {
+            for panel in roof.panels() {
+                let project = |p: [f64; 2]| side.project(p.map(|v| v as f32));
+                let ring = if let Some(z) = depth {
+                    crate::roofs::clip(&panel.ring, |p| f64::from(z - project(p)[1]))
+                } else {
+                    panel.ring.clone()
+                };
+                if ring.len() < 3 {
+                    continue;
+                }
+                let vertex = |p, h: f64| [project(p)[0], floor.metres() + (panel.z(p) + h) as f32];
+                let t = panel.thickness;
+                let top: Vec<_> = ring.iter().map(|&p| vertex(p, t)).collect();
+                let area = top
+                    .iter()
+                    .zip(top.iter().cycle().skip(1))
+                    .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
+                    .sum::<f32>();
+                if area.abs() > 1e-5 {
+                    let points = if area > 0. {
+                        top
+                    } else {
+                        ring.iter().map(|&p| vertex(p, 0.)).collect()
+                    };
+                    faces.push(RoofFace {
+                        points,
+                        depth: ring.iter().map(|&p| project(p)[1]).sum::<f32>() / ring.len() as f32,
+                        cut: false,
+                        edge: false,
+                    });
+                }
+                for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                    let [x, d] = project(a);
+                    let [y, e] = project(b);
+                    if y <= x + 1e-6 {
+                        continue;
+                    }
+                    let is_cut =
+                        depth.is_some_and(|z| (z - d).abs() < 1e-5 && (z - e).abs() < 1e-5);
+                    faces.push(RoofFace {
+                        points: vec![vertex(a, 0.), vertex(b, 0.), vertex(b, t), vertex(a, t)],
+                        depth: (d + e) * 0.5,
+                        cut: is_cut,
+                        edge: true,
+                    });
+                }
+            }
+        }
+    }
+    faces.sort_by(|a, b| a.cut.cmp(&b.cut).then(a.depth.total_cmp(&b.depth)));
+    faces
+}
+
 pub struct Elevation {
+    pub roofs: Vec<RoofFace>,
     pub panels: Vec<Panel>,
     pub levels: Vec<f32>,
     pub names: Vec<String>,
@@ -493,12 +558,20 @@ pub struct Elevation {
 }
 impl Elevation {
     pub fn new(project: &Project, direction: Direction) -> Self {
-        Self::from_faces(project, faces(project, direction))
+        Self::from_faces(
+            project,
+            faces(project, direction),
+            roof_faces(project, direction, None),
+        )
     }
     pub fn section(project: &Project, cut: Section) -> Self {
-        Self::from_faces(project, cut.faces(project))
+        Self::from_faces(
+            project,
+            cut.faces(project),
+            roof_faces(project, cut.side, Some(cut)),
+        )
     }
-    fn from_faces(project: &Project, geometry: Vec<Face>) -> Self {
+    fn from_faces(project: &Project, geometry: Vec<Face>, roofs: Vec<RoofFace>) -> Self {
         let panels = visible(&geometry);
         let levels: Vec<_> = project.levels.iter().map(|l| l.metres()).collect();
         let mut min = [f32::INFINITY, levels[0]];
@@ -509,13 +582,20 @@ impl Elevation {
             min[1] = min[1].min(p.bottom);
             max[1] = max[1].max(p.top);
         }
-        if panels.is_empty() {
+        for pt in roofs.iter().flat_map(|r| &r.points) {
+            for i in 0..2 {
+                min[i] = min[i].min(pt[i]);
+                max[i] = max[i].max(pt[i]);
+            }
+        }
+        if panels.is_empty() && roofs.is_empty() {
             min[0] = -5.;
             max[0] = 5.;
             max[1] += 3.;
         }
         Self {
             panels,
+            roofs,
             levels,
             names: project
                 .levels
@@ -584,6 +664,26 @@ impl Elevation {
                     }
                 }
             }
+        }
+        for face in &self.roofs {
+            let path = rune::shape::Path::new().polygon(
+                face.points
+                    .iter()
+                    .map(|&[x, z]| screen(x, z).to_array())
+                    .collect::<Vec<_>>(),
+            );
+            window.path(
+                path.clone(),
+                None,
+                rgb(if face.cut {
+                    0xffffff
+                } else if face.edge {
+                    0xaaaaaa
+                } else {
+                    0x666666
+                }),
+            );
+            window.path(path, Some(1.), rgb(0x252525));
         }
         let mut previous = f32::NEG_INFINITY;
         for (i, &z) in self.levels.iter().enumerate() {
