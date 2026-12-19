@@ -42,6 +42,7 @@ const TABS: [Tab; 9] = [
 #[derive(Default)]
 pub(super) struct Ribbon {
     tab: Tab,
+    railing_for: Option<u64>,
     pub(super) show_locks: bool,
     pub(super) align_preference: align::Preference,
     opening: Option<u64>,

@@ -66,6 +66,16 @@ pub struct Panel {
     wall_base: Option<f64>,
 }
 impl Panel {
+    // Each post has a horizontal tread base and a top cut to the underside
+    // of the sloping rail. The rail itself has two parallel planes.
+    pub fn rail(ring: Vec<Pt>, plane: [f64; 3], base: Option<f64>) -> Self {
+        Self {
+            ring,
+            plane,
+            wall_base: base,
+            thickness: if base.is_some() { 0. } else { 0.05 },
+        }
+    }
     pub fn z(&self, [x, y]: Pt) -> f64 {
         self.plane[0] * x + self.plane[1] * y + self.plane[2]
     }

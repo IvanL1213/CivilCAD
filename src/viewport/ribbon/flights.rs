@@ -1,5 +1,23 @@
 use super::*;
-use crate::stairs::Stair;
+use crate::stairs::{Sides, Stair, Style};
+fn sides(s: Stair) -> El {
+    picker(
+        "stair-sides",
+        Sides::ALL.map(|side| side.label().to_string()).to_vec(),
+        Sides::ALL.iter().position(|&x| x == s.railing.sides),
+        "Railings",
+        |v, i| v.change_stair(|s| s.railing.sides = Sides::ALL[i]),
+    )
+}
+fn style(s: Stair) -> El {
+    picker(
+        "stair-style",
+        vec!["Open posts".into(), "Balusters".into()],
+        Some(usize::from(s.railing.style == Style::Balusters)),
+        "Railing style",
+        |v, i| v.change_stair(|s| s.railing.style = [Style::Posts, Style::Balusters][i]),
+    )
+}
 fn size_control(value: u16, step: i32, lo: i32, hi: i32, field: fn(&mut Stair) -> &mut u16) -> El {
     stepper(
         format!("{value} mm"),
@@ -41,7 +59,11 @@ pub(super) fn tools(v: &Viewport, mut row: El) -> El {
             caption(summary(s, gap), 13., INK),
         ));
         for (name, ctrl) in dimensions(s) {
-            row = row.child(group(name, ctrl));
+            row = row.child(group(name, ctrl).key(name));
+        }
+        row = row.child(group("Railings", sides(s)).key("rail-group"));
+        if s.railing.sides != Sides::None {
+            row = row.child(group("Style", style(s)).key("rail-type-group"));
         }
     } else if p.level + 1 == p.project.levels.len() && p.project.can_add_level() {
         row = row.child(group(
@@ -56,10 +78,13 @@ pub(super) fn tools(v: &Viewport, mut row: El) -> El {
             .key("stair-add-level"),
         ));
     }
-    row.child(group(
-        "Placement",
-        action("Cancel", Viewport::cancel).key("stair-cancel"),
-    ))
+    row.child(
+        group(
+            "Placement",
+            action("Cancel", Viewport::cancel).key("stair-cancel"),
+        )
+        .key("stair-placement"),
+    )
 }
 pub(super) fn details(v: &Viewport, mut panel: El, s: Stair, gap: i32) -> El {
     let p = &v.editor.plan;
@@ -81,6 +106,43 @@ pub(super) fn details(v: &Viewport, mut panel: El, s: Stair, gap: i32) -> El {
         ),
         caption(summary(s, gap), 13., WHITE),
     ));
+    let rails = v.ui.railing_for == Some(s.id);
+    panel = panel.child(
+        line()
+            .gap(4.)
+            .child(
+                button("Flight", !rails, true)
+                    .key("stair-flight")
+                    .on_press(|v: &mut Viewport| v.ui.railing_for = None),
+            )
+            .child(
+                button("Railings", rails, true)
+                    .key("stair-railings")
+                    .on_press(move |v: &mut Viewport| v.ui.railing_for = Some(s.id)),
+            ),
+    );
+    if rails {
+        panel = panel.child(detail("Railings · looking up", sides(s)));
+        if s.railing.sides != Sides::None {
+            panel = panel
+                .child(detail("Railing style", style(s)))
+                .child(
+                    detail(
+                        "Rail height",
+                        size_control(s.railing.height, 25, 500, 1800, |s| &mut s.railing.height),
+                    )
+                    .key("rail-height"),
+                )
+                .child(
+                    detail(
+                        "Inset from tread edge",
+                        size_control(s.railing.inset, 5, 30, 200, |s| &mut s.railing.inset),
+                    )
+                    .key("rail-inset"),
+                );
+        }
+        return panel;
+    }
     panel = panel.child(detail(
         status,
         action(
@@ -105,16 +167,19 @@ pub(super) fn details(v: &Viewport, mut panel: El, s: Stair, gap: i32) -> El {
     for (name, ctrl) in dimensions(s) {
         panel = panel.child(detail(name, ctrl));
     }
-    panel
-        .child(
-            action("Reverse direction", move |v| {
-                v.change_stair(|s| {
-                    let [_, a, b, _] = s.footprint(gap);
-                    s.start = [0, 1].map(|i| ((a[i] + b[i]) * 0.5).round() as i32);
-                    s.direction = s.direction.map(i32::saturating_neg);
+    panel.child(
+        line()
+            .gap(4.)
+            .child(
+                action("Reverse", move |v| {
+                    v.change_stair(|s| {
+                        let [_, a, b, _] = s.footprint(gap);
+                        s.start = [0, 1].map(|i| ((a[i] + b[i]) * 0.5).round() as i32);
+                        s.direction = s.direction.map(i32::saturating_neg);
+                    })
                 })
-            })
-            .key("stair-reverse"),
-        )
-        .child(action("Delete stair", |v| v.command("delete")).key("stair-delete"))
+                .key("stair-reverse"),
+            )
+            .child(action("Delete stair", |v| v.command("delete")).key("stair-delete")),
+    )
 }

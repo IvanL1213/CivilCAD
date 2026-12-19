@@ -340,7 +340,27 @@ impl Step {
                 f64::from(gap) / 1000. / f64::from(n),
                 f64::from(s.going) / 1000.
             );
-            products.push(self.element("STAIRFLIGHT", s.id, "Straight flight", &at, body, &tail));
+            let flight = self.element("STAIRFLIGHT", s.id, "Straight flight", &at, body, &tail);
+            for side in s.railing.sides.active() {
+                let key = format!("ST{}-{}", s.id, side.label());
+                let body = self.panel_body(s.rail_panels(gap, side));
+                let local = self.placement(&at, 0.);
+                let rail = self.root(
+                    "RAILING",
+                    &key,
+                    format!(
+                        "'{} stair railing',$,$,{local},{body},'{key}',.GUARDRAIL.",
+                        side.label()
+                    ),
+                );
+                self.root(
+                    "RELCONNECTSELEMENTS",
+                    &key,
+                    format!("$,$,$,{flight},{rail}"),
+                );
+                products.push(rail);
+            }
+            products.push(flight);
         }
         let rooms = crate::rooms::detect(&floor.walls);
         let slab_rooms = project.slab_rooms(index);

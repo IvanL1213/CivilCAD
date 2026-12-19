@@ -573,6 +573,20 @@ fn vertical_page(
             writeln!(out, "{:.4} {:.4} m {:.4} {:.4} l S", x(a), y(b), x(c), y(d)).unwrap();
         }
     }
+    for rail in &view.rails {
+        writeln!(out, "{INK} rg").unwrap();
+        for (i, &[a, b]) in rail.iter().enumerate() {
+            writeln!(
+                out,
+                "{:.4} {:.4} {}",
+                x(a),
+                y(b),
+                if i == 0 { "m" } else { "l" }
+            )
+            .unwrap();
+        }
+        out.push_str("h f\n");
+    }
     for face in &view.roofs {
         let color = if face.cut {
             INK
@@ -625,7 +639,7 @@ fn vertical_page(
             prior = height;
         }
     }
-    if view.panels.is_empty() && view.roofs.is_empty() {
+    if view.panels.is_empty() && view.roofs.is_empty() && view.rails.is_empty() {
         text(&mut out, 170., 184., 4., false, INK, "No building geometry");
     }
     out.push_str(

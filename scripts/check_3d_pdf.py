@@ -121,7 +121,9 @@ if __name__ == "__main__":
         if args.links:
             witness_graphics(root)
         check(root / "roof-section.pdf", ["Section S10"], [301])
-        check(root / "stair-section.pdf", ["Section S10"], [301])
+        bare = check(root / "stair-section.pdf", ["Section S10"], [301])
+        guarded = check(root / "rail-section.pdf", ["Section S10"], [301])
+        assert bare[0][0] != guarded[0][0]
         check(root / "gable.pdf", ["North", "East", "South", "West"], [201, 202, 203, 204])
         saved = check(root / "saved.pdf", ["Frame overview", "Footings below", "Corner joint"])
         assert len({drawing for drawing, _ in saved}) == 3

@@ -1,6 +1,8 @@
 //! Straight flights. Coordinates in mm, solid vertices in metres.
+mod railings;
 use crate::model::{Project, XY};
 use glam::DVec2;
+pub use railings::{Railing, Sides, Style};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -12,6 +14,8 @@ pub struct Stair {
     pub going: u16,
     pub max_rise: u16,
     pub opening: bool,
+    #[serde(default)]
+    pub railing: Railing,
 }
 impl Default for Stair {
     fn default() -> Self {
@@ -23,6 +27,10 @@ impl Default for Stair {
             going: 280,
             max_rise: 180,
             opening: true,
+            railing: Railing {
+                sides: Sides::Both,
+                ..Default::default()
+            },
         }
     }
 }
@@ -37,6 +45,7 @@ impl Stair {
             && (500..=5000).contains(&self.width)
             && (150..=500).contains(&self.going)
             && (100..=250).contains(&self.max_rise)
+            && self.railing.valid()
             && self.direction != [0, 0]
             && self.start.iter().all(|x| x.unsigned_abs() <= 10_000_000)
     }
@@ -94,6 +103,7 @@ impl Stair {
             ]);
         }
         lines.push([self.at(end * 0.08, 0.), self.at(tip, 0.)]);
+        lines.extend(self.rail_lines(gap));
         lines
     }
 }

@@ -26,7 +26,26 @@ def check(path):
         volume = ifcopenshell.util.shape.get_volume(shape.geometry)
         assert math.isfinite(volume) and volume > 0, (path, obj, volume)
         volumes[obj.id()] = volume
+    if path.stem == "railings":
+        flight, = model.by_type("IfcStairFlight")
+        rails = {r.Tag: r for r in model.by_type("IfcRailing")}
+        assert set(rails) == {"ST21-Left", "ST21-Right"}
+        for tag, y in [("ST21-Left", 3.49), ("ST21-Right", 2.51)]:
+            rail = rails[tag]
+            assert rail.PredefinedType == "GUARDRAIL"
+            connection, = rail.ConnectedFrom
+            assert connection.RelatingElement == flight
+            shape = ifcopenshell.geom.create_shape(settings, rail)
+            vertices = ifcopenshell.util.shape.get_vertices(shape.geometry)
+            assert math.isclose(vertices[:, 2].min(), 3 / 17, abs_tol=1e-6)
+            assert math.isclose(vertices[:, 2].max(), 3.95, abs_tol=1e-6)
+            assert math.isclose(vertices[:, 1].min(), y - 0.025, abs_tol=1e-6)
+            assert math.isclose(vertices[:, 1].max(), y + 0.025, abs_tol=1e-6)
+            # Each tread carries two balusters with their tops cut to the rail.
+            expected = 4.48 * 0.05**2 + 32 * 0.032**2 * (0.9 + 1.5 / 17)
+            assert math.isclose(volumes[rail.id()], expected, abs_tol=1e-6)
     if path.stem == "stairs":
+        assert not model.by_type("IfcRailing")
         flight, = model.by_type("IfcStairFlight")
         assert flight.PredefinedType == "STRAIGHT"
         assert (flight.NumberOfRisers, flight.NumberOfTreads) == (17, 16)
