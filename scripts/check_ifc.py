@@ -26,6 +26,14 @@ def check(path):
         volume = ifcopenshell.util.shape.get_volume(shape.geometry)
         assert math.isfinite(volume) and volume > 0, (path, obj, volume)
         volumes[obj.id()] = volume
+    if path.stem == "roof":
+        roof, = model.by_type("IfcRoof")
+        assert roof.PredefinedType == "HIP_ROOF"
+        assert math.isclose(volumes[roof.id()], 12.1 * 8.9 * 0.2, abs_tol=1e-5)
+        shape = ifcopenshell.geom.create_shape(settings, roof)
+        elevations = shape.geometry.verts[2::3]
+        assert math.isclose(min(elevations), 3 - 0.45 / math.sqrt(3), abs_tol=1e-6)
+        assert math.isclose(max(elevations), 3.2 + 4 / math.sqrt(3), abs_tol=1e-6)
     if path.stem == "footings":
         pads = model.by_type("IfcFooting")
         assert len(pads) == 6

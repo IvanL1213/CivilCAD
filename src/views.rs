@@ -51,6 +51,7 @@ impl Project {
                     .chain(l.beams.iter().map(|b| b.id))
                     .chain(l.columns.iter().map(|c| c.id))
                     .chain(l.footings.iter().map(|f| f.id))
+                    .chain(l.roofs.iter().map(|r| r.id))
                     .chain(l.slab.iter().map(|s| s.id))
             })
             .collect()

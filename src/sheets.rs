@@ -93,6 +93,13 @@ impl Drawing {
             d.paths.push((vec![a, b, c, d1, a, c], 0., INK));
             d.paths.push((vec![b, d1], 0., INK));
         }
+        for roof in &floor.roofs {
+            for panel in roof.panels() {
+                let mut ring = panel.ring;
+                ring.push(ring[0]);
+                d.paths.push((ring, 0., INK));
+            }
+        }
         for dim in &floor.dimensions {
             let Some(ends) = dim.points(&floor.walls) else {
                 continue;
@@ -557,6 +564,30 @@ fn vertical_page(
             .unwrap();
         }
     }
+    for face in &view.roofs {
+        let color = if face.cut {
+            INK
+        } else if face.edge {
+            "0.52 0.55 0.58"
+        } else {
+            "0.76 0.78 0.80"
+        };
+        writeln!(out, "{color} rg {INK} RG 0.18 w").unwrap();
+        for (i, &[a, b]) in face.points.iter().enumerate() {
+            writeln!(
+                out,
+                "{:.4} {:.4} {}",
+                x(a),
+                y(b),
+                if i == 0 { "m" } else { "l" }
+            )
+            .unwrap();
+        }
+        out.push_str(
+            "h B
+",
+        );
+    }
     let mut prior = f64::NEG_INFINITY;
     for (n, &z) in view.levels.iter().enumerate() {
         let height = y(z);
@@ -582,7 +613,7 @@ fn vertical_page(
             prior = height;
         }
     }
-    if view.panels.is_empty() {
+    if view.panels.is_empty() && view.roofs.is_empty() {
         text(&mut out, 170., 184., 4., false, INK, "No building geometry");
     }
     out.push_str(

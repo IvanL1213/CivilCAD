@@ -14,6 +14,7 @@ mod locks;
 mod materials;
 mod model;
 mod review;
+mod roofs;
 mod rooms;
 mod schedule;
 mod sheets;

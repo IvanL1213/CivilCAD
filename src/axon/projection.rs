@@ -215,7 +215,12 @@ impl Projection {
                 }
                 continue;
             }
-            for face in visibility::ordered(group) {
+            let eye = glam::DVec3::new(
+                1.,
+                -1.,
+                std::f64::consts::SQRT_2 * f64::from(view.orientation.pitch).to_radians().tan(),
+            );
+            for face in visibility::ordered_from(group, eye) {
                 let points = face
                     .vertices
                     .into_iter()
@@ -229,7 +234,11 @@ impl Projection {
                 faces.push(Face {
                     level,
                     id: solid.1,
-                    shade: face.shade,
+                    shade: if face.side.is_some() && floor.roofs.iter().any(|r| r.id == solid.1) {
+                        3
+                    } else {
+                        face.shade
+                    },
                     rings: vec![points],
                     corners: Some(corners),
                 });

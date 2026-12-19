@@ -13,6 +13,7 @@ mod pdf;
 mod project;
 mod properties;
 mod review;
+mod roofs;
 mod rooms;
 mod sets;
 mod structure;
@@ -183,6 +184,7 @@ fn cmd(v: &Viewport, key: &'static str, label: &'static str) -> El {
             .is_some_and(|f| key == "c" || key == "m" && f.host.is_none())
         || key == "delete"
             && (!v.multi.is_empty()
+                || v.roof_id.is_some()
                 || v.slab_selected
                 || v.editor.plan.beam.is_some()
                 || v.editor.plan.footing.is_some()))
@@ -236,6 +238,7 @@ fn tools(v: &Viewport) -> El {
         "tools-{}-{:?}-{}-{}",
         match v.tool {
             Tool::Measure if v.wall_references.is_some() => "wall-references",
+            Tool::Roof => "roof",
             Tool::Chain { .. } => "chain",
             Tool::Spacing { .. } => "spacing",
             Tool::Equalize { .. } => "equalize",
@@ -274,6 +277,9 @@ fn tools(v: &Viewport) -> El {
     }
     if let Some(form) = v.ui.form {
         return form.controls(v, r);
+    }
+    if v.tool == Tool::Roof {
+        return roofs::tools(v, r);
     }
     if v.measuring()
         && let Some(mode) = v.wall_references
@@ -442,7 +448,15 @@ fn tools(v: &Viewport) -> El {
             let types = &v.editor.plan.project.wall_types;
             let mut r = r.child(group(
                 "Architecture",
-                commands(v, &[("w", "Wall"), ("door", "Door"), ("window", "Window")]),
+                commands(
+                    v,
+                    &[
+                        ("w", "Wall"),
+                        ("door", "Door"),
+                        ("window", "Window"),
+                        ("roof", "Roof"),
+                    ],
+                ),
             ));
             if !types.is_empty() {
                 let labels = std::iter::once("Independent · 200 mm".to_owned())

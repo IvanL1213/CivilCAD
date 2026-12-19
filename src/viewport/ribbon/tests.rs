@@ -3041,3 +3041,82 @@ fn opening_centres_cancel_and_removal_only_drop_dependent_spans() {
     rt.state.editor.history(false);
     assert_eq!(rt.state.editor.plan.project, before);
 }
+
+#[test]
+fn roof_from_wall_extents_can_be_edited_and_deleted_in_3d() {
+    let mut rt = workspace("examples/openings.json");
+    press(&mut rt, "cmd-roof");
+    press(&mut rt, "roof-fit");
+    let r = rt.state.selected_roof().unwrap();
+    assert_eq!((r.min, r.max), ([-7000, -2600], [4200, 5400]));
+    assert!(rt.find("properties").is_some());
+    pick(&mut rt, "roof-form", 1);
+    assert_eq!(
+        rt.state.selected_roof().unwrap().form,
+        crate::roofs::Form::GableX
+    );
+    press(&mut rt, "cmd-3");
+    assert!(rt.state.projection().element_bounds(0, r.id).is_some());
+    click_model(&mut rt, [-1.4, 0., 3.2 + 2.6 / 3_f32.sqrt()]);
+    assert_eq!(rt.state.selected_id(), Some(r.id));
+    rt.frame(0.02);
+    let (x, y) = rt.find("properties").unwrap();
+    rt.wheel(x, y, -300.);
+    rt.frame(0.3);
+    press(&mut rt, "roof-delete");
+    assert!(rt.state.editor.plan.project.levels[0].roofs.is_empty());
+    press(&mut rt, "cmd-z");
+    assert_eq!(rt.state.editor.plan.project.levels[0].roofs[0].id, r.id);
+    press(&mut rt, "cmd-y");
+    assert!(rt.state.editor.plan.project.levels[0].roofs.is_empty());
+}
+
+#[test]
+fn roof_sketch_with_reversed_corners_and_cancel() {
+    let mut rt = workspace("examples/empty-test.json");
+    press(&mut rt, "cmd-roof");
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y);
+    key(&mut rt, Key::Escape);
+    assert!(rt.state.editor.plan.project.levels[0].roofs.is_empty());
+    press(&mut rt, "cmd-roof");
+    tap(&mut rt, x + 128., y - 96.);
+    tap(&mut rt, x - 128., y + 96.);
+    let r = rt.state.selected_roof().unwrap();
+    assert_eq!((r.min, r.max), ([-4000, -3000], [4000, 3000]));
+}
+
+#[test]
+fn export_roof_section() {
+    let rt = workspace("examples/roof.json");
+    let p = &rt.state.editor.plan.project;
+    let cut = p.sections[0].cut;
+    assert!(
+        crate::elevation::Elevation::section(p, cut)
+            .roofs
+            .iter()
+            .any(|f| f.cut)
+    );
+    if let Some(target) = std::env::var_os("CIVILCAD_PDF_TEST_DIR") {
+        std::fs::write(
+            std::path::Path::new(&target).join("roof-section.pdf"),
+            crate::sheets::section(p, cut),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn roof_copy_gets_a_new_id_and_rejects_invalid_edits() {
+    let mut rt = workspace("examples/roof.json");
+    let p = &mut rt.state.editor.plan;
+    p.add_level(true);
+    let mut original = p.project.levels[0].roofs[0];
+    let copy = p.project.levels[1].roofs[0];
+    assert_ne!(original.id, copy.id);
+    original.id = copy.id;
+    assert_eq!(original, copy);
+    assert!(p.project.valid());
+    p.project.levels[1].roofs[0].thickness = 0;
+    assert!(!p.project.valid());
+}

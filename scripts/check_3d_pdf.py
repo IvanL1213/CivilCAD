@@ -120,6 +120,7 @@ if __name__ == "__main__":
             check(root / f"witness-{i}.pdf", ["FLOOR PLAN"], [101])
         if args.links:
             witness_graphics(root)
+        check(root / "roof-section.pdf", ["Section S10"], [301])
         saved = check(root / "saved.pdf", ["Frame overview", "Footings below", "Corner joint"])
         assert len({drawing for drawing, _ in saved}) == 3
         fit = check(root / "fit.pdf", ["Crossing beams"])
