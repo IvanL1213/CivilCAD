@@ -474,7 +474,7 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
         return Some(multi::inspector(v, panel));
     }
     if let Some(r) = v.selected_roof() {
-        return Some(roofs::details(panel, r));
+        return Some(roofs::details(v, panel, r));
     }
     if v.slab_selected
         && let Some(slab) = &p.project.levels[p.level].slab
@@ -552,7 +552,8 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
         )
         .key("wall-width"),
     );
-    if !w.to_next {
+    r = roofs::wall_top(v, i, r);
+    if !w.to_next && w.top_roof.is_none() {
         let height = w.height as i32;
         let min = w.minimum_height();
         r = r.child(
@@ -573,7 +574,7 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
             .key("wall-height"),
         )
     }
-    if p.level + 1 < project.levels.len() {
+    if w.top_roof.is_none() && p.level + 1 < project.levels.len() {
         r = r.child(detail("Wall top", link(v, Some(i))))
     }
     let mut types = col().w_full().gap(4.).child(action("New type", move |s| {

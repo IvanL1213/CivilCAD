@@ -93,7 +93,7 @@ pub(super) fn items(project: &Project, ids: &Ids) -> Vec<Item> {
                 [
                     w.wall_type.is_none().then_some(w.width),
                     None,
-                    (!w.to_next).then_some(w.height),
+                    (!w.to_next && w.top_roof.is_none()).then_some(w.height),
                     None,
                 ],
             );

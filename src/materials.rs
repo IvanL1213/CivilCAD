@@ -84,12 +84,13 @@ impl Project {
             } else {
                 widths.insert(None, w.width);
             }
+            let (gross, net) = self.levels[level].wall_volumes(w);
             for (key, width) in widths {
                 let fraction = f64::from(width) / f64::from(w.width);
                 let q = rows.entry(key).or_default();
                 q.count += 1;
-                q.gross += f64::from(w.volume()) * fraction;
-                q.net += f64::from(w.net_volume()) * fraction;
+                q.gross += gross * fraction;
+                q.net += net * fraction;
             }
         }
         rows

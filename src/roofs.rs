@@ -1,6 +1,6 @@
 //! A roof is the lower envelope of its slope-defining boundary planes.
 //! All consumers use the same convex panels in level-relative metres.
-use crate::model::XY;
+use crate::model::{Level, Wall, XY};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -63,15 +63,26 @@ pub struct Panel {
     pub ring: Vec<Pt>,
     plane: [f64; 3],
     pub thickness: f64,
+    wall_base: Option<f64>,
 }
 impl Panel {
     pub fn z(&self, [x, y]: Pt) -> f64 {
         self.plane[0] * x + self.plane[1] * y + self.plane[2]
     }
+    pub fn bottom(&self, p: Pt) -> f64 {
+        self.wall_base.unwrap_or_else(|| self.z(p))
+    }
+    pub fn top(&self, p: Pt) -> f64 {
+        self.z(p) + self.thickness
+    }
     pub fn vertices(&self) -> Vec<[f64; 3]> {
-        [0., self.thickness]
+        [false, true]
             .into_iter()
-            .flat_map(|h| self.ring.iter().map(move |&p| [p[0], p[1], self.z(p) + h]))
+            .flat_map(|h| {
+                self.ring
+                    .iter()
+                    .map(move |&p| [p[0], p[1], if h { self.top(p) } else { self.bottom(p) }])
+            })
             .collect()
     }
 }
@@ -146,6 +157,7 @@ impl Roof {
             let mut p = Panel {
                 ring: vec![[x, y], [u, y], [u, v], [x, v]],
                 plane: planes[i],
+                wall_base: None,
                 thickness: f64::from(self.thickness) / 1000.,
             };
             for &j in indices {
@@ -186,6 +198,74 @@ impl Roof {
                         <= f64::from(tolerance)
                 })
         })
+    }
+}
+impl Roof {
+    // The underside is concave, so its minimum over a wall is at a corner.
+    pub fn low_point(self, w: &Wall) -> f64 {
+        let corners = w.footprint(0., w.length());
+        self.panels()
+            .iter()
+            .flat_map(|f| corners.map(|p| f.z(p.map(f64::from))))
+            .fold(f64::INFINITY, f64::min)
+    }
+    pub fn covers(self, w: &Wall) -> bool {
+        let [lo, hi] = self.bounds();
+        w.footprint(0., w.length()).iter().all(|p| {
+            (0..2).all(|i| f64::from(p[i]) >= lo[i] - 1e-5 && f64::from(p[i]) <= hi[i] + 1e-5)
+        }) && self.low_point(w) + 1e-6 >= f64::from(w.minimum_height()) / 1000.
+    }
+    pub fn wall_panels(self, footprint: [[f32; 2]; 4], base: f64) -> Vec<Panel> {
+        let corners = footprint.map(|p| p.map(f64::from));
+        self.panels()
+            .into_iter()
+            .filter_map(|mut f| {
+                for (&a, &b) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+                    f.ring = clip(&f.ring, |p| {
+                        (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+                    });
+                }
+                f.wall_base = Some(base);
+                f.thickness = 0.;
+                (f.ring.len() >= 3).then_some(f)
+            })
+            .collect()
+    }
+}
+impl Level {
+    pub fn attached(&self, w: &Wall) -> Option<Roof> {
+        let id = w.top_roof?;
+        self.roofs.iter().find(|r| r.id == id).copied()
+    }
+    pub fn detach_unsupported(&mut self) {
+        for w in &mut self.walls {
+            if let Some(id) = w.top_roof
+                && !self.roofs.iter().any(|r| r.id == id && r.covers(w))
+            {
+                w.top_roof = None;
+            }
+        }
+    }
+    pub fn wall_volumes(&self, w: &Wall) -> (f64, f64) {
+        let Some(r) = self.attached(w) else {
+            return (w.volume().into(), w.net_volume().into());
+        };
+        let mut gross = 0.;
+        // Integrate the affine top over triangles, including the width of the wall.
+        for f in r.wall_panels(w.footprint(0., w.length()), 0.) {
+            let a = f.ring[0];
+            for pair in f.ring[1..].windows(2) {
+                let (b, c) = (pair[0], pair[1]);
+                let cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+                gross += cross * (f.z(a) + f.z(b) + f.z(c)) / 6.;
+            }
+        }
+        let openings = w
+            .inserts
+            .iter()
+            .map(|o| f64::from(o.width) * f64::from(o.height) * f64::from(w.width) / 1e9)
+            .sum::<f64>();
+        (gross, gross - openings)
     }
 }
 #[cfg(test)]

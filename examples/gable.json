@@ -1,0 +1,140 @@
+{
+  "version": 29,
+  "next_id": 11,
+  "levels": [
+    {
+      "elevation_mm": 0,
+      "walls": [
+        {
+          "id": 1,
+          "a": [
+            -6900,
+            5300
+          ],
+          "b": [
+            4100,
+            5300
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [
+            {
+              "id": 2,
+              "kind": "Window",
+              "offset": 5600,
+              "width": 1300,
+              "height": 1300,
+              "sill": 1000,
+              "hinge_at_end": false,
+              "swing_left": false
+            },
+            {
+              "id": 7,
+              "kind": "Door",
+              "offset": 1900,
+              "width": 900,
+              "height": 2100,
+              "sill": 0,
+              "hinge_at_end": true,
+              "swing_left": true
+            },
+            {
+              "id": 8,
+              "kind": "Door",
+              "offset": 8900,
+              "width": 900,
+              "height": 2100,
+              "sill": 0,
+              "hinge_at_end": false,
+              "swing_left": false
+            }
+          ],
+          "top_roof": 9
+        },
+        {
+          "id": 3,
+          "a": [
+            4100,
+            5300
+          ],
+          "b": [
+            4100,
+            -2500
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [],
+          "top_roof": 9
+        },
+        {
+          "id": 4,
+          "a": [
+            4100,
+            -2500
+          ],
+          "b": [
+            -6900,
+            -2500
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [
+            {
+              "id": 5,
+              "kind": "Door",
+              "offset": 5500,
+              "width": 900,
+              "height": 2100,
+              "sill": 0,
+              "hinge_at_end": false,
+              "swing_left": false
+            }
+          ],
+          "top_roof": 9
+        },
+        {
+          "id": 6,
+          "a": [
+            -6900,
+            -2500
+          ],
+          "b": [
+            -6900,
+            5300
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [],
+          "top_roof": 9
+        }
+      ],
+      "roofs": [
+        {
+          "id": 9,
+          "min": [
+            -7000,
+            -2600
+          ],
+          "max": [
+            4200,
+            5400
+          ],
+          "form": "GableX",
+          "pitch": 30,
+          "base": 3000,
+          "overhang": 450,
+          "thickness": 200
+        }
+      ]
+    }
+  ],
+  "sections": [
+    {
+      "id": 10,
+      "cut": {
+        "side": "South",
+        "coordinate": 1000
+      }
+    }
+  ]
+}

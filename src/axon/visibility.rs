@@ -41,7 +41,7 @@ impl Face {
                     _ => 3,
                 }
             } else {
-                side.map_or(2, |i| i % 2)
+                side.map_or(2, |_| usize::from(normal.x + normal.y > 0.))
             },
         })
     }

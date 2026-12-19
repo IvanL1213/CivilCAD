@@ -567,6 +567,8 @@ fn vertical_page(
     for face in &view.roofs {
         let color = if face.cut {
             INK
+        } else if face.wall_level.is_some() {
+            "0.87 0.9 0.92"
         } else if face.edge {
             "0.52 0.55 0.58"
         } else {
@@ -583,10 +585,11 @@ fn vertical_page(
             )
             .unwrap();
         }
-        out.push_str(
-            "h B
-",
-        );
+        out.push_str(if face.wall_level.is_some() {
+            "h f\n"
+        } else {
+            "h B\n"
+        });
     }
     let mut prior = f64::NEG_INFINITY;
     for (n, &z) in view.levels.iter().enumerate() {
