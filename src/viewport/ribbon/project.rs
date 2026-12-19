@@ -170,6 +170,8 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
                     "EQ"
                 } else if d.locked_squared.is_some() {
                     "Locked"
+                } else if d.has_midpoint() {
+                    "Midpoint"
                 } else {
                     "Dimension"
                 },
@@ -282,6 +284,16 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
                     action(label, move |s| s.edit_dimension(id, label)).key("dimension-lock"),
                 );
             }
+            if d.has_midpoint()
+                && d.locked_squared.is_none()
+                && p.project.levels[p.level].equality(id).is_none()
+            {
+                a = a.child(
+                    action("Detach midpoint", move |s| s.edit_dimension(id, "Detach"))
+                        .key("detach-midpoint")
+                        .help("Keep midpoint coordinates fixed when walls change"),
+                );
+            }
             for name in ["Move", "Flip", "Remove"] {
                 a = a.child(
                     action(name, move |s| {
@@ -300,7 +312,15 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
                 let dim = *d;
                 let moving = usize::from(dim.anchors[1].host().is_some());
                 a = a.child(
-                    action("Set spacing", move |s| s.begin_spacing(dim, moving)).key("set-spacing"),
+                    action(
+                        if dim.half_wall() {
+                            "Set half length"
+                        } else {
+                            "Set spacing"
+                        },
+                        move |s| s.begin_spacing(dim, moving),
+                    )
+                    .key("set-spacing"),
                 );
             }
             if d.locked_squared.is_none()

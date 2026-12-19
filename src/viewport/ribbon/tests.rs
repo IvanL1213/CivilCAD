@@ -2438,7 +2438,7 @@ fn equality_driven_move_rejects_fractional_step_and_remaps_copied_level() {
     };
     let original = e.plan.project.clone();
     e.edit(move_end(9101));
-    assert!(e.dimension_conflict);
+    assert!(e.dimension_error.is_some());
     assert_eq!(e.plan.project, original);
     e.edit(move_end(10000));
     assert_eq!(e.walls()[0].a, [-10000, -3000]);
@@ -2739,7 +2739,7 @@ fn midpoint_snap_places_wall_and_respects_global_snaps_and_ortho() {
     let (x, y) = rt.find("drawing").unwrap();
     let cursor = rt.state.bounds.get().center() + point(5., 2.);
     let target = rt.state.snap_target(cursor);
-    assert!(target.midpoint);
+    assert!(target.midpoint.is_some());
     assert_eq!(target.point, [35, 0]);
     press(&mut rt, "snaps");
     assert_eq!(rt.state.snap(cursor), [200, -100]);
@@ -2748,7 +2748,7 @@ fn midpoint_snap_places_wall_and_respects_global_snaps_and_ortho() {
     tap(&mut rt, x + 4., y - 96.);
     let wall = &rt.state.editor.walls()[1];
     assert_eq!((wall.a, wall.b), ([35, 0], [35, 3000]));
-    assert!(!rt.state.snap_target(cursor).midpoint);
+    assert!(rt.state.snap_target(cursor).midpoint.is_none());
 }
 
 #[test]
@@ -2764,12 +2764,27 @@ fn measure_picks_diagonal_midpoints_but_never_rounds_a_half_millimetre() {
     press(&mut rt, "cmd-d");
     let (x, y) = rt.find("drawing").unwrap();
     let center = rt.state.bounds.get().center();
-    assert!(!rt.state.snap_target(center + point(96., 0.)).midpoint);
-    assert!(rt.state.snap_target(center + point(5., 0.)).midpoint);
+    assert!(
+        rt.state
+            .snap_target(center + point(96., 0.))
+            .midpoint
+            .is_none()
+    );
+    assert!(
+        rt.state
+            .snap_target(center + point(5., 0.))
+            .midpoint
+            .is_some()
+    );
     tap(&mut rt, x + 5., y);
     assert_eq!(rt.state.start, Some([0, 0]));
     tap(&mut rt, x, y - 96.);
-    assert!(!rt.state.snap_target(center + point(5., 0.)).midpoint);
+    assert!(
+        rt.state
+            .snap_target(center + point(5., 0.))
+            .midpoint
+            .is_none()
+    );
 }
 
 #[test]
@@ -2799,4 +2814,69 @@ fn wall_chain_and_restart_preserve_completed_segments_and_history() {
     assert_eq!(rt.state.editor.walls().len(), 1);
     press(&mut rt, "cmd-w");
     assert!(!rt.state.chain_walls);
+}
+
+#[test]
+fn midpoint_measure_tracks_both_hosts_and_detaches_in_one_edit() {
+    let mut rt = workspace("examples/empty-test.json");
+    rt.state.editor.edit(|p| {
+        for x in [-2000, 2000] {
+            p.project
+                .append_wall(0, Wall::between([x, -3000], [x, 3000]).unwrap());
+        }
+    });
+    press(&mut rt, "tab-Annotate");
+    press(&mut rt, "cmd-d");
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x - 65., y + 3.);
+    tap(&mut rt, x + 66., y - 1.);
+    tap(&mut rt, x, y - 32.);
+    key(&mut rt, Key::Escape);
+    let d = rt.state.editor.plan.project.levels[0].dimensions[0];
+    assert_eq!(d.anchors.map(|a| a.host()), [Some(1), Some(2)]);
+    assert!(!d.half_wall());
+    rt.state
+        .editor
+        .edit(|p| p.project.levels[0].walls[0].b[1] = 4000);
+    assert_eq!(
+        d.points(rt.state.editor.walls()),
+        Some([[-2000, 500], [2000, 0]])
+    );
+    press(&mut rt, "detach-midpoint");
+    let fixed = rt.state.editor.plan.project.levels[0].dimensions[0];
+    assert!(!fixed.has_midpoint());
+    assert_eq!(fixed.points(&[]), Some([[-2000, 500], [2000, 0]]));
+    rt.state.editor.history(false);
+    assert_eq!(rt.state.editor.plan.project.levels[0].dimensions[0], d);
+}
+
+#[test]
+fn export_half_wall_value_edits_total_length_from_start() {
+    let mut rt = workspace("examples/midpoints.json");
+    press(&mut rt, "tab-Annotate");
+    pick(&mut rt, "annotation-picker", 1);
+    press(&mut rt, "set-spacing");
+    assert!(rt.find("spacing-side").is_none());
+    for c in "3179".chars() {
+        key(&mut rt, Key::Text(c.to_string()));
+    }
+    key(&mut rt, Key::Enter);
+    let l = &rt.state.editor.plan.project.levels[0];
+    assert_eq!(l.walls[0].a, [-2000, -3000]);
+    assert_eq!(l.walls[0].b, [-2000, 3358]);
+    assert_eq!(l.dimensions[1].length(&l.walls), Some(3.179));
+    assert_eq!(l.dimensions[0].points(&l.walls).unwrap()[0], [-2000, 179]);
+
+    let dir = std::env::temp_dir().join(format!("cc-midpoints-{}", std::process::id()));
+    rt.state.downloads = Some(dir.clone());
+    let path = rt.state.export("plans.pdf").unwrap();
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("(3.179 m)")
+    );
+    if let Some(target) = std::env::var_os("CIVILCAD_PDF_TEST_DIR") {
+        std::fs::copy(path, std::path::Path::new(&target).join("midpoints.pdf")).unwrap();
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }

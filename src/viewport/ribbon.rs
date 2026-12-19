@@ -363,6 +363,8 @@ fn tools(v: &Viewport) -> El {
                         });
                     },
                 ));
+        } else if dim.half_wall() {
+            controls = controls.child(caption("Half length · Wall start stays fixed", 13., INK));
         } else {
             controls = controls.child(caption(
                 format!(
@@ -965,8 +967,8 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
         .child(caption(coords, 12., INK).truncate().shrink())
         .child(
             caption(
-                if v.editor.dimension_conflict {
-                    "Constraint blocks edit · Check locks or EQ in Annotate".into()
+                if let Some(reason) = v.editor.dimension_error {
+                    reason.into()
                 } else if v.editor.lock_conflict {
                     "Grid lock blocks edit · Unlock in Properties".into()
                 } else if v.message.is_empty() || v.message == "Opened" {

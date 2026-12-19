@@ -156,6 +156,7 @@ pub struct Viewport {
     cache: std::cell::RefCell<crate::rooms::Cache>,
     pub room: Option<usize>,
     start: Option<XY>,
+    measure_midpoint: Option<u64>,
     pending: Option<Dimension>,
     chain: crate::dimensions::Chain,
     path: PathBuf,
@@ -200,6 +201,7 @@ impl Viewport {
             message,
             closing: false,
             start: None,
+            measure_midpoint: None,
             pending: None,
             chain: Default::default(),
             tool: Tool::Select,
@@ -270,6 +272,7 @@ impl Viewport {
     }
     pub fn edit_dimension(&mut self, id: u64, action: &str) {
         self.chain = Default::default();
+        self.measure_midpoint = None;
         self.pending = None;
         self.start = None;
         if action == "Move" {
@@ -298,6 +301,15 @@ impl Viewport {
                 match action {
                     "Lock" if d.lockable(&l.walls) => d.locked_squared = d.squared(&l.walls),
                     "Unlock" => d.locked_squared = None,
+                    "Detach" if d.locked_squared.is_none() => {
+                        for anchor in &mut d.anchors {
+                            if matches!(anchor, crate::dimensions::Anchor::Midpoint { .. })
+                                && let Some(p) = anchor.resolve(&l.walls)
+                            {
+                                *anchor = crate::dimensions::Anchor::Fixed(p);
+                            }
+                        }
+                    }
                     _ => (),
                 }
             }
@@ -684,7 +696,7 @@ impl Viewport {
     }
     pub fn cancel(&mut self) {
         self.editor.lock_conflict = false;
-        self.editor.dimension_conflict = false;
+        self.editor.dimension_error = None;
         if matches!(self.tool, Tool::Align(_)) {
             self.message.clear();
         }
@@ -703,6 +715,7 @@ impl Viewport {
         self.room = None;
         self.pad_targets.clear();
         self.chain = Default::default();
+        self.measure_midpoint = None;
         self.pending = None;
         self.start = None;
     }
@@ -809,6 +822,9 @@ impl Viewport {
         if wall.distance(pos) > wall.width as f32 / 2. + 8000. / self.camera.scale {
             return Err("Pick a point on the selected wall");
         }
+        if self.editor.plan.project.levels[self.editor.plan.level].references_midpoint(wall.id) {
+            return Err("Detach midpoint dimensions before splitting");
+        }
         wall.split_point(pos)
     }
     fn target_candidate(&self, at: Point) -> Option<(usize, Result<Wall, &'static str>)> {
@@ -844,7 +860,8 @@ impl Viewport {
         Some((index, result))
     }
     fn click(&mut self, at: Point) {
-        let end = self.snap(at);
+        let target = self.snap_target(at);
+        let end = target.point;
         match self.tool {
             Tool::Align(reference) => self.align_click(at, reference),
             Tool::PadBatch { grids } => self.toggle_pad_target(at, grids),
@@ -917,8 +934,13 @@ impl Viewport {
                     });
                     self.start = None;
                 } else if let Some(a) = self.start {
-                    self.pending = Dimension::between(self.editor.walls(), a, end);
+                    self.pending = Dimension::measured(
+                        self.editor.walls(),
+                        [a, end],
+                        [self.measure_midpoint, target.midpoint],
+                    );
                 } else {
+                    self.measure_midpoint = target.midpoint;
                     self.start = Some(end);
                 }
             }
@@ -1106,9 +1128,15 @@ impl Viewport {
             .distance_input
             .parse::<u32>()
             .map_err(|_| "Type whole millimetres")?;
-        if let Tool::Spacing { dim, moving } = self.tool {
-            return p.project.spacing_preview(p.level, dim, moving, mm);
-        }
+        let mm = match self.tool {
+            Tool::Spacing { dim, .. } if dim.half_wall() => mm
+                .checked_mul(2)
+                .ok_or("Half length outside model limits")?,
+            Tool::Spacing { dim, moving } => {
+                return p.project.spacing_preview(p.level, dim, moving, mm);
+            }
+            _ => mm,
+        };
         let floor = &p.project.levels[p.level];
         let walls = floor.length_preview(p.selected.ok_or("Select a wall")?, mm)?;
         if !p.project.locks.is_empty()
@@ -1148,6 +1176,7 @@ impl Viewport {
         match key {
             "f" => {
                 if let Tool::Spacing { dim, moving } = self.tool
+                    && !dim.half_wall()
                     && self.editor.plan.project.levels[self.editor.plan.level]
                         .equality(dim.id)
                         .is_none()
@@ -1500,6 +1529,7 @@ impl Viewport {
                 }
                 self.start = None;
                 self.chain = Default::default();
+                self.measure_midpoint = None;
                 self.pending = None;
                 let reframe = self.editor.history(key == "y");
                 self.named_view = self
@@ -1596,7 +1626,11 @@ impl Viewport {
             let name = if matches!(self.tool, Tool::Equalize { .. }) {
                 "Equal gaps"
             } else if matches!(self.tool, Tool::Spacing { .. }) {
-                "Spacing"
+                if matches!(self.tool,Tool::Spacing{dim,..} if dim.half_wall()) {
+                    "Half length"
+                } else {
+                    "Spacing"
+                }
             } else {
                 "Length"
             };
@@ -1815,7 +1849,14 @@ impl Viewport {
         let live = if self.measuring() {
             self.pending
                 .map(|d| cursor.map_or(d, |c| d.placed(&walls, self.snap(c))))
-                .or_else(|| Dimension::between(&walls, self.start?, self.snap(cursor?)))
+                .or_else(|| {
+                    let target = self.snap_target(cursor?);
+                    Dimension::measured(
+                        &walls,
+                        [self.start?, target.point],
+                        [self.measure_midpoint, target.midpoint],
+                    )
+                })
         } else {
             None
         };
@@ -1903,7 +1944,12 @@ impl Viewport {
             } else if d.wall_index(self.editor.walls()).is_some() {
                 "Click to set wall length".into()
             } else {
-                "Click to set wall spacing".into()
+                if d.half_wall() {
+                    "Click to set half length · Wall start stays fixed"
+                } else {
+                    "Click to set wall spacing"
+                }
+                .into()
             }
         } else if let Some(lock) = hovered_lock
             && self.tool == Tool::Select
@@ -2376,7 +2422,7 @@ impl Viewport {
                     };
                     window.rect(line, rgb(0xffffff));
                 }
-                if midpoint {
+                if midpoint.is_some() {
                     let at = screen(p);
                     let triangle = rune::shape::Path::new().polygon([
                         [at.x, at.y - 8.],
@@ -2462,21 +2508,19 @@ fn paint_grid(window: &mut Drawing, bounds: Bounds, camera: Camera, step_mm: i32
 #[derive(Clone, Copy)]
 struct SnapTarget {
     point: XY,
-    midpoint: bool,
+    midpoint: Option<u64>,
 }
 impl SnapTarget {
     fn new(point: XY) -> Self {
         Self {
             point,
-            midpoint: false,
+            midpoint: None,
         }
     }
     fn midpoint(wall: &Wall) -> Option<Self> {
-        // Never present a rounded half-millimetre as the exact centre.
-        let sum = [0, 1].map(|i| wall.a[i] + wall.b[i]);
-        sum.iter().all(|v| v % 2 == 0).then(|| Self {
-            point: sum.map(|v| v / 2),
-            midpoint: true,
+        Some(Self {
+            point: wall.midpoint()?,
+            midpoint: Some(wall.id),
         })
     }
 }
