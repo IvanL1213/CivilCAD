@@ -7,6 +7,8 @@ use std::collections::HashSet;
 pub struct Equality {
     pub spans: Vec<u64>,
     pub anchor: usize,
+    #[serde(default)]
+    pub display: DimensionLabel,
 }
 
 const CONFLICT: &str = "EQ needs equal grid steps · Check the anchor or release EQ";

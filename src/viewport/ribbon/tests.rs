@@ -2497,3 +2497,45 @@ fn equality_grid_drives_row_and_conflicting_lock_rolls_back() {
     rt.state.editor.history(false);
     assert_eq!(rt.state.editor.plan.project, original);
 }
+
+#[test]
+fn export_equality_labels_match_plan_and_keep_numeric_schedule() {
+    let mut rt = workspace("examples/equality.json");
+    let dir = std::env::temp_dir().join(format!("cc-labels-{}", std::process::id()));
+    rt.state.downloads = Some(dir.clone());
+    let schedule = crate::dimensions::schedule(&rt.state.editor.plan.project);
+    press(&mut rt, "tab-Annotate");
+    for (i, (name, label)) in [("both", "EQ 4.000 m"), ("eq", "EQ"), ("value", "4.000 m")]
+        .into_iter()
+        .enumerate()
+    {
+        pick(&mut rt, "eq-display", i);
+        let project = &rt.state.editor.plan.project;
+        let l = &project.levels[0];
+        assert!(
+            l.dimensions
+                .iter()
+                .all(|d| l.dimension_label(d.id).text(d.length(&l.walls).unwrap()) == label)
+        );
+        assert_eq!(crate::dimensions::schedule(project), schedule);
+        assert!(project.valid());
+        let saved = dir.join("saved.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        project.save(&saved).unwrap();
+        assert_eq!(&crate::model::Project::load(&saved).unwrap(), project);
+        let path = rt.state.export("plans.pdf").unwrap();
+        let doc = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(doc.matches(&format!("({label})")).count(), 4);
+        if let Some(target) = std::env::var_os("CIVILCAD_PDF_TEST_DIR") {
+            std::fs::copy(
+                path,
+                std::path::Path::new(&target).join(format!("equality-{name}.pdf")),
+            )
+            .unwrap();
+        }
+    }
+    rt.state.editor.history(false);
+    let l = &rt.state.editor.plan.project.levels[0];
+    assert_eq!(l.dimension_label(6).text(4.), "EQ");
+    std::fs::remove_dir_all(dir).unwrap();
+}

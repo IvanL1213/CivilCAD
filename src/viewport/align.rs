@@ -458,7 +458,7 @@ impl Preview {
                 18.,
                 (x as f64).hypot(y as f64) / 10.,
                 true,
-                false,
+                crate::dimensions::DimensionLabel::Value,
             );
         }
     }
