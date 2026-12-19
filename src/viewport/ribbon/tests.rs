@@ -3209,3 +3209,93 @@ fn export_attached_gable_elevation() {
                 && f.points.iter().any(|pt| pt[1] < 3.1 && pt[1] >= 3.))
     );
 }
+
+#[test]
+fn straight_stair_adds_destination_places_reverses_and_undoes() {
+    let mut rt = workspace("examples/empty-test.json");
+    press(&mut rt, "cmd-stair");
+    press(&mut rt, "stair-add-level");
+    assert_eq!(rt.state.editor.plan.level, 0);
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y);
+    tap(&mut rt, x + 160., y + 8.);
+    let (s, gap) = rt.state.selected_stair().unwrap();
+    assert_eq!(s.direction, [5000, 0]);
+    assert_eq!(s.count(gap), 17);
+    assert_eq!(s.length(gap), 4480.);
+    assert!(rt.find("properties").is_some());
+    press(&mut rt, "stair-reverse");
+    assert_eq!(rt.state.selected_stair().unwrap().0.start, [4480, 0]);
+    press(&mut rt, "stair-delete");
+    assert!(rt.state.editor.plan.project.levels[0].stairs.is_empty());
+    press(&mut rt, "cmd-z");
+    assert!(!rt.state.editor.plan.project.can_remove(1));
+    press(&mut rt, "cmd-y");
+    assert!(rt.state.editor.plan.project.can_remove(1));
+}
+
+#[test]
+fn stair_pick_and_cut_follow_levels_without_changing_room_area() {
+    let mut rt = workspace("examples/stairs.json");
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x - 64., y - 96.);
+    assert_eq!(rt.state.selected_id(), Some(21));
+    let area = |rt: &Runtime<Viewport>| rt.state.editor.plan.project.slab_area(1);
+    assert!((area(&rt) - (85.8 - 4.48 * 1.1)).abs() < 1e-7);
+    press(&mut rt, "stair-opening");
+    assert!((area(&rt) - 85.8).abs() < 1e-7);
+    press(&mut rt, "stair-opening");
+    rt.state.editor.edit(|p| p.project.shift(1, 600));
+    let (s, gap) = rt.state.selected_stair().unwrap();
+    assert_eq!(s.count(gap), 20);
+    assert!((area(&rt) - (85.8 - 5.32 * 1.1)).abs() < 1e-7);
+    assert_eq!(
+        crate::rooms::detect(&rt.state.editor.plan.project.levels[1].walls)[0].area,
+        85.8
+    );
+    press(&mut rt, "cmd-3");
+    pick(&mut rt, "orbit", 4);
+    click_model(&mut rt, [-2., 3., 1.]);
+    assert_eq!(rt.state.selected_id(), Some(21));
+    assert!(rt.find("stair-opening").is_some());
+}
+
+#[test]
+fn export_stair_section() {
+    let rt = workspace("examples/stairs.json");
+    let p = &rt.state.editor.plan.project;
+    let cut = p.sections[0].cut;
+    let section = crate::elevation::Elevation::section(p, cut);
+    assert!(
+        section
+            .panels
+            .iter()
+            .any(|f| f.level == 0 && (f.top - 3. * 16. / 17.).abs() < 0.0001)
+    );
+    if let Some(dir) = std::env::var_os("CIVILCAD_PDF_TEST_DIR") {
+        std::fs::write(
+            std::path::Path::new(&dir).join("stair-section.pdf"),
+            crate::sheets::section(p, cut),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn reposition_stair_preserves_id_and_releases_old_cut() {
+    let mut rt = workspace("examples/stairs.json");
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x - 64., y - 96.);
+    press(&mut rt, "stair-reposition");
+    tap(&mut rt, x, y);
+    key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.editor.plan.project.slab_geometry(1).1, vec![21]);
+    tap(&mut rt, x - 64., y - 96.);
+    press(&mut rt, "stair-reposition");
+    tap(&mut rt, x + 96., y);
+    tap(&mut rt, x + 160., y);
+    assert_eq!(rt.state.selected_id(), Some(21));
+    assert!(rt.state.editor.plan.project.slab_geometry(1).1.is_empty());
+    press(&mut rt, "cmd-z");
+    assert_eq!(rt.state.editor.plan.project.slab_geometry(1).1, vec![21]);
+}

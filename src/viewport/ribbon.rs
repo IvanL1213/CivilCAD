@@ -5,6 +5,7 @@ use rune::{
 };
 mod controls;
 use controls::*;
+mod flights;
 mod footings;
 mod icons;
 mod multi;
@@ -184,6 +185,7 @@ fn cmd(v: &Viewport, key: &'static str, label: &'static str) -> El {
             .is_some_and(|f| key == "c" || key == "m" && f.host.is_none())
         || key == "delete"
             && (!v.multi.is_empty()
+                || v.stair_id.is_some()
                 || v.roof_id.is_some()
                 || v.slab_selected
                 || v.editor.plan.beam.is_some()
@@ -238,6 +240,7 @@ fn tools(v: &Viewport) -> El {
         "tools-{}-{:?}-{}-{}",
         match v.tool {
             Tool::Measure if v.wall_references.is_some() => "wall-references",
+            Tool::Stair => "stair",
             Tool::Roof => "roof",
             Tool::Chain { .. } => "chain",
             Tool::Spacing { .. } => "spacing",
@@ -277,6 +280,9 @@ fn tools(v: &Viewport) -> El {
     }
     if let Some(form) = v.ui.form {
         return form.controls(v, r);
+    }
+    if v.tool == Tool::Stair {
+        return flights::tools(v, r);
     }
     if v.tool == Tool::Roof {
         return roofs::tools(v, r);
@@ -455,6 +461,7 @@ fn tools(v: &Viewport) -> El {
                         ("door", "Door"),
                         ("window", "Window"),
                         ("roof", "Roof"),
+                        ("stair", "Stair"),
                     ],
                 ),
             ));

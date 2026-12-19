@@ -31,6 +31,8 @@ impl Candidate {
             format!("Beam B{id}")
         } else if floor.footings.iter().any(|f| f.id == id) {
             format!("Footing F{id}")
+        } else if floor.stairs.iter().any(|s| s.id == id) {
+            format!("Stair ST{id}")
         } else if floor.roofs.iter().any(|r| r.id == id) {
             format!("Roof R{id}")
         } else if floor.slab.as_ref().is_some_and(|s| s.id == id) {

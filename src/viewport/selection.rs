@@ -27,12 +27,13 @@ pub(super) enum Category {
     Column,
     Beam,
     Footing,
+    Stair,
     Roof,
     Slab,
 }
 use Category::*;
 impl Category {
-    pub const ALL: [Self; 6] = [Wall, Column, Beam, Footing, Slab, Roof];
+    pub const ALL: [Self; 7] = [Wall, Column, Beam, Footing, Slab, Roof, Stair];
     pub fn name(self) -> &'static str {
         match self {
             Wall => "Walls",
@@ -41,6 +42,7 @@ impl Category {
             Footing => "Footings",
             Slab => "Slabs",
             Roof => "Roofs",
+            Stair => "Stairs",
         }
     }
 }
@@ -126,6 +128,9 @@ pub(super) fn items(project: &Project, ids: &Ids) -> Vec<Item> {
                 Footing,
                 [Some(f.width), Some(f.depth), None, Some(f.thickness)],
             );
+        }
+        for (index, s) in l.stairs.iter().enumerate() {
+            push(index, s.id, Stair, [Some(s.width), None, None, None]);
         }
         for (index, r) in l.roofs.iter().enumerate() {
             push(index, r.id, Roof, [None, None, None, Some(r.thickness)]);
@@ -228,6 +233,7 @@ impl Viewport {
                         _ => f.thickness = value,
                     }
                 }
+                Stair => l.stairs[i.index].width = value,
                 Roof => l.roofs[i.index].thickness = value,
                 Slab => l.slab.as_mut().unwrap().thickness_mm = value,
             }
@@ -248,6 +254,7 @@ impl Viewport {
                         l.delete_wall(i);
                     }
                 }
+                l.stairs.retain(|s| !ids.contains(&s.id));
                 l.roofs.retain(|r| !ids.contains(&r.id));
                 l.beams.retain(|b| !ids.contains(&b.id));
                 l.footings.retain(|f| !ids.contains(&f.id));

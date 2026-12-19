@@ -511,3 +511,50 @@ mod tag_tests {
         assert!(!valid_tags(&tags));
     }
 }
+
+impl Room {
+    // A hole must be strictly inside one slab region. Check every boundary
+    // segment in flight coordinates, including courtyards and prior holes.
+    pub fn cut_stair(&mut self, mut rect: [Point; 4]) -> bool {
+        if !self.includes(rect[0].map(|x| x as f32)) {
+            return false;
+        }
+        let origin = glam::DVec2::from_array(rect[0]);
+        let along = glam::DVec2::from_array(rect[1]) - origin;
+        let across = glam::DVec2::from_array(rect[3]) - origin;
+        let local = |p: Point| {
+            let d = glam::DVec2::from_array(p) - origin;
+            [
+                d.dot(along) / along.length_squared(),
+                d.dot(across) / across.length_squared(),
+            ]
+        };
+        for (a, b) in self.rings.iter().flat_map(|r| edges(r)) {
+            let (a, b) = (local(a), local(b));
+            let (mut lo, mut hi) = (0_f64, 1_f64);
+            for k in 0..2 {
+                let d = b[k] - a[k];
+                if d.abs() < 1e-10 {
+                    if !(-1e-9..=1. + 1e-9).contains(&a[k]) {
+                        lo = 2.;
+                        break;
+                    }
+                } else {
+                    let t = -a[k] / d;
+                    let u = (1. - a[k]) / d;
+                    lo = lo.max(t.min(u));
+                    hi = hi.min(t.max(u));
+                }
+            }
+            if lo <= hi + 1e-9 {
+                return false;
+            }
+        }
+        if signed_area(&self.rings[0]).signum() == signed_area(&rect).signum() {
+            rect.reverse();
+        }
+        self.area -= signed_area(&rect).abs();
+        self.rings.push(rect.to_vec());
+        true
+    }
+}

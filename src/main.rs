@@ -18,6 +18,7 @@ mod roofs;
 mod rooms;
 mod schedule;
 mod sheets;
+mod stairs;
 mod usage;
 mod viewport;
 mod views;

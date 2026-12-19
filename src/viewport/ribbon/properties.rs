@@ -473,13 +473,16 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
     if !v.multi.is_empty() {
         return Some(multi::inspector(v, panel));
     }
+    if let Some((s, g)) = v.selected_stair() {
+        return Some(flights::details(v, panel, s, g));
+    }
     if let Some(r) = v.selected_roof() {
         return Some(roofs::details(v, panel, r));
     }
     if v.slab_selected
         && let Some(slab) = &p.project.levels[p.level].slab
     {
-        let area = v.rooms().iter().map(|r| r.area).sum::<f64>();
+        let area = p.project.slab_area(p.level);
         return Some(
             panel
                 .child(detail(

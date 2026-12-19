@@ -469,6 +469,8 @@ pub struct Level {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roofs: Vec<crate::roofs::Roof>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stairs: Vec<crate::stairs::Stair>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beams: Vec<crate::beams::Beam>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub columns: Vec<crate::columns::Column>,
@@ -675,6 +677,7 @@ impl Level {
             beams: vec![],
             footings: vec![],
             roofs: vec![],
+            stairs: vec![],
             tags: vec![],
             name: None,
             elevation_mm,
@@ -730,7 +733,7 @@ pub struct Project {
     next_id: u64,
     pub levels: Vec<Level>,
 }
-const PROJECT_VERSION: u8 = 29;
+const PROJECT_VERSION: u8 = 30;
 impl Default for Project {
     fn default() -> Self {
         Self {
@@ -886,7 +889,7 @@ impl Project {
         }
     }
 
-    fn gap(&self, i: usize) -> Option<i32> {
+    pub fn gap(&self, i: usize) -> Option<i32> {
         self.levels
             .get(i + 1)?
             .elevation_mm
@@ -924,6 +927,7 @@ impl Project {
             |level: &Level, base: i32, top: i32| {
                 top.checked_sub(base).is_some_and(|gap| {
                     gap > 0
+                        && level.stairs.iter().all(|s| s.valid(gap))
                         && level.columns.iter().filter(|c| c.to_next).all(|c| {
                             (i32::from(level.min_column_height(c.id))..=20000).contains(&gap)
                         })
@@ -962,6 +966,8 @@ impl Project {
             && self.levels[i].columns.is_empty()
             && self.levels[i].footings.is_empty()
             && self.levels[i].roofs.is_empty()
+            && self.levels[i].stairs.is_empty()
+            && (i == 0 || self.levels[i - 1].stairs.is_empty())
             && (i == 0 || !self.levels[i - 1].columns.iter().any(|c| c.to_next))
             && self.levels[i].walls.is_empty()
             && self.levels[i].slab.is_none()
@@ -986,6 +992,15 @@ impl Project {
             .collect())
     }
 
+    pub fn add_stair(&mut self, i: usize, mut s: crate::stairs::Stair) -> Option<u64> {
+        if !s.valid(self.gap(i)?) {
+            return None;
+        }
+        s.id = self.next_id;
+        self.next_id += 1;
+        self.levels[i].stairs.push(s);
+        Some(s.id)
+    }
     pub fn add_roof(&mut self, level: usize, mut roof: crate::roofs::Roof) -> Option<u64> {
         if !roof.valid() {
             return None;
@@ -1010,10 +1025,7 @@ impl Project {
             String::from("Level,SlabID,Top_m,Bottom_m,Thickness_mm,Area_m2,Volume_m3,Status\n");
         for (i, floor, suffix) in self.schedule_levels(&mut out) {
             if let Some(s) = &floor.slab {
-                let area = crate::rooms::detect(&floor.walls)
-                    .iter()
-                    .map(|r| r.area)
-                    .sum::<f64>();
+                let area = self.slab_area(i);
                 writeln!(
                     out,
                     "{},{},{},{:.3},{},{:.3},{:.3},{}{suffix}",
@@ -1233,6 +1245,11 @@ impl Project {
         let mut unique = |id| id > 0 && id < project.next_id && ids.insert(id);
         let mut positions = std::collections::HashSet::new();
         !(!project.valid_materials()
+            || !project.levels.iter().enumerate().all(|(i, l)| {
+                l.stairs
+                    .iter()
+                    .all(|s| unique(s.id) && project.gap(i).is_some_and(|gap| s.valid(gap)))
+            })
             || !project.wall_types.iter().enumerate().all(|(i, t)| {
                 t.valid_layers(project.materials.len())
                     && (50..=1000).contains(&t.width)

@@ -74,7 +74,10 @@ pub(super) fn rooms(v: &Viewport, mut r: El) -> El {
             if rooms.is_empty() {
                 "Slab · no closed rooms".into()
             } else {
-                format!("Slab  ·  {:.3} m³", slab.volume(area))
+                format!(
+                    "Slab  ·  {:.3} m³",
+                    slab.volume(p.project.slab_area(p.level))
+                )
             },
             slab_controls(t),
         ))

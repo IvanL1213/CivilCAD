@@ -63,6 +63,9 @@ impl Face {
     }
     // Skip artificial edges introduced when sorting intersecting faces.
     pub(crate) fn edges(&self) -> impl Iterator<Item = (Point, Point)> + '_ {
+        self.segments(true)
+    }
+    fn segments(&self, boundary: bool) -> impl Iterator<Item = (Point, Point)> + '_ {
         self.rings
             .iter()
             .flat_map(|ring| {
@@ -70,18 +73,19 @@ impl Face {
                     .copied()
                     .zip(ring.iter().copied().cycle().skip(1))
             })
-            .filter(|&(a, b)| {
-                self.corners.as_ref().is_none_or(|corners| {
-                    corners
-                        .iter()
-                        .zip(corners.iter().cycle().skip(1))
-                        .any(|(&c, &d)| {
-                            let axis = (d - c).normalize_or_zero();
-                            axis != Point::ZERO
-                                && axis.perp_dot(a - c).abs() < 1e-5
-                                && axis.perp_dot(b - c).abs() < 1e-5
-                        })
-                })
+            .filter(move |&(a, b)| {
+                boundary
+                    == self.corners.as_ref().is_none_or(|corners| {
+                        corners
+                            .iter()
+                            .zip(corners.iter().cycle().skip(1))
+                            .any(|(&c, &d)| {
+                                let axis = (d - c).normalize_or_zero();
+                                axis != Point::ZERO
+                                    && axis.perp_dot(a - c).abs() < 1e-5
+                                    && axis.perp_dot(b - c).abs() < 1e-5
+                            })
+                    })
             })
     }
     fn outline(&self, origin: Point, scale: f32) -> Path {
@@ -148,7 +152,7 @@ impl Projection {
                 let face_height = if bottom_view { bottom } else { z };
                 let at = |[x, y]: [f32; 2], h| view.orientation.screen([x, y, h]);
                 let mut surface = Vec::new();
-                for room in crate::rooms::detect(&floor.walls) {
+                for room in building.slab_rooms(level) {
                     for ring in room.rings {
                         let mut ring = ring
                             .into_iter()
@@ -330,6 +334,20 @@ impl Projection {
                 VisualStyle::Xray => rgb(palette[face.shade]).alpha(0.24),
             };
             window.path(face.path(origin, scale), None, fill);
+            // Adjacent fragments are antialiased separately. Cover just the internal
+            // seams so a flight's many horizontal cuts don't stripe nearby walls.
+            if style == VisualStyle::Shaded && face.corners.is_some() {
+                let mut seams = face.segments(false).peekable();
+                if seams.peek().is_some() {
+                    let mut path = Path::new();
+                    for (a, b) in seams {
+                        path = path
+                            .move_to((origin + a * scale).to_array())
+                            .line_to((origin + b * scale).to_array());
+                    }
+                    window.path(path, Some(1.), fill);
+                }
+            }
             let is_selected = selected.contains(&face.id);
             if style != VisualStyle::Shaded || is_selected {
                 let ink = if is_selected {

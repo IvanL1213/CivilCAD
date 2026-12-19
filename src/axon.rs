@@ -160,6 +160,19 @@ fn solids(building: &Project, view: View) -> Vec<Solid> {
         if !view.visible(level) {
             continue;
         }
+        for (s, gap) in building.flights(level) {
+            for step in s.steps(gap) {
+                push_solid(
+                    &mut solids,
+                    level,
+                    s.id,
+                    view,
+                    step.ring.map(|p| p.map(|x| x as f32)),
+                    floor.metres() + step.base as f32,
+                    floor.metres() + step.top as f32,
+                );
+            }
+        }
         for roof in &floor.roofs {
             panel_solids(
                 &mut solids,

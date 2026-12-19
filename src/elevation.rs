@@ -52,6 +52,30 @@ pub struct Panel {
     pub top: f32,
     pub material: Material,
     pub level: usize,
+    frame: Option<[f32; 4]>,
+}
+impl Panel {
+    // A stair can hide several strips of the same window. Draw only original
+    // jambs and mullions that fall inside this visible fragment.
+    pub fn frame_lines(&self) -> Vec<[[f32; 2]; 2]> {
+        let mut lines = vec![];
+        if let Some([left, right, bottom, top]) = self.frame {
+            for x in [left, right, (left + right) * 0.5] {
+                if x > self.left - 1e-5
+                    && x < self.right + 1e-5
+                    && (x == left || x == right || self.material == Material::Window)
+                {
+                    lines.push([[x, self.bottom], [x, self.top]]);
+                }
+            }
+            for y in [bottom, top] {
+                if y >= self.bottom - 1e-5 && y <= self.top + 1e-5 {
+                    lines.push([[self.left, y], [self.right, y]]);
+                }
+            }
+        }
+        lines
+    }
 }
 #[derive(Clone, Copy)]
 struct Face {
@@ -77,6 +101,7 @@ fn faces(project: &Project, direction: Direction) -> Vec<Face> {
             if right > left {
                 faces.push(Face {
                     rect: Panel {
+                        frame: None,
                         left,
                         right,
                         bottom: z + bottom,
@@ -89,6 +114,20 @@ fn faces(project: &Project, direction: Direction) -> Vec<Face> {
                 });
             }
         };
+        for (s, gap) in project.flights(level) {
+            for step in s.steps(gap) {
+                let points = step.ring.map(|p| p.map(|x| x as f32));
+                for i in 0..4 {
+                    face(
+                        points[i],
+                        points[(i + 1) % 4],
+                        step.base as f32,
+                        step.top as f32,
+                        Material::Return,
+                    );
+                }
+            }
+        }
         for f in &floor.footings {
             let points = f.footprint();
             for i in 0..4 {
@@ -172,7 +211,7 @@ fn faces(project: &Project, direction: Direction) -> Vec<Face> {
             }
         }
         if let Some(slab) = &floor.slab {
-            for room in crate::rooms::detect(&floor.walls) {
+            for room in project.slab_rooms(level) {
                 for ring in room.rings {
                     for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
                         face(
@@ -308,6 +347,7 @@ impl Section {
                     if pair[1] > pair[0] {
                         result.push(Face {
                             rect: Panel {
+                                frame: None,
                                 left: pair[0],
                                 right: pair[1],
                                 bottom: floor.metres() + bottom,
@@ -322,6 +362,17 @@ impl Section {
                 }
                 xs.clear();
             };
+            for (s, gap) in project.flights(level) {
+                for step in s.steps(gap) {
+                    intersect(&step.ring.map(|p| p.map(|x| x as f32)), &mut crossings);
+                    cap(
+                        &mut crossings,
+                        step.base as f32,
+                        step.top as f32,
+                        Material::Cut,
+                    );
+                }
+            }
             for f in &floor.footings {
                 intersect(&f.footprint(), &mut crossings);
                 cap(&mut crossings, f.bottom(), 0., Material::Cut);
@@ -372,7 +423,7 @@ impl Section {
                 }
             }
             if let Some(slab) = &floor.slab {
-                for room in crate::rooms::detect(&floor.walls) {
+                for room in project.slab_rooms(level) {
                     for ring in room.rings {
                         let points: Vec<_> =
                             ring.iter().map(|p| p.map(|v| v as f32 / 1000.)).collect();
@@ -480,7 +531,10 @@ fn visible(faces: &[Face]) -> Vec<Panel> {
                 p.right = right;
                 n
             } else {
+                let src = faces[idx].rect;
                 result.push(Panel {
+                    frame: matches!(src.material, Material::Door | Material::Window)
+                        .then_some([src.left, src.right, src.bottom, src.top]),
                     left,
                     right,
                     bottom,
@@ -692,16 +746,15 @@ impl Elevation {
                 }
             };
             rect(upper, w, h, color);
-            if matches!(p.material, Material::Window | Material::Door) && w > 4. && h > 4. {
-                rect(upper, w, 1.5, 0xdcdcdc);
-                rect(upper, 1.5, h, 0xdcdcdc);
-                rect(upper + point(w - 1.5, 0.), 1.5, h, 0xdcdcdc);
-                if p.material == Material::Window {
-                    rect(upper + point(0., h - 1.5), w, 1.5, 0xdcdcdc);
-                    if w > 20. {
-                        rect(upper + point(w * 0.5, 0.), 1.5, h, 0x767676);
-                    }
-                }
+        }
+        for p in &self.panels {
+            for [[x, y], [u, v]] in p.frame_lines() {
+                rect(
+                    screen(x, v),
+                    ((u - x) * scale).max(1.5),
+                    ((v - y) * scale).max(1.5),
+                    0xdcdcdc,
+                );
             }
         }
         for face in &self.roofs {
@@ -820,6 +873,7 @@ mod tests {
             near_left,
             near_right,
             rect: Panel {
+                frame: None,
                 left: 0.,
                 right: 4.,
                 bottom: 0.,
