@@ -305,7 +305,7 @@ impl Step {
                 let rings = room
                     .rings
                     .iter()
-                    .map(|ring| self.curve(ring.iter().map(|p| p.map(|n| n / 10.))))
+                    .map(|ring| self.curve(ring.iter().map(|p| p.map(|n| n / 1000.))))
                     .collect::<Vec<_>>();
                 let thickness = f64::from(s.thickness_mm) / 1000.;
                 slabs.push(self.solid(&rings[0], &rings[1..], -thickness, thickness));

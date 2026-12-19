@@ -170,8 +170,8 @@ fn faces(project: &Project, direction: Direction) -> Vec<Face> {
                 for ring in room.rings {
                     for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
                         face(
-                            a.map(|v| v as f32 / 10.),
-                            b.map(|v| v as f32 / 10.),
+                            a.map(|v| v as f32 / 1000.),
+                            b.map(|v| v as f32 / 1000.),
                             -(slab.thickness_mm as f32) / 1000.,
                             0.,
                             Material::Slab,
@@ -273,15 +273,15 @@ impl Section {
     }
     pub fn label(self) -> String {
         format!(
-            "From {} at {} = {:+.1} m",
+            "From {} at {} = {:+.3} m",
             self.side.name(),
             if self.side.horizontal() { "Y" } else { "X" },
-            self.coordinate as f32 / 10.
+            self.coordinate as f32 / 1000.
         )
     }
     fn faces(self, project: &Project) -> Vec<Face> {
         let side = self.side;
-        let depth = side.project([self.coordinate as f32 / 10.; 2])[1];
+        let depth = side.project([self.coordinate as f32 / 1000.; 2])[1];
         let mut result = Vec::new();
         // Intersect the plane with each solid separately. Pair crossings across
         // all rings of a single slab region so holes remain empty.
@@ -363,7 +363,7 @@ impl Section {
                 for room in crate::rooms::detect(&floor.walls) {
                     for ring in room.rings {
                         let points: Vec<_> =
-                            ring.iter().map(|p| p.map(|v| v as f32 / 10.)).collect();
+                            ring.iter().map(|p| p.map(|v| v as f32 / 1000.)).collect();
                         intersect(&points, &mut crossings);
                     }
                     cap(
@@ -700,7 +700,7 @@ mod tests {
         let mut project = Project::load(Path::new("examples/storeys.json")).unwrap();
         project.add_slab(0, 250);
         for (side, windows) in [(Direction::North, 0), (Direction::South, 2)] {
-            let view = Elevation::section(&project, Section::at(side, [0, 14]));
+            let view = Elevation::section(&project, Section::at(side, [0, 1400]));
             assert_eq!(
                 view.panels
                     .iter()
@@ -733,7 +733,7 @@ mod tests {
         project.levels.truncate(1);
         project.levels[0].walls.truncate(1);
         for side in [Direction::East, Direction::West] {
-            let view = Elevation::section(&project, Section::at(side, [-13, 0]));
+            let view = Elevation::section(&project, Section::at(side, [-1300, 0]));
             let cuts: Vec<_> = view
                 .panels
                 .iter()
@@ -755,8 +755,8 @@ mod tests {
         let mut project = Project::load(Path::new("examples/angled.json")).unwrap();
         project.levels[0].walls.truncate(1);
         let wall = &mut project.levels[0].walls[0];
-        wall.a = [-40, -40];
-        wall.b = [40, 40];
+        wall.a = [-4000, -4000];
+        wall.b = [4000, 4000];
         let view = Elevation::section(&project, Section::at(Direction::South, [0, 0]));
         let cut = view
             .panels
@@ -765,7 +765,7 @@ mod tests {
             .unwrap();
         assert!((cut.right - cut.left - 0.2 * 2f32.sqrt()).abs() < 1e-5);
         assert!((view.min[0] - cut.left).abs() < 1e-5 && view.max[0] > 4.);
-        let empty = Elevation::section(&project, Section::at(Direction::South, [0, 100]));
+        let empty = Elevation::section(&project, Section::at(Direction::South, [0, 10000]));
         assert!(empty.panels.is_empty());
         assert!(empty.min[0].is_finite() && empty.max[0] > empty.min[0]);
     }
@@ -776,7 +776,7 @@ mod tests {
         p.levels[0].walls.retain(|w| !w.inserts.is_empty());
         let factor = 5f32.hypot(3.8) / 5.;
         for side in [Direction::East, Direction::West] {
-            let view = Elevation::section(&p, Section::at(side, [-40, 0]));
+            let view = Elevation::section(&p, Section::at(side, [-4000, 0]));
             let cuts: Vec<_> = view
                 .panels
                 .iter()
@@ -814,7 +814,7 @@ mod tests {
                 material: None,
             })
         });
-        let view = Elevation::section(&p, Section::at(Direction::South, [0, 15]));
+        let view = Elevation::section(&p, Section::at(Direction::South, [0, 1500]));
         let bands: Vec<_> = view
             .panels
             .iter()

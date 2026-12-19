@@ -61,7 +61,7 @@ pub(super) fn table(v: &Viewport) -> (El, String, String) {
                 let scale = 64.;
                 s.camera = Camera {
                     scale,
-                    offset: point(-x, y) * (scale / 10.),
+                    offset: point(-x, y) * (scale / 1000.),
                 };
             });
         body = body.child(row);

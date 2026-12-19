@@ -29,7 +29,7 @@ impl Preference {
             Self::CoreCentre => Feature::CoreCentre,
             Self::Face => Feature::Face(side >= 0.),
             Self::CoreFace => {
-                Feature::CoreFace(side * 200. >= Feature::CoreCentre.offset(w, types) as f32)
+                Feature::CoreFace(side * 2. >= Feature::CoreCentre.offset(w, types) as f32)
             }
         }
     }
@@ -67,23 +67,23 @@ impl Line {
         }
         // Offset cross products by signed face distance times reference length.
         // A nonzero offset with irrational length cannot hit a lattice point.
-        let mut num = i128::from(cross(delta(start, self.origin), self.direction)) * 200;
+        let mut num = i128::from(cross(delta(start, self.origin), self.direction)) * 2;
         if self.offset != 0 {
             let [x, y] = self.direction;
             let squared = x * x + y * y;
             let length = squared.isqrt();
             if length * length != squared {
-                return Err("Face is off the 100 mm grid");
+                return Err("Face is off the 1 mm grid");
             }
             num -= i128::from(length) * i128::from(self.offset);
         }
-        let den = i128::from(den) * 200;
+        let den = i128::from(den) * 2;
         let step = d.map(|v| i128::from(v) * num);
         if step.iter().any(|s| s % den != 0) {
-            return Err("Intersection is off the 100 mm grid");
+            return Err("Intersection is off the 1 mm grid");
         }
         let p = [0, 1].map(|i| i128::from(start[i]) + step[i] / den);
-        if p.iter().any(|v| v.abs() > 100000) {
+        if p.iter().any(|v| v.abs() > 10_000_000) {
             return Err("Outside model limits");
         }
         let p = p.map(|v| v as i32);
@@ -143,7 +143,7 @@ impl Line {
             .walls
             .iter()
             .enumerate()
-            .filter(|(_, w)| w.distance(pos) <= w.width as f32 / 200. + pad)
+            .filter(|(_, w)| w.distance(pos) <= w.width as f32 / 2. + pad)
             .min_by(|(_, a), (_, b)| a.distance(pos).total_cmp(&b.distance(pos)))
         {
             target = w.id;
@@ -168,7 +168,8 @@ impl Line {
                 }
                 let dot = |a: Vector| a[0] * d[0] + a[1] * d[1];
                 let station = dot(delta(w.a, at));
-                let start = station <= 0 || (station < dot(d) && w.station(pos) < w.length() * 5.);
+                let start =
+                    station <= 0 || (station < dot(d) && w.station(pos) < w.length() * 500.);
                 feature = if start { Feature::Start } else { Feature::End };
                 if start {
                     (w.a, at, w.resized_start(at), "Align wall start")
@@ -268,11 +269,11 @@ impl Viewport {
         let p = &self.editor.plan;
         let l = &p.project.levels[p.level];
         let pos = self.world(at);
-        let pad = 60. / self.camera.scale;
+        let pad = 6000. / self.camera.scale;
         let wall = l
             .walls
             .iter()
-            .filter(|w| w.distance(pos) <= w.width as f32 / 200. + pad)
+            .filter(|w| w.distance(pos) <= w.width as f32 / 2. + pad)
             .min_by(|a, b| a.distance(pos).total_cmp(&b.distance(pos)))
             .map(|w| Line {
                 offset: self
@@ -320,7 +321,7 @@ impl Viewport {
         let mut change = line.change(
             &p.project.levels[p.level],
             self.world(at),
-            40. / self.camera.scale,
+            4000. / self.camera.scale,
             self.ui.align_preference,
             &p.project.wall_types,
         )?;
@@ -376,7 +377,7 @@ impl Viewport {
             match cursor.map(|at| self.align_change(at, line)) {
                 Some(Ok(c)) => {
                     let [x, y] = delta(c.from, c.to);
-                    let distance = (x as f64).hypot(y as f64) * 100.;
+                    let distance = (x as f64).hypot(y as f64);
                     let hint = if c.from == c.to {
                         "Click to lock this alignment".into()
                     } else {
@@ -421,8 +422,9 @@ pub(super) struct Preview {
 impl Preview {
     pub fn paint(self, window: &mut Drawing, area: Bounds, camera: Camera) {
         let Some(line) = self.line else { return };
-        let screen =
-            |p: XY| camera.origin(area) + point(p[0] as f32, -(p[1] as f32)) * (camera.scale / 10.);
+        let screen = |p: XY| {
+            camera.origin(area) + point(p[0] as f32, -(p[1] as f32)) * (camera.scale / 1000.)
+        };
         let origin = screen(line.origin);
         let d = point(line.direction[0] as f32, -(line.direction[1] as f32)).normalize();
         let origin = origin + point(d.y, -d.x) * (line.offset as f32 * camera.scale / 2000.);
@@ -458,7 +460,7 @@ impl Preview {
                 window,
                 ends,
                 18.,
-                format!("{:.3} m", (x as f64).hypot(y as f64) / 10.),
+                format!("{:.3} m", (x as f64).hypot(y as f64) / 1000.),
                 true,
             );
         }
@@ -471,51 +473,57 @@ mod tests {
     #[test]
     fn fractional_faces_are_not_silently_rounded() {
         let mut p = Project::default();
-        p.append_wall(0, Wall::between([0, 10], [30, 10]).unwrap());
+        p.append_wall(0, Wall::between([0, 1000], [3000, 1000]).unwrap());
         p.set_width(0, 0, 201);
-        let mut line = Line::wall(&Wall::between([0, 0], [30, 0]).unwrap());
+        let mut line = Line::wall(&Wall::between([0, 0], [3000, 0]).unwrap());
         assert!(
-            line.change(&p.levels[0], [15., 11.], 0., Preference::Face, &[])
+            line.change(&p.levels[0], [1500., 1100.], 0., Preference::Face, &[])
                 .is_err()
         );
         line.offset = 201;
         let change = line
-            .change(&p.levels[0], [15., 11.], 0., Preference::Face, &[])
+            .change(&p.levels[0], [1500., 1100.], 0., Preference::Face, &[])
             .unwrap();
         assert_eq!(change.to, [0, 0]);
     }
     #[test]
     fn diagonal_projection_is_exact_or_rejected() {
-        let line = Line::wall(&Wall::between([0, 0], [20, 20]).unwrap());
-        assert_eq!(line.intersect([6, 2], line.normal()), Ok([4, 4]));
-        assert!(line.intersect([7, 2], line.normal()).is_err());
+        let line = Line::wall(&Wall::between([0, 0], [2000, 2000]).unwrap());
+        assert_eq!(line.intersect([600, 200], line.normal()), Ok([400, 400]));
+        assert!(line.intersect([701, 200], line.normal()).is_err());
         let mut project = Project::default();
-        project.append_wall(0, Wall::between([24, 16], [44, 36]).unwrap());
+        project.append_wall(0, Wall::between([2400, 1600], [4400, 3600]).unwrap());
         let c = line
-            .change(&project.levels[0], [34., 26.], 0., Preference::Centre, &[])
+            .change(
+                &project.levels[0],
+                [3400., 2600.],
+                0.,
+                Preference::Centre,
+                &[],
+            )
             .unwrap();
-        assert_eq!(c.floor.walls[0].a, [20, 20]);
-        assert_eq!(c.floor.walls[0].b, [40, 40]);
+        assert_eq!(c.floor.walls[0].a, [2000, 2000]);
+        assert_eq!(c.floor.walls[0].b, [4000, 4000]);
     }
     #[test]
     fn alignment_rejects_removed_openings_and_column_collisions() {
         let mut project = Project::default();
-        project.append_wall(0, Wall::between([0, 0], [60, 0]).unwrap());
+        project.append_wall(0, Wall::between([0, 0], [6000, 0]).unwrap());
         project.place(0, 0, Opening::Door, 2000);
         let floor = &project.levels[0];
-        let line = Line::wall(&Wall::between([22, -10], [22, 10]).unwrap());
+        let line = Line::wall(&Wall::between([2200, -1000], [2200, 1000]).unwrap());
         assert!(
-            line.change(floor, [5., 0.], 0., Preference::Centre, &[])
+            line.change(floor, [500., 0.], 0., Preference::Centre, &[])
                 .is_err()
         );
         let project = Project::load("examples/footings.json".as_ref()).unwrap();
         let mut floor = project.levels[0].clone();
         floor.move_column(4, [0, 0]);
-        let line = Line::wall(&Wall::between([0, 0], [10, 0]).unwrap());
+        let line = Line::wall(&Wall::between([0, 0], [1000, 0]).unwrap());
         assert!(
-            line.change(&floor, [-25., -30.], 0., Preference::Centre, &[])
+            line.change(&floor, [-2500., -3000.], 0., Preference::Centre, &[])
                 .is_err()
         );
-        assert_eq!(floor.columns[0].center, [-50, -30]);
+        assert_eq!(floor.columns[0].center, [-5000, -3000]);
     }
 }

@@ -83,6 +83,14 @@ def check(path):
         layers = model.by_type("IfcMaterialLayerSet")[0].MaterialLayers
         assert [layer.Material.Name for layer in layers] == ["Plaster", "Masonry", "Plaster"]
         assert [layer.LayerThickness for layer in layers] == [0.03, 0.25, 0.01]
+    if path.stem == "precision":
+        wall = next(w for w in model.by_type("IfcWall") if w.Tag == "1")
+        shape = ifcopenshell.geom.create_shape(settings, wall)
+        vertices = ifcopenshell.util.shape.get_vertices(shape.geometry)
+        for axis, (low, high) in enumerate([(-1.987, 2.048), (-1.583, -1.383), (0, 3)]):
+            assert math.isclose(min(vertices[:, axis]), low, abs_tol=1e-6)
+            assert math.isclose(max(vertices[:, axis]), high, abs_tol=1e-6)
+        assert math.isclose(volumes[wall.id()], 4.035 * 0.2 * 3, abs_tol=1e-6)
     if path.stem == "openings":
         assert len(model.by_type("IfcRelVoidsElement")) == 4
         assert len(model.by_type("IfcRelFillsElement")) == 4

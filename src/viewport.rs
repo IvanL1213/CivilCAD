@@ -140,6 +140,7 @@ pub struct Viewport {
     space_held: bool,
     ortho: bool,
     snaps: bool,
+    step_mm: i32,
     pub editor: Editor,
     tool: Tool,
     underlay: Option<Underlay>,
@@ -238,6 +239,7 @@ impl Viewport {
             space_held: false,
             ortho: true,
             snaps: true,
+            step_mm: 100,
         }
     }
 
@@ -281,7 +283,7 @@ impl Viewport {
             if action == "Flip"
                 && let Some(mut d) = l.dimensions.iter().copied().find(|d| d.id == id)
             {
-                d.offset = if d.offset == 0 { 10 } else { -d.offset };
+                d.offset = if d.offset == 0 { 1000 } else { -d.offset };
                 l.place_dimension(d);
                 return;
             }
@@ -703,7 +705,7 @@ impl Viewport {
         self.start = None;
     }
     fn world(&self, at: Point) -> [f32; 2] {
-        let d = (at - self.camera.origin(self.bounds.get())) * (10. / self.camera.scale);
+        let d = (at - self.camera.origin(self.bounds.get())) * (1000. / self.camera.scale);
         [d.x, -d.y]
     }
     pub fn grid_mode(&self) -> Option<bool> {
@@ -753,6 +755,7 @@ impl Viewport {
                 &self.editor.plan.project.grids
             },
             anchor.filter(|_| self.ortho),
+            self.step_mm,
         )
     }
     fn preview(&self, end: XY) -> Option<Wall> {
@@ -776,8 +779,8 @@ impl Viewport {
             return None;
         };
         let w = self.editor.walls().get(self.editor.plan.selected?)?;
-        let offset = w.offset_at(self.world(at));
-        if w.distance(self.world(at)) > w.width as f32 / 200. + 100. / self.camera.scale {
+        let offset = w.offset_at(self.world(at), self.step_mm);
+        if w.distance(self.world(at)) > w.width as f32 / 2. + 10000. / self.camera.scale {
             return None;
         }
         let valid = w.fits(&crate::model::Insert::new(0, kind, offset));
@@ -786,7 +789,7 @@ impl Viewport {
     fn split_candidate(&self, at: Point) -> Result<XY, &'static str> {
         let wall = &self.editor.walls()[self.editor.plan.selected.ok_or("Select a wall")?];
         let pos = self.world(at);
-        if wall.distance(pos) > wall.width as f32 / 200. + 80. / self.camera.scale {
+        if wall.distance(pos) > wall.width as f32 / 2. + 8000. / self.camera.scale {
             return Err("Pick a point on the selected wall");
         }
         wall.split_point(pos)
@@ -802,7 +805,7 @@ impl Viewport {
             .iter()
             .enumerate()
             .filter(|(i, w)| {
-                *i != selected && w.distance(pos) <= w.width as f32 / 200. + 60. / self.camera.scale
+                *i != selected && w.distance(pos) <= w.width as f32 / 2. + 6000. / self.camera.scale
             })
             .min_by(|(_, a), (_, b)| a.distance(pos).total_cmp(&b.distance(pos)))?;
         let Tool::Trim(flip) = self.tool else {
@@ -953,7 +956,7 @@ impl Viewport {
                 p.column = p.project.levels[p.level]
                     .columns
                     .iter()
-                    .rposition(|c| c.contains(pos, 30. / self.camera.scale));
+                    .rposition(|c| c.contains(pos, 3000. / self.camera.scale));
                 if p.column.is_some() {
                     p.selected = None;
                     return;
@@ -961,14 +964,14 @@ impl Viewport {
                 let l = &p.project.levels[p.level];
                 p.beam = l.beams.iter().rposition(|b| {
                     b.span(l)
-                        .is_some_and(|s| s.contains(pos, 30. / self.camera.scale))
+                        .is_some_and(|s| s.contains(pos, 3000. / self.camera.scale))
                 });
                 if p.beam.is_some() {
                     p.selected = None;
                     return;
                 }
                 p.selected = l.walls.iter().rposition(|w| {
-                    w.distance(pos) <= w.width as f32 / 200. + 50. / self.camera.scale
+                    w.distance(pos) <= w.width as f32 / 2. + 5000. / self.camera.scale
                 });
                 if p.selected.is_none() {
                     p.footing = l.footings.iter().rposition(|f| f.contains(pos));
@@ -1533,7 +1536,7 @@ impl Viewport {
             || "X        —   Y        —".to_owned(),
             |cursor| {
                 let position = (cursor - camera.origin(bounds)) * (1.0 / camera.scale);
-                format!("X {:>8.2}   Y {:>8.2}", position.x, -position.y)
+                format!("X {:>8.3}   Y {:>8.3}", position.x, -position.y)
             },
         );
 
@@ -1811,10 +1814,10 @@ impl Viewport {
                         other.horizontal == g.horizontal && other.coordinate == g.coordinate
                     });
                     format!(
-                        "{}   ·   {} {:+.1} m   ·   {}",
+                        "{}   ·   {} {:+.3} m   ·   {}",
                         g.label(),
                         if g.horizontal { "Y" } else { "X" },
-                        g.coordinate as f32 / 10.,
+                        g.coordinate as f32 / 1000.,
                         if occupied {
                             "Already occupied"
                         } else {
@@ -1999,17 +2002,20 @@ impl Viewport {
             )
         } else if self.tool == Tool::Resize {
             format!(
-                "Set end point   ·   {:.2} m   ·   Esc to cancel",
+                "Set end point   ·   {:.3} m   ·   Esc to cancel",
                 preview.as_ref().map_or(0., Wall::length)
             )
         } else if let Some(w) = &preview {
             format!(
-                "Finish wall   {:.2} m   ·   {:.1}°   ·   Esc to end",
+                "Finish wall   {:.3} m   ·   {:.1}°   ·   Esc to end",
                 w.length(),
                 w.angle()
             )
         } else if self.tool == Tool::Wall {
-            "Pick wall point   ·   100 mm snap   ·   Esc to end".into()
+            format!(
+                "Pick wall point   ·   {} mm step   ·   Esc to end",
+                self.step_mm
+            )
         } else {
             "Select a wall, column or beam   ·   Middle drag to pan   ·   Scroll to zoom".into()
         };
@@ -2086,7 +2092,7 @@ impl Viewport {
                 }
                 return;
             }
-            paint_grid(window, area, camera);
+            paint_grid(window, area, camera, self.step_mm);
             self.paint_underlay(window, camera.origin(area), camera.scale);
             if let Some(rooms) = rooms {
                 for (index, room) in rooms.iter().enumerate() {
@@ -2094,7 +2100,7 @@ impl Viewport {
                     for ring in &room.rings {
                         let at = |p: [f64; 2]| {
                             camera.origin(area)
-                                + point(p[0] as f32, -p[1] as f32) * (camera.scale / 10.)
+                                + point(p[0] as f32, -p[1] as f32) * (camera.scale / 1000.)
                         };
                         fill = fill.move_to((at(ring[0])).to_array());
                         for &p in &ring[1..] {
@@ -2117,10 +2123,10 @@ impl Viewport {
                         continue;
                     }
                     let ([x, y], radius) = room.label;
-                    let clearance = radius as f32 * camera.scale / 10.;
+                    let clearance = radius as f32 * camera.scale / 1000.;
                     if clearance > 18. {
-                        let center =
-                            camera.origin(area) + point(x as f32, -y as f32) * (camera.scale / 10.);
+                        let center = camera.origin(area)
+                            + point(x as f32, -y as f32) * (camera.scale / 1000.);
                         for (text, dy, size) in [
                             (room_titles[index].clone(), -18., 12.),
                             (format!("{:.2} m²", room.area), 0., 15.),
@@ -2141,7 +2147,7 @@ impl Viewport {
                 }
             }
             let screen = |[x, y]: XY| {
-                camera.origin(area) + point(x as f32, -y as f32) * (camera.scale / 10.)
+                camera.origin(area) + point(x as f32, -y as f32) * (camera.scale / 1000.)
             };
             let mut draw = |w: &Wall, color, active: bool| {
                 let a = screen(w.a);
@@ -2262,7 +2268,7 @@ impl Viewport {
                 draw(&w, 0xffffff, false);
             }
             if let Some([a, b]) = offset_span {
-                let length = f64::from(b[0] - a[0]).hypot(f64::from(b[1] - a[1])) / 10.;
+                let length = f64::from(b[0] - a[0]).hypot(f64::from(b[1] - a[1])) / 1000.;
                 let ends = [screen(a), screen(b)];
                 crate::dimensions::paint(window, ends, 22., true, Default::default());
                 crate::dimensions::paint_label(window, ends, 22., format!("{length:.3} m"), true);
@@ -2276,7 +2282,7 @@ impl Viewport {
                     crate::dimensions::paint(
                         window,
                         ends.map(screen),
-                        dim.offset as f32 * camera.scale / 10.,
+                        dim.offset as f32 * camera.scale / 1000.,
                         dim.id == 0,
                         floor.witnesses(dim),
                     );
@@ -2287,7 +2293,7 @@ impl Viewport {
                     crate::dimensions::paint_label(
                         window,
                         ends.map(screen),
-                        dim.offset as f32 * camera.scale / 10.,
+                        dim.offset as f32 * camera.scale / 1000.,
                         text,
                         dim.id == 0,
                     );
@@ -2368,12 +2374,22 @@ impl Viewport {
 }
 mod ribbon;
 pub use ribbon::{keyboard, view};
-fn paint_grid(window: &mut Drawing, bounds: Bounds, camera: Camera) {
+fn paint_grid(window: &mut Drawing, bounds: Bounds, camera: Camera, step_mm: i32) {
     window.rect(bounds, rgb(0x090909));
     let origin = camera.origin(bounds);
 
-    // Double or halve the world spacing as zoom changes to bound the grid line count.
-    let step = camera.scale * 2.0_f32.powf((INITIAL_SCALE / camera.scale).log2().ceil());
+    // Keep every visible line on a selectable multiple of the drawing step.
+    let spacing_mm = INITIAL_SCALE * 1000. / camera.scale;
+    let mut interval = 1;
+    let step = loop {
+        if let Some(mm) = [interval, 2 * interval, 5 * interval]
+            .into_iter()
+            .find(|&mm| mm >= spacing_mm.ceil() as i32 && mm % step_mm == 0)
+        {
+            break camera.scale * mm as f32 / 1000.;
+        }
+        interval *= 10;
+    };
     let first_x = (origin.x - bounds.left()).rem_euclid(step);
     let first_y = (origin.y - bounds.top()).rem_euclid(step);
     let vertical = |x| Bounds {
@@ -2405,20 +2421,25 @@ fn paint_grid(window: &mut Drawing, bounds: Bounds, camera: Camera) {
     }
 }
 
-/// Grid units are decimetres. Endpoint attraction stays within eight screen pixels.
+/// Grid units are millimetres. Endpoint attraction stays within eight screen pixels.
 fn snap_point(
     p: [f32; 2],
     scale: f32,
     targets: impl IntoIterator<Item = XY>,
     axes: &[Grid],
     anchor: Option<XY>,
+    step_mm: i32,
 ) -> XY {
     let constrain = |q| anchor.map_or(q, |a| Wall::orthogonal(a, q));
-    let grid = constrain(p.map(|v| v.round().clamp(-100000., 100000.) as i32));
+    let grid = constrain(p.map(|v| {
+        ((v / step_mm as f32).round() as i32)
+            .saturating_mul(step_mm)
+            .clamp(-10_000_000, 10_000_000)
+    }));
     let distance = |q: XY| (p[0] - q[0] as f32).hypot(p[1] - q[1] as f32);
     targets
         .into_iter()
-        .filter(|&q| Some(q) != anchor && constrain(q) == q && distance(q) * scale <= 80.)
+        .filter(|&q| Some(q) != anchor && constrain(q) == q && distance(q) * scale <= 8000.)
         .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
         .unwrap_or_else(|| {
             let mut result = grid;
@@ -2429,7 +2450,7 @@ fn snap_point(
                 let distance = |g: &Grid| (p[k] - g.coordinate as f32).abs();
                 if let Some(near) = axes
                     .iter()
-                    .filter(|g| g.axis() == k && distance(g) * scale <= 70.)
+                    .filter(|g| g.axis() == k && distance(g) * scale <= 7000.)
                     .min_by(|a, b| distance(a).total_cmp(&distance(b)))
                 {
                     result[k] = near.coordinate;
@@ -2441,22 +2462,36 @@ fn snap_point(
 
 #[test]
 fn endpoint_attraction_respects_pixel_tolerance_and_axis_lock() {
-    let w = [Wall::between([0, 0], [30, 40]).unwrap()];
+    let w = [Wall::between([0, 0], [3000, 4000]).unwrap()];
     assert_eq!(
-        snap_point([31., 39.], 32., [w[0].a, w[0].b], &[], None),
-        [30, 40]
+        snap_point([3100., 3900.], 32., [w[0].a, w[0].b], &[], None, 100),
+        [3000, 4000]
     );
     assert_eq!(
-        snap_point([31., 39.], 128., [w[0].a, w[0].b], &[], None),
-        [31, 39]
+        snap_point([3100., 3900.], 128., [w[0].a, w[0].b], &[], None, 100),
+        [3100, 3900]
     );
     assert_eq!(
-        snap_point([31., 39.], 32., [w[0].a, w[0].b], &[], Some([0, 0])),
-        [0, 39]
+        snap_point(
+            [3100., 3900.],
+            32.,
+            [w[0].a, w[0].b],
+            &[],
+            Some([0, 0]),
+            100
+        ),
+        [0, 3900]
     );
     assert_eq!(
-        snap_point([31., 39.], 32., [w[0].a, w[0].b], &[], Some([30, 0])),
-        [30, 40]
+        snap_point(
+            [3100., 3900.],
+            32.,
+            [w[0].a, w[0].b],
+            &[],
+            Some([3000, 0]),
+            100
+        ),
+        [3000, 4000]
     );
 }
 
@@ -2466,18 +2501,24 @@ fn grid_attraction_respects_zoom_endpoint_priority_and_ortho() {
         Grid {
             horizontal: false,
             number: 1,
-            coordinate: 20,
+            coordinate: 2000,
         },
         Grid {
             horizontal: true,
             number: 1,
-            coordinate: 40,
+            coordinate: 4000,
         },
     ];
-    let p = [21., 39.];
-    assert_eq!(snap_point(p, 32., [], &axes, None), [20, 40]);
-    assert_eq!(snap_point(p, 128., [], &axes, None), [21, 39]);
-    assert_eq!(snap_point(p, 32., [], &axes, Some([22, 0])), [22, 40]);
-    let w = [Wall::between([22, 39], [50, 39]).unwrap()];
-    assert_eq!(snap_point(p, 32., [w[0].a, w[0].b], &axes, None), [22, 39]);
+    let p = [2100., 3900.];
+    assert_eq!(snap_point(p, 32., [], &axes, None, 100), [2000, 4000]);
+    assert_eq!(snap_point(p, 128., [], &axes, None, 100), [2100, 3900]);
+    assert_eq!(
+        snap_point(p, 32., [], &axes, Some([2200, 0]), 100),
+        [2200, 4000]
+    );
+    let w = [Wall::between([2200, 3900], [5000, 3900]).unwrap()];
+    assert_eq!(
+        snap_point(p, 32., [w[0].a, w[0].b], &axes, None, 100),
+        [2200, 3900]
+    );
 }

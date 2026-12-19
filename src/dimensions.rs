@@ -24,7 +24,10 @@ impl Anchor {
     }
     pub fn resolve(self, walls: &[Wall]) -> Option<XY> {
         match self {
-            Self::Fixed(p) => p.iter().all(|v| v.unsigned_abs() <= 100000).then_some(p),
+            Self::Fixed(p) => p
+                .iter()
+                .all(|v| v.unsigned_abs() <= 10_000_000)
+                .then_some(p),
             Self::Endpoint { wall, end } => walls
                 .iter()
                 .find(|w| w.id == wall)
@@ -51,7 +54,7 @@ impl Anchor {
 pub struct Dimension {
     pub id: u64,
     pub anchors: [Anchor; 2],
-    /// Signed perpendicular offset in 100 mm grid units.
+    /// Signed perpendicular offset in millimetres.
     pub offset: i32,
     /// Squared lattice units preserve diagonal distances without display rounding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,7 +85,7 @@ impl Dimension {
         Self {
             id: 0,
             anchors: [false, true].map(|end| Anchor::Endpoint { wall: w.id, end }),
-            offset: 10,
+            offset: 1000,
             locked_squared: None,
         }
     }
@@ -117,7 +120,7 @@ impl Dimension {
     }
     pub fn length(&self, walls: &[Wall]) -> Option<f64> {
         let [a, b] = self.points(walls)?;
-        Some(f64::from(b[0] - a[0]).hypot(f64::from(b[1] - a[1])) / 10.)
+        Some(f64::from(b[0] - a[0]).hypot(f64::from(b[1] - a[1])) / 1000.)
     }
     pub fn placed(mut self, walls: &[Wall], cursor: XY) -> Self {
         if let Some([a, b]) = self.points(walls) {
@@ -187,7 +190,7 @@ impl Chain {
             .windows(2)
             .map(|pair| Dimension::between(walls, pair[0], pair[1]).unwrap())
             .collect::<Vec<_>>();
-        let offset = placement.map_or(10, |p| segments[0].placed(walls, p).offset);
+        let offset = placement.map_or(1000, |p| segments[0].placed(walls, p).offset);
         for d in &mut segments {
             d.offset = offset;
         }
@@ -212,17 +215,17 @@ pub fn schedule(project: &Project) -> String {
             if let Some([a, b]) = dim.points(&l.walls) {
                 writeln!(
                     text,
-                    "{},{},{},{},{:.1},{:.1},{:.1},{:.1},{:.3},{:.1}{suffix}",
+                    "{},{},{},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3}{suffix}",
                     i + 1,
                     dim.id,
                     dim.anchors[0].label(),
                     dim.anchors[1].label(),
-                    a[0] as f64 / 10.,
-                    a[1] as f64 / 10.,
-                    b[0] as f64 / 10.,
-                    b[1] as f64 / 10.,
+                    a[0] as f64 / 1000.,
+                    a[1] as f64 / 1000.,
+                    b[0] as f64 / 1000.,
+                    b[1] as f64 / 1000.,
                     dim.length(&l.walls).unwrap(),
-                    dim.offset as f64 / 10.
+                    dim.offset as f64 / 1000.
                 )
                 .unwrap();
             }
@@ -416,7 +419,7 @@ impl Project {
         {
             return None;
         }
-        let mm = (f64::from(step[0]).hypot(f64::from(step[1])) * 100.).round() as u32;
+        let mm = (f64::from(step[0]).hypot(f64::from(step[1]))).round() as u32;
         Some(EqualGaps {
             walls: std::mem::take(&mut trial.levels[level].walls),
             ids,
@@ -586,27 +589,30 @@ mod tests {
         let mut e = Editor::default();
         e.edit(|p| {
             p.project
-                .append_wall(0, Wall::between([0, 0], [0, 30]).unwrap());
+                .append_wall(0, Wall::between([0, 0], [0, 3000]).unwrap());
             p.project
-                .append_wall(0, Wall::between([0, 0], [40, 0]).unwrap());
+                .append_wall(0, Wall::between([0, 0], [4000, 0]).unwrap());
             let walls = &p.project.levels[0].walls;
-            let dim = Dimension::between(walls, [40, 0], [0, 0])
+            let dim = Dimension::between(walls, [4000, 0], [0, 0])
                 .unwrap()
-                .placed(walls, [20, 15]);
-            assert_eq!(dim.offset, -15);
+                .placed(walls, [2000, 1500]);
+            assert_eq!(dim.offset, -1500);
             assert_eq!(dim.anchors.map(Anchor::host), [Some(2), Some(2)]);
             p.project.add_dimension(0, dim);
         });
         e.edit(|p| {
             let l = &mut p.project.levels[0];
             l.walls[1] = l.walls[1]
-                .relocated([10, 20])
+                .relocated([1000, 2000])
                 .unwrap()
-                .resized([40, 60])
+                .resized([4000, 6000])
                 .unwrap();
         });
         let l = &e.plan.project.levels[0];
-        assert_eq!(l.dimensions[0].points(&l.walls), Some([[40, 60], [10, 20]]));
+        assert_eq!(
+            l.dimensions[0].points(&l.walls),
+            Some([[4000, 6000], [1000, 2000]])
+        );
         assert_eq!(l.dimensions[0].length(&l.walls), Some(5.));
         e.edit(|p| p.project.levels[0].delete_wall(1));
         assert!(e.plan.project.levels[0].dimensions.is_empty());
@@ -622,8 +628,8 @@ mod tests {
     fn fixed_and_mixed_references_copy_to_new_level() {
         let mut p = Plan::default();
         p.project
-            .append_wall(0, Wall::between([0, 0], [20, 0]).unwrap());
-        for [a, b] in [[[0, 0], [0, 30]], [[10, 10], [40, 50]]] {
+            .append_wall(0, Wall::between([0, 0], [2000, 0]).unwrap());
+        for [a, b] in [[[0, 0], [0, 3000]], [[1000, 1000], [4000, 5000]]] {
             let d = Dimension::between(&p.project.levels[0].walls, a, b).unwrap();
             p.project.add_dimension(0, d);
         }
@@ -633,7 +639,7 @@ mod tests {
             floor.dimensions[0].anchors[0].host(),
             Some(floor.walls[0].id)
         );
-        assert_eq!(floor.dimensions[0].anchors[1], Anchor::Fixed([0, 30]));
+        assert_eq!(floor.dimensions[0].anchors[1], Anchor::Fixed([0, 3000]));
         assert_ne!(floor.dimensions[0].id, p.project.levels[0].dimensions[0].id);
         p.project.levels[1].delete_wall(0);
         assert_eq!(p.project.levels[1].dimensions.len(), 1);
@@ -666,12 +672,12 @@ mod lock_tests {
     fn chain() -> Editor {
         let mut e = Editor::default();
         let p = &mut e.plan.project;
-        for x in [0, 40, 80] {
-            p.append_wall(0, Wall::between([x, 0], [x, 50]).unwrap());
+        for x in [0, 4000, 8000] {
+            p.append_wall(0, Wall::between([x, 0], [x, 5000]).unwrap());
         }
-        for x in [40, 0] {
-            let mut d = Dimension::between(&p.levels[0].walls, [x, 0], [x + 40, 0]).unwrap();
-            d.locked_squared = Some(1600);
+        for x in [4000, 0] {
+            let mut d = Dimension::between(&p.levels[0].walls, [x, 0], [x + 4000, 0]).unwrap();
+            d.locked_squared = Some(16000000);
             p.add_dimension(0, d);
         }
         assert!(p.valid());
@@ -682,13 +688,13 @@ mod lock_tests {
         let mut e = chain();
         e.edit(|p| {
             let w = &mut p.project.levels[0].walls[0];
-            *w = w.relocated([10, 5]).unwrap();
+            *w = w.relocated([1000, 500]).unwrap();
         });
-        assert_eq!(e.walls()[2].a, [90, 5]);
-        assert_eq!(e.walls()[1].a, [50, 5]);
+        assert_eq!(e.walls()[2].a, [9000, 500]);
+        assert_eq!(e.walls()[1].a, [5000, 500]);
         assert!(e.plan.project.valid());
         e.history(false);
-        assert_eq!(e.walls()[1].a, [40, 0]);
+        assert_eq!(e.walls()[1].a, [4000, 0]);
         let g = e.plan.project.next_grid(false);
         e.plan.project.place_grid(g);
         e.plan.project.locks.push(Lock {
@@ -699,41 +705,41 @@ mod lock_tests {
         let prior = e.plan.project.clone();
         e.edit(|p| {
             let w = &mut p.project.levels[0].walls[2];
-            *w = w.relocated([90, 0]).unwrap();
+            *w = w.relocated([9000, 0]).unwrap();
         });
         assert!(e.lock_conflict);
         assert_eq!(e.plan.project, prior);
-        e.edit(|p| assert!(p.project.place_grid(g.at([10, 0]))));
-        assert_eq!(e.walls()[2].a, [90, 0]);
+        e.edit(|p| assert!(p.project.place_grid(g.at([1000, 0]))));
+        assert_eq!(e.walls()[2].a, [9000, 0]);
         assert!(e.plan.project.valid());
     }
     #[test]
     fn dimension_lock_fixed_point_preserves_radius_and_rejects_stretch() {
         let mut e = Editor::default();
         let p = &mut e.plan.project;
-        p.append_wall(0, Wall::between([30, 40], [50, 40]).unwrap());
-        let mut d = Dimension::between(&p.levels[0].walls, [0, 0], [30, 40]).unwrap();
-        d.locked_squared = Some(2500);
+        p.append_wall(0, Wall::between([3000, 4000], [5000, 4000]).unwrap());
+        let mut d = Dimension::between(&p.levels[0].walls, [0, 0], [3000, 4000]).unwrap();
+        d.locked_squared = Some(25000000);
         p.add_dimension(0, d);
-        e.edit(|p| p.project.levels[0].walls[0].a = [40, 30]);
-        assert_eq!(e.walls()[0].a, [40, 30]);
-        e.edit(|p| p.project.levels[0].walls[0].a = [41, 30]);
+        e.edit(|p| p.project.levels[0].walls[0].a = [4000, 3000]);
+        assert_eq!(e.walls()[0].a, [4000, 3000]);
+        e.edit(|p| p.project.levels[0].walls[0].a = [4100, 3000]);
         assert!(e.dimension_conflict);
-        assert_eq!(e.walls()[0].a, [40, 30]);
+        assert_eq!(e.walls()[0].a, [4000, 3000]);
         e.history(false);
-        assert_eq!(e.walls()[0].a, [30, 40]);
+        assert_eq!(e.walls()[0].a, [3000, 4000]);
     }
     #[test]
     fn dimension_lock_rejects_bad_lengths_and_follows_copy_and_split() {
         let mut e = chain();
-        e.plan.project.levels[0].dimensions[1].locked_squared = Some(1601);
+        e.plan.project.levels[0].dimensions[1].locked_squared = Some(16010000);
         assert!(!e.plan.project.valid());
-        e.plan.project.levels[0].dimensions[1].locked_squared = Some(1600);
+        e.plan.project.levels[0].dimensions[1].locked_squared = Some(16000000);
         let mut d = Dimension::wall(&e.walls()[0]);
         d.locked_squared = d.squared(e.walls());
         e.plan.project.add_dimension(0, d);
         e.plan.selected = Some(0);
-        e.edit(|p| p.split_selected([0, 25]));
+        e.edit(|p| p.split_selected([0, 2500]));
         assert_eq!(e.walls().len(), 4);
         e.edit(|p| p.add_level(true));
         assert_eq!(e.plan.project.levels[1].dimensions.len(), 3);
@@ -749,14 +755,14 @@ mod lock_tests {
     #[test]
     fn spacing_uses_exact_diagonal_steps_and_keeps_fixed_anchor() {
         let mut p = Project::default();
-        p.append_wall(0, Wall::between([30, 40], [30, 70]).unwrap());
-        let d = Dimension::between(&p.levels[0].walls, [30, 40], [0, 0]).unwrap();
+        p.append_wall(0, Wall::between([3000, 4000], [3000, 7000]).unwrap());
+        let d = Dimension::between(&p.levels[0].walls, [3000, 4000], [0, 0]).unwrap();
         p.add_dimension(0, d);
         let d = p.levels[0].dimensions[0];
         assert!(p.spacing_preview(0, d, 1, 6000).is_err());
-        assert!(p.spacing_preview(0, d, 0, 6100).is_err());
+        assert!(p.spacing_preview(0, d, 0, 6101).is_err());
         let walls = p.spacing_preview(0, d, 0, 6000).unwrap();
-        assert_eq!(walls[0].a, [36, 48]);
-        assert_eq!(walls[0].b, [36, 78]);
+        assert_eq!(walls[0].a, [3600, 4800]);
+        assert_eq!(walls[0].b, [3600, 7800]);
     }
 }

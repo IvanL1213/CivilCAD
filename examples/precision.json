@@ -1,0 +1,106 @@
+{
+  "version": 25,
+  "next_id": 7,
+  "levels": [
+    {
+      "elevation_mm": 0,
+      "walls": [
+        {
+          "id": 1,
+          "a": [
+            -1987,
+            -1483
+          ],
+          "b": [
+            2048,
+            -1483
+          ],
+          "height": 3000,
+          "width": 200,
+          "inserts": []
+        },
+        {
+          "id": 2,
+          "a": [
+            2048,
+            -1483
+          ],
+          "b": [
+            2048,
+            1544
+          ],
+          "height": 3000,
+          "width": 200,
+          "inserts": []
+        },
+        {
+          "id": 3,
+          "a": [
+            2048,
+            1544
+          ],
+          "b": [
+            -1987,
+            1544
+          ],
+          "height": 3000,
+          "width": 200,
+          "inserts": []
+        },
+        {
+          "id": 4,
+          "a": [
+            -1987,
+            1544
+          ],
+          "b": [
+            -1987,
+            -1483
+          ],
+          "height": 3000,
+          "width": 200,
+          "inserts": []
+        }
+      ],
+      "dimensions": [
+        {
+          "id": 5,
+          "anchors": [
+            {
+              "Endpoint": {
+                "wall": 1,
+                "end": false
+              }
+            },
+            {
+              "Endpoint": {
+                "wall": 1,
+                "end": true
+              }
+            }
+          ],
+          "offset": -517,
+          "locked_squared": 16281225
+        },
+        {
+          "id": 6,
+          "anchors": [
+            {
+              "Endpoint": {
+                "wall": 2,
+                "end": false
+              }
+            },
+            {
+              "Endpoint": {
+                "wall": 2,
+                "end": true
+              }
+            }
+          ],
+          "offset": -517
+        }
+      ]
+    }
+  ]
+}

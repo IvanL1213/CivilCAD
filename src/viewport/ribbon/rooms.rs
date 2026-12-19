@@ -198,10 +198,10 @@ pub(super) fn table(v: &Viewport) -> (El, String, String) {
                 s.room = room;
                 if let Some(([x, y], radius)) = room.and_then(|j| s.rooms().get(j).map(|r| r.label))
                 {
-                    let scale = (1250. / radius.max(0.1) as f32).clamp(0.01, 256.);
+                    let scale = (125000. / radius.max(10.) as f32).clamp(0.01, 256.);
                     s.camera = Camera {
                         scale,
-                        offset: point(-x as f32, y as f32) * (scale / 10.),
+                        offset: point(-x as f32, y as f32) * (scale / 1000.),
                     }
                 }
             });

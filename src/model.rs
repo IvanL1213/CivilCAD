@@ -2,8 +2,11 @@ use crate::dimensions::{Anchor, Dimension};
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
 
-/// Plan coordinates in 100 mm increments.
+/// Plan coordinates in millimetres.
 pub type XY = [i32; 2];
+fn legacy_point([x, y]: XY) -> Option<XY> {
+    Some([x.checked_mul(100)?, y.checked_mul(100)?])
+}
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Opening {
@@ -99,7 +102,7 @@ impl Wall {
         let [dx, dy] = [self.b[0] - self.a[0], self.b[1] - self.a[1]];
         let gcd = grid_steps([i64::from(dx), i64::from(dy)]) as i32;
         let (x, y) = (dx / gcd, dy / gcd);
-        let step = f64::from(x).hypot(f64::from(y)) * 100.;
+        let step = f64::from(x).hypot(f64::from(y));
         let count = (f64::from(mm) / step).round().max(1.);
         let nearest = (count * step).round() as u32;
         if nearest != mm {
@@ -122,7 +125,7 @@ impl Wall {
         if start.max(end) <= 0 || start.min(end) >= norm {
             return false;
         }
-        let separation = (x * dy - y * dx).abs() as f64 * 100. / (norm as f64).sqrt();
+        let separation = (x * dy - y * dx).abs() as f64 / (norm as f64).sqrt();
         separation < (f64::from(self.width) + f64::from(other.width)) / 2.
     }
 
@@ -148,8 +151,8 @@ impl Wall {
         if self.split_point(point.map(|x| x as f32))? != point {
             return Err("Point outside wall centreline");
         }
-        let offset = (f64::from(point[0] - self.a[0]).hypot(f64::from(point[1] - self.a[1])) * 100.)
-            .round() as i32;
+        let offset =
+            (f64::from(point[0] - self.a[0]).hypot(f64::from(point[1] - self.a[1]))).round() as i32;
         let mut first = self.clone();
         first.b = point;
         let mut second = self.clone();
@@ -191,13 +194,15 @@ impl Wall {
         let inside = (0..den).contains(&t);
         let start = (2 * t < den) ^ (inside && flip);
         let steps = grid_steps(u);
+        // A cross product times the number of millimetre steps can exceed i64.
+        let numerator = i128::from(t) * i128::from(steps);
         let n = if start {
-            (t * steps).div_euclid(den)
+            numerator.div_euclid(i128::from(den))
         } else {
-            -(-t * steps).div_euclid(den)
+            -(-numerator).div_euclid(i128::from(den))
         };
-        let point = [0, 1].map(|i| i64::from(self.a[i]) + u[i] / steps * n);
-        if point.iter().any(|p| p.abs() > 100000) {
+        let point = [0, 1].map(|i| i128::from(self.a[i]) + i128::from(u[i] / steps) * n);
+        if point.iter().any(|p| p.abs() > 10_000_000) {
             return Err("Outside model limits");
         }
         let point = point.map(|p| p as i32);
@@ -209,11 +214,11 @@ impl Wall {
         let norm = v[0] * v[0] + v[1] * v[1];
         let length = (norm as f64).sqrt();
         if !(0..=norm).contains(&dot)
-            || cross(d, v).abs() as f64 * 200. > length * f64::from(target.width)
+            || cross(d, v).abs() as f64 * 2. > length * f64::from(target.width)
         {
             return Err("No grid point inside target wall");
         }
-        let station = s as f64 / den as f64 * length * 100.;
+        let station = s as f64 / den as f64 * length;
         let sine = den as f64 / length / (u[0] as f64).hypot(u[1] as f64);
         let clearance = (f64::from(self.width)
             + f64::from(target.width) * (1. - sine * sine).max(0.).sqrt())
@@ -228,8 +233,7 @@ impl Wall {
         let mut wall = self.clone();
         if start {
             wall.a = point;
-            let shift =
-                (n as f64 / steps as f64 * (u[0] as f64).hypot(u[1] as f64) * 100.).round() as i32;
+            let shift = (n as f64 / steps as f64 * (u[0] as f64).hypot(u[1] as f64)).round() as i32;
             for opening in &mut wall.inserts {
                 opening.offset -= shift;
             }
@@ -239,7 +243,7 @@ impl Wall {
         if !wall.valid() {
             return Err("Trim would remove or cut an opening");
         }
-        let junction = t as f64 / den as f64 * (u[0] as f64).hypot(u[1] as f64) * 100.;
+        let junction = t as f64 / den as f64 * (u[0] as f64).hypot(u[1] as f64);
         let clearance = (f64::from(target.width)
             + f64::from(self.width) * (1. - sine * sine).max(0.).sqrt())
             / (2. * sine);
@@ -291,7 +295,7 @@ impl Wall {
             .map(|i| delta[i] * f64::from(self.b[i] - self.a[i]))
             .sum::<f64>()
             .signum();
-        let shift = (sign * delta[0].hypot(delta[1]) * 100.).round() as i32;
+        let shift = (sign * delta[0].hypot(delta[1])).round() as i32;
         for insert in &mut wall.inserts {
             insert.offset -= shift;
         }
@@ -318,21 +322,23 @@ impl Wall {
     }
     pub fn length(&self) -> f32 {
         let [x, y] = self.vector();
-        x.hypot(y) / 10.
+        x.hypot(y) / 1000.
     }
     pub fn volume(&self) -> f32 {
         self.length() * self.width as f32 * self.height as f32 / 1e6
     }
     fn length_mm(&self) -> i32 {
-        (self.length() * 1000.).round() as i32
+        f64::from(self.b[0] - self.a[0])
+            .hypot(f64::from(self.b[1] - self.a[1]))
+            .round() as i32
     }
-    /// Signed distance along the wall axis in grid units.
+    /// Signed distance along the wall axis in millimetres.
     pub(crate) fn station(&self, p: [f32; 2]) -> f32 {
         let [x, y] = self.unit();
         (p[0] - self.a[0] as f32) * x + (p[1] - self.a[1] as f32) * y
     }
-    pub fn offset_at(&self, p: [f32; 2]) -> i32 {
-        self.station(p).round() as i32 * 100
+    pub fn offset_at(&self, p: [f32; 2], step_mm: i32) -> i32 {
+        ((self.station(p) / step_mm as f32).round() as i32).saturating_mul(step_mm)
     }
     /// Counterclockwise footprint in metres of a span along this wall.
     pub fn footprint(&self, start: f32, end: f32) -> [[f32; 2]; 4] {
@@ -343,8 +349,8 @@ impl Wall {
         let [x, y] = self.unit();
         let at = |t: f32, d: f32| {
             [
-                self.a[0] as f32 / 10. + x * t - y * d,
-                self.a[1] as f32 / 10. + y * t + x * d,
+                self.a[0] as f32 / 1000. + x * t - y * d,
+                self.a[1] as f32 / 1000. + y * t + x * d,
             ]
         };
         [at(start, low), at(end, low), at(end, high), at(start, high)]
@@ -418,14 +424,14 @@ impl Wall {
     }
     pub fn distance(&self, p: [f32; 2]) -> f32 {
         let [x, y] = self.unit();
-        let t = self.station(p).clamp(0., self.length() * 10.);
+        let t = self.station(p).clamp(0., self.length() * 1000.);
         (p[0] - self.a[0] as f32 - x * t).hypot(p[1] - self.a[1] as f32 - y * t)
     }
     fn valid(&self) -> bool {
         self.a
             .into_iter()
             .chain(self.b)
-            .all(|x| x.unsigned_abs() <= 100000)
+            .all(|x| x.unsigned_abs() <= 10_000_000)
             && self.a != self.b
             && (50..=1000).contains(&self.width)
             && (100..=20000).contains(&self.height)
@@ -545,8 +551,8 @@ impl Level {
         }
         let reverse = if prepend { b.a == seam } else { b.b == seam };
         let distance = |point: XY| {
-            (f64::from(point[0] - joined.a[0]).hypot(f64::from(point[1] - joined.a[1])) * 100.)
-                .round() as i32
+            (f64::from(point[0] - joined.a[0]).hypot(f64::from(point[1] - joined.a[1]))).round()
+                as i32
         };
         for o in &mut joined.inserts {
             o.offset += distance(a.a);
@@ -606,12 +612,12 @@ impl Level {
         false
     }
     /// Keep the start fixed. Only integer multiples of the primitive direction
-    /// vector preserve both the bearing and our 100 mm coordinate grid.
+    /// vector preserve both the bearing and our millimetre coordinate grid.
     pub fn length_preview(&self, index: usize, mm: u32) -> Result<Vec<Wall>, String> {
         let wall = self.walls.get(index).ok_or("Select a wall")?;
         let [dx, dy] = wall.grid_vector(mm)?;
         let end = [wall.a[0] + dx, wall.a[1] + dy];
-        if end.iter().any(|p| p.unsigned_abs() > 100000) {
+        if end.iter().any(|p| p.unsigned_abs() > 10_000_000) {
             return Err("End outside model limits".into());
         }
         let mut walls = self.walls.clone();
@@ -699,7 +705,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            version: 24,
+            version: 25,
             materials: vec![],
             wall_types: vec![],
             grids: vec![],
@@ -842,7 +848,7 @@ impl Project {
         self.sections.iter().find(|s| s.cut == cut).map(|s| s.id)
     }
     pub fn save_section(&mut self, cut: crate::elevation::Section) {
-        if cut.coordinate.unsigned_abs() <= 100000 && self.section_id(cut).is_none() {
+        if cut.coordinate.unsigned_abs() <= 10_000_000 && self.section_id(cut).is_none() {
             self.sections.push(SavedSection {
                 id: self.next_id,
                 cut,
@@ -994,7 +1000,7 @@ impl Project {
         let floor = &mut self.levels[level];
         if dim.points(&floor.walls).is_none()
             || dim.anchors[0] == dim.anchors[1]
-            || dim.offset.unsigned_abs() > 300000
+            || dim.offset.unsigned_abs() > 30_000_000
         {
             return;
         }
@@ -1050,6 +1056,47 @@ impl Project {
             self.next_id += 1;
         }
     }
+    // Through version 24 XY, section and grid stations were in decimetres.
+    // Heights, widths, insert offsets and saved camera data have their own units.
+    fn upgrade_coordinates(&mut self) -> Option<()> {
+        for floor in &mut self.levels {
+            for w in &mut floor.walls {
+                w.a = legacy_point(w.a)?;
+                w.b = legacy_point(w.b)?;
+            }
+            for c in &mut floor.columns {
+                c.center = legacy_point(c.center)?;
+            }
+            for f in &mut floor.footings {
+                f.center = legacy_point(f.center)?;
+            }
+            for tag in &mut floor.tags {
+                tag.point = tag.point.map(|v| v * 100.);
+            }
+            for d in &mut floor.dimensions {
+                for a in &mut d.anchors {
+                    if let Anchor::Fixed(p) = a {
+                        *p = legacy_point(*p)?;
+                    }
+                }
+                d.offset = d.offset.checked_mul(100)?;
+                if let Some(n) = &mut d.locked_squared {
+                    *n = n.checked_mul(10_000)?;
+                }
+            }
+        }
+        for s in &mut self.sections {
+            s.cut.coordinate = s.cut.coordinate.checked_mul(100)?;
+        }
+        for g in self
+            .grids
+            .iter_mut()
+            .chain(self.locks.iter_mut().map(|c| &mut c.grid))
+        {
+            g.coordinate = g.coordinate.checked_mul(100)?;
+        }
+        Some(())
+    }
     fn decode(bytes: &[u8]) -> io::Result<Self> {
         let invalid = || {
             io::Error::new(
@@ -1061,7 +1108,8 @@ impl Project {
         struct Header {
             version: u8,
         }
-        let project: Self = match serde_json::from_slice::<Header>(bytes)?.version {
+        let version = serde_json::from_slice::<Header>(bytes)?.version;
+        let mut project: Self = match version {
             1 => {
                 #[derive(Deserialize)]
                 struct Legacy {
@@ -1086,8 +1134,8 @@ impl Project {
                         let mut w = Wall {
                             wall_type: None,
                             id: 0,
-                            a: old.a,
-                            b: old.b,
+                            a: legacy_point(old.a).ok_or_else(invalid)?,
+                            b: legacy_point(old.b).ok_or_else(invalid)?,
                             width: old.width,
                             height: old.height,
                             inserts: vec![],
@@ -1127,13 +1175,13 @@ impl Project {
                     ..Self::default()
                 }
             }
-            3..=24 => {
-                let mut p: Self = serde_json::from_slice(bytes)?;
-                p.version = 24;
-                p
-            }
+            3..=25 => serde_json::from_slice(bytes)?,
             _ => return Err(invalid()),
         };
+        if (2..=24).contains(&version) {
+            project.upgrade_coordinates().ok_or_else(invalid)?;
+        }
+        project.version = 25;
         if !project.valid() {
             return Err(invalid());
         }
@@ -1156,7 +1204,9 @@ impl Project {
             || !project.valid_views()
             || !project.views.iter().all(|v| unique(v.id))
             || !project.sections.iter().all(|s| {
-                unique(s.id) && s.cut.coordinate.unsigned_abs() <= 100000 && positions.insert(s.cut)
+                unique(s.id)
+                    && s.cut.coordinate.unsigned_abs() <= 10_000_000
+                    && positions.insert(s.cut)
             })
             || project.levels.is_empty()
             || project.next_id == 0
@@ -1197,7 +1247,7 @@ impl Project {
                 l.valid_equalities()
                     && l.dimensions.iter().all(|d| {
                         unique(d.id)
-                            && d.offset.unsigned_abs() <= 300000
+                            && d.offset.unsigned_abs() <= 30_000_000
                             && d.anchors[0] != d.anchors[1]
                             && d.points(&l.walls).is_some()
                             && d.lock_valid(&l.walls)
@@ -1279,7 +1329,7 @@ impl Project {
                 };
                 writeln!(
                     out,
-                    "{},{},{},{:.2},{},{},{:.4},{},{:.4},{},{:.2}{kind}{suffix}",
+                    "{},{},{},{:.3},{},{},{:.4},{},{:.4},{},{:.2}{kind}{suffix}",
                     level + 1,
                     floor.metres(),
                     w.id,
@@ -1530,7 +1580,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!([]));
         let p = Project::decode(&serde_json::to_vec(&v2).unwrap()).unwrap();
-        assert_eq!(p.version, 24);
+        assert_eq!(p.version, 25);
         assert_eq!(p.levels[1].elevation_mm, 3000);
         assert_eq!(p.levels[0].walls[0].inserts[0].id, 2);
         assert!(p.can_remove(1));
@@ -1657,7 +1707,7 @@ mod tests {
             {"a":[41,0],"b":[41,30],"width":200,"height":3000}
         ]]}"#;
         let p = Project::decode(legacy).unwrap();
-        assert_eq!(p.version, 24);
+        assert_eq!(p.version, 25);
         assert_eq!(
             p.levels[0].walls[0].inserts,
             vec![Insert::new(2, Opening::Door, 2050)]
@@ -1672,7 +1722,7 @@ mod tests {
 
     fn sample() -> Project {
         let mut p = Project::default();
-        p.append_wall(0, Wall::between([0, 80], [0, 0]).unwrap());
+        p.append_wall(0, Wall::between([0, 8000], [0, 0]).unwrap());
         p.place(0, 0, Opening::Door, 1200);
         p.place(0, 0, Opening::Window, 5000);
         p
@@ -1687,9 +1737,9 @@ mod tests {
         }
         assert_eq!(p, before);
         let w = &mut p.levels[0].walls[0];
-        assert_eq!(w.offset_at([0., 68.]), 1200);
+        assert_eq!(w.offset_at([0., 6800.], 100), 1200);
         assert_eq!(w.sections()[0], [0., 0.75, 0., 3.]);
-        assert!(w.resized([0, 25]).is_none());
+        assert!(w.resized([0, 2500]).is_none());
         w.adjust(2, Property::Sill, 100);
         w.adjust(3, Property::Height, 900);
         w.adjust(3, Property::Offset, -3000);
@@ -1710,7 +1760,10 @@ mod tests {
             p.opening_schedule()
                 .contains("1,1,3,Window,5100,1300,1300,1000")
         );
-        assert!(p.schedule().contains("1,0,1,8.00,200,3000,4.8000,2,4.0840"));
+        assert!(
+            p.schedule()
+                .contains("1,0,1,8.000,200,3000,4.8000,2,4.0840")
+        );
     }
 
     #[test]
@@ -1754,7 +1807,9 @@ mod tests {
         e.plan.project = sample();
         let original = e.plan.project.clone();
         e.edit(|p| {
-            let copy = p.project.levels[0].walls[0].relocated([20, 80]).unwrap();
+            let copy = p.project.levels[0].walls[0]
+                .relocated([2000, 8000])
+                .unwrap();
             p.project.append_wall(0, copy);
         });
         let copied = e.plan.project.clone();
@@ -1778,18 +1833,18 @@ mod tests {
     fn schedule() {
         let mut p = Project::default();
         p.levels.push(Level::empty(3000));
-        p.append_wall(1, Wall::between([30, 0], [0, 0]).unwrap());
+        p.append_wall(1, Wall::between([3000, 0], [0, 0]).unwrap());
         assert_eq!(
             p.schedule().lines().nth(1),
-            Some("2,3,1,3.00,200,3000,1.8000,0,1.8000,,180.00")
+            Some("2,3,1,3.000,200,3000,1.8000,0,1.8000,,180.00")
         );
     }
     #[test]
     fn openings() {
-        let mut w = Wall::between([0, 0], [40, 0]).unwrap();
+        let mut w = Wall::between([0, 0], [4000, 0]).unwrap();
         for opening in [Opening::Door, Opening::Window] {
             w.inserts = vec![Insert::new(2, opening, 2000)];
-            assert!(w.resized([8, 0]).is_none());
+            assert!(w.resized([800, 0]).is_none());
             let volume = w
                 .sections()
                 .iter()
@@ -1801,19 +1856,19 @@ mod tests {
     }
     #[test]
     fn transforms() {
-        let w = Wall::between([0, 0], [0, 20]).unwrap();
-        assert!(w.relocated([0, 99999]).is_none());
-        assert_eq!(w.relocated([2, 1]).unwrap().b, [2, 21]);
+        let w = Wall::between([0, 0], [0, 2000]).unwrap();
+        assert!(w.relocated([0, 9999900]).is_none());
+        assert_eq!(w.relocated([200, 100]).unwrap().b, [200, 2100]);
         assert!(w.resized([0, 0]).is_none());
-        assert_eq!(w.resized([5, -10]).unwrap().b, [5, -10]);
+        assert_eq!(w.resized([500, -1000]).unwrap().b, [500, -1000]);
     }
     #[test]
     fn geometry() {
         assert!(Wall::between([0, 0], [0, 0]).is_none());
-        let w = Wall::between([10, 0], Wall::orthogonal([10, 0], [8, -50])).unwrap();
-        assert_eq!(w.b, [10, -50]);
+        let w = Wall::between([1000, 0], Wall::orthogonal([1000, 0], [800, -5000])).unwrap();
+        assert_eq!(w.b, [1000, -5000]);
         assert_eq!(w.volume(), 3.);
-        assert_eq!(w.distance([13., -54.]), 5.);
+        assert_eq!(w.distance([1300., -5400.]), 500.);
     }
     #[test]
     fn history() {
@@ -1829,7 +1884,7 @@ mod tests {
         e.history(false);
         e.edit(|p| {
             p.project
-                .append_wall(0, Wall::between([0, 0], [1, 0]).unwrap())
+                .append_wall(0, Wall::between([0, 0], [100, 0]).unwrap())
         });
         e.history(true);
         assert_eq!(e.walls().len(), 1);
@@ -1838,8 +1893,8 @@ mod tests {
     fn sections_round_trip_and_follow_editor_history() {
         use crate::elevation::{Direction, Section};
         let mut e = Editor::default();
-        let north = Section::at(Direction::North, [0, -14]);
-        let south = Section::at(Direction::South, [0, -14]);
+        let north = Section::at(Direction::North, [0, -1400]);
+        let south = Section::at(Direction::South, [0, -1400]);
         e.edit(|p| p.project.save_section(north));
         e.edit(|p| p.project.save_section(north));
         e.history(false);
@@ -1866,16 +1921,16 @@ mod tests {
     fn reject_duplicate_or_invalid_section_references() {
         use crate::elevation::{Direction, Section};
         let mut p = Project::default();
-        p.append_wall(0, Wall::between([0, 0], [40, 0]).unwrap());
-        p.save_section(Section::at(Direction::East, [20, 0]));
-        p.save_section(Section::at(Direction::East, [30, 0]));
+        p.append_wall(0, Wall::between([0, 0], [4000, 0]).unwrap());
+        p.save_section(Section::at(Direction::East, [2000, 0]));
+        p.save_section(Section::at(Direction::East, [3000, 0]));
         let invalid =
             |p: &Project| assert!(Project::decode(&serde_json::to_vec(p).unwrap()).is_err());
-        p.sections[1].cut.coordinate = 20;
+        p.sections[1].cut.coordinate = 2000;
         invalid(&p);
         p.sections[1].cut.coordinate = i32::MIN;
         invalid(&p);
-        p.sections[1].cut.coordinate = 30;
+        p.sections[1].cut.coordinate = 3000;
         p.sections[1].id = p.levels[0].walls[0].id;
         invalid(&p);
     }
@@ -1889,8 +1944,8 @@ mod tests {
         let dim = level.dimensions[0];
         let index = dim.wall_index(&level.walls).unwrap();
         let preview = level.length_preview(index, 16000).unwrap();
-        assert_eq!(preview[index].a, [75, -40]);
-        assert_eq!(preview[index].b, [-85, -40]);
+        assert_eq!(preview[index].a, [7500, -4000]);
+        assert_eq!(preview[index].b, [-8500, -4000]);
         assert_eq!(preview[0].a, preview[index].b);
         assert_eq!(dim.length(&preview), Some(16.));
         assert!(level.loses_contact(&preview));
@@ -1917,9 +1972,9 @@ mod tests {
                 .unwrap_err()
                 .contains("Opening")
         );
-        assert!(level.length_preview(1, 6200).unwrap_err().contains("6280"));
+        assert!(level.length_preview(1, 6200).unwrap_err().contains("6186"));
         let walls = level.length_preview(1, 9420).unwrap();
-        assert_eq!(walls[1].b, [0, 85]);
+        assert_eq!(walls[1].b, [0, 8500]);
         assert_eq!(walls[1].inserts, level.walls[1].inserts);
         assert_eq!(walls[2].a, walls[1].b);
         assert!(level.loses_contact(&walls));
@@ -1928,13 +1983,15 @@ mod tests {
     #[test]
     fn length_limits_and_collapsing_connections_are_checked() {
         let mut level = Level::empty(0);
-        level.walls.push(Wall::between([0, 0], [20, 0]).unwrap());
-        level.walls.push(Wall::between([30, 0], [20, 0]).unwrap());
-        for mm in [0, 1234, 3000, 10000100, u32::MAX] {
+        level.walls.push(Wall::between([0, 0], [2000, 0]).unwrap());
+        level
+            .walls
+            .push(Wall::between([3000, 0], [2000, 0]).unwrap());
+        for mm in [0, 3000, 10000100, u32::MAX] {
             assert!(level.length_preview(0, mm).is_err());
         }
         let preview = level.length_preview(0, 2500).unwrap();
-        assert_eq!(preview[1].b, [25, 0]);
+        assert_eq!(preview[1].b, [2500, 0]);
         assert!(!level.loses_contact(&preview));
     }
 
@@ -1943,7 +2000,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civilcad-test-{}.json", std::process::id()));
         let mut p = Project::default();
         p.save(&path).unwrap();
-        p.append_wall(0, Wall::between([0, 0], [40, 0]).unwrap());
+        p.append_wall(0, Wall::between([0, 0], [4000, 0]).unwrap());
         p.save(&path).unwrap();
         assert_eq!(p, Project::load(&path).unwrap());
         p.levels[0].walls[0].b = [0, 0];
@@ -1956,16 +2013,16 @@ mod tests {
 #[test]
 fn diagonal_walls_preserve_station_and_dimensions() {
     for (a, b) in [
-        ([0, 0], [30, 40]),
-        ([30, 40], [0, 0]),
-        ([0, 40], [30, 0]),
-        ([30, 0], [0, 40]),
+        ([0, 0], [3000, 4000]),
+        ([3000, 4000], [0, 0]),
+        ([0, 4000], [3000, 0]),
+        ([3000, 0], [0, 4000]),
     ] {
         let mut w = Wall::between(a, b).unwrap();
         assert_eq!(w.length(), 5.);
         assert_eq!(w.volume(), 3.);
-        assert!(w.distance([15., 20.]) < 0.0001);
-        assert_eq!(w.offset_at([15., 20.]), 2500);
+        assert!(w.distance([1500., 2000.]) < 0.0001);
+        assert_eq!(w.offset_at([1500., 2000.], 1), 2500);
         let outline = w.footprint(0., w.length());
         assert!(
             ((outline[0][0] - outline[3][0]).hypot(outline[0][1] - outline[3][1]) - 0.2).abs()
@@ -1973,15 +2030,15 @@ fn diagonal_walls_preserve_station_and_dimensions() {
         );
         w.inserts.push(Insert::new(1, Opening::Window, 3000));
         assert_eq!(w.sections()[0], [0., 2.4, 0., 3.]);
-        assert!(w.resized([15, 20]).is_none());
-        assert_eq!(w.relocated([100, 100]).unwrap().inserts, w.inserts);
+        assert!(w.resized([1500, 2000]).is_none());
+        assert_eq!(w.relocated([10000, 10000]).unwrap().inserts, w.inserts);
     }
 }
 
 #[test]
 fn slab_follows_boundaries_and_level_copy() {
     let project = Project::decode(include_bytes!("../examples/slab.json")).unwrap();
-    assert_eq!(project.version, 24);
+    assert_eq!(project.version, 25);
     assert!(
         project
             .slab_schedule()
@@ -2028,25 +2085,25 @@ fn slab_rejects_duplicate_id_or_invalid_thickness() {
 mod junction_tests {
     use super::*;
     fn target(x: i32) -> Wall {
-        Wall::between([x, -20], [x, 20]).unwrap()
+        Wall::between([x * 100, -2000], [x * 100, 2000]).unwrap()
     }
     #[test]
     fn trim_flips_the_retained_side_and_extends_either_end() {
-        let w = Wall::between([0, 0], [50, 0]).unwrap();
+        let w = Wall::between([0, 0], [5000, 0]).unwrap();
         let a = w.trim_to(&target(10), false).unwrap();
         let b = w.trim_to(&target(10), true).unwrap();
-        assert_eq!((a.a, a.b), ([10, 0], [50, 0]));
-        assert_eq!((b.a, b.b), ([0, 0], [10, 0]));
-        assert_eq!(w.trim_to(&target(-20), false).unwrap().a, [-20, 0]);
-        assert_eq!(w.trim_to(&target(60), true).unwrap().b, [60, 0]);
-        let reverse = Wall::between([50, 0], [0, 0]).unwrap();
-        assert_eq!(reverse.trim_to(&target(-20), false).unwrap().b, [-20, 0]);
-        assert_eq!(reverse.trim_to(&target(10), false).unwrap().b, [10, 0]);
+        assert_eq!((a.a, a.b), ([1000, 0], [5000, 0]));
+        assert_eq!((b.a, b.b), ([0, 0], [1000, 0]));
+        assert_eq!(w.trim_to(&target(-20), false).unwrap().a, [-2000, 0]);
+        assert_eq!(w.trim_to(&target(60), true).unwrap().b, [6000, 0]);
+        let reverse = Wall::between([5000, 0], [0, 0]).unwrap();
+        assert_eq!(reverse.trim_to(&target(-20), false).unwrap().b, [-2000, 0]);
+        assert_eq!(reverse.trim_to(&target(10), false).unwrap().b, [1000, 0]);
     }
 
     #[test]
     fn preserves_opening_positions_and_rejects_blocked_junctions() {
-        let mut w = Wall::between([0, 0], [50, 0]).unwrap();
+        let mut w = Wall::between([0, 0], [5000, 0]).unwrap();
         w.inserts.push(Insert::new(7, Opening::Door, 2000));
         for x in [-20, 10] {
             let edited = w.trim_to(&target(x), false).unwrap();
@@ -2066,20 +2123,21 @@ mod junction_tests {
 
     #[test]
     fn rejects_invalid_targets_and_unreachable_grid_points() {
-        let w = Wall::between([0, 0], [50, 0]).unwrap();
+        let w = Wall::between([0, 0], [5000, 0]).unwrap();
         for other in [
             target(0),
             target(50),
-            Wall::between([0, 10], [20, 10]).unwrap(),
-            Wall::between([60, 5], [60, 35]).unwrap(),
+            Wall::between([0, 1000], [2000, 1000]).unwrap(),
+            Wall::between([6000, 500], [6000, 3500]).unwrap(),
         ] {
             assert!(w.trim_to(&other, false).is_err());
         }
-        let mut target = Wall::between([51, -1], [52, 4]).unwrap();
+        let w = Wall::between([0, 0], [5000, 50]).unwrap();
+        let mut target = Wall::between([5120, -100], [5120, 400]).unwrap();
         target.width = 50;
         assert!(w.trim_to(&target, false).is_err());
         target.width = 200;
-        assert_eq!(w.trim_to(&target, false).unwrap().b, [52, 0]);
+        assert_eq!(w.trim_to(&target, false).unwrap().b, [5200, 52]);
     }
 
     #[test]
@@ -2093,7 +2151,7 @@ mod junction_tests {
         let replacement = editor.walls()[partition]
             .trim_to(&editor.walls()[0], false)
             .unwrap();
-        assert_eq!(replacement.a, [-80, 0]);
+        assert_eq!(replacement.a, [-7912, 0]);
         editor.edit(|p| p.project.levels[0].walls[partition] = replacement);
         assert!(editor.plan.project.levels[0].loses_contact(&original.levels[0].walls));
         let closed = crate::rooms::detect(editor.walls());
@@ -2123,7 +2181,7 @@ mod split_tests {
         e.plan.selected = Some(0);
         let before = e.plan.project.clone();
         let wall = &before.levels[0].walls[0];
-        e.edit(|p| p.split_selected([-29, 53]));
+        e.edit(|p| p.split_selected([-2900, 5300]));
         let (a, b) = (&e.walls()[0], &e.walls()[1]);
         assert_eq!((a.id, b.id), (wall.id, 17));
         assert_eq!(a.b, b.a);
@@ -2159,21 +2217,21 @@ mod split_tests {
         e.plan.selected = Some(0);
         let original = e.plan.project.clone();
         for point in [
-            [-69, 53],
-            [41, 53],
-            [45, 53],
-            [-13, 53],
-            [-50, 53],
-            [-29, 54],
+            [-6900, 5300],
+            [4100, 5300],
+            [4500, 5300],
+            [-1300, 5300],
+            [-5000, 5300],
+            [-2900, 5400],
         ] {
             e.edit(|p| p.split_selected(point));
             assert_eq!(e.plan.project, original);
             assert!(e.undo.is_empty());
         }
-        let mut wall = Wall::between([0, 0], [40, 0]).unwrap();
+        let mut wall = Wall::between([0, 0], [4000, 0]).unwrap();
         wall.inserts.push(Insert::new(1, Opening::Window, 2000));
-        for x in [14, 26] {
-            assert!(wall.split_parts([x, 0]).is_err());
+        for x in [1400, 2600] {
+            assert!(wall.split_parts([x * 100, 0]).is_err());
         }
     }
 
@@ -2188,8 +2246,8 @@ mod split_tests {
             level: 0,
         };
         let points = plan.project.levels[0].dimensions[0].points(&plan.project.levels[0].walls);
-        plan.split_selected([0, -40]);
-        plan.split_selected([-30, -40]);
+        plan.split_selected([0, -4000]);
+        plan.split_selected([-3000, -4000]);
         let level = &plan.project.levels[0];
         let dim = level.dimensions[0];
         assert_eq!(dim.points(&level.walls), points);
@@ -2220,7 +2278,7 @@ mod join_tests {
     fn pair(a: XY, b: XY) -> Plan {
         let mut p = Plan::default();
         p.project
-            .append_wall(0, Wall::between([0, 0], [50, 0]).unwrap());
+            .append_wall(0, Wall::between([0, 0], [5000, 0]).unwrap());
         p.project.append_wall(0, Wall::between(a, b).unwrap());
         p.selected = Some(0);
         p
@@ -2228,10 +2286,10 @@ mod join_tests {
     #[test]
     fn joining_preserves_door_hinge_and_swing_in_world_coordinates() {
         for (a, b, expected, reverse) in [
-            ([50, 0], [100, 0], 6500, false),
-            ([100, 0], [50, 0], 8500, true),
-            ([-50, 0], [0, 0], 1500, false),
-            ([0, 0], [-50, 0], 3500, true),
+            ([5000, 0], [10000, 0], 6500, false),
+            ([10000, 0], [5000, 0], 8500, true),
+            ([-5000, 0], [0, 0], 1500, false),
+            ([0, 0], [-5000, 0], 3500, true),
         ] {
             let mut p = pair(a, b);
             p.project.place(0, 1, Opening::Door, 1500);
@@ -2259,7 +2317,7 @@ mod join_tests {
         editor.plan.project = Project::load(Path::new("examples/dimensions.json")).unwrap();
         let original = editor.plan.project.levels[0].clone();
         editor.plan.selected = Some(5);
-        editor.edit(|p| p.split_selected([0, -40]));
+        editor.edit(|p| p.split_selected([0, -4000]));
         let split = editor.plan.project.clone();
         editor.edit(|p| p.join_selected(5));
         assert_eq!(editor.plan.selected, Some(5));
@@ -2279,13 +2337,17 @@ mod join_tests {
     }
     #[test]
     fn seam_references_and_incompatible_geometry_block_join() {
-        for (a, b) in [([50, 0], [30, 0]), ([50, 0], [50, 10]), ([55, 0], [70, 0])] {
+        for (a, b) in [
+            ([5000, 0], [3000, 0]),
+            ([5000, 0], [5000, 1000]),
+            ([5500, 0], [7000, 0]),
+        ] {
             let mut p = pair(a, b);
             let original = p.project.clone();
             p.join_selected(1);
             assert_eq!(p.project, original);
         }
-        let mut p = pair([50, 0], [100, 0]);
+        let mut p = pair([5000, 0], [10000, 0]);
         let floor = &mut p.project.levels[0];
         floor.walls[1].width += 50;
         assert!(floor.joined_wall(0, 1).is_err());
@@ -2307,32 +2369,36 @@ mod offset_tests {
     #[test]
     fn offsets_are_perpendicular_and_preserve_the_bearing() {
         let mut floor = Level::empty(0);
-        floor.walls.push(Wall::between([0, 0], [30, 40]).unwrap());
-        for (right, expected) in [(false, [-8, 6]), (true, [8, -6])] {
+        floor
+            .walls
+            .push(Wall::between([0, 0], [3000, 4000]).unwrap());
+        for (right, expected) in [(false, [-800, 600]), (true, [800, -600])] {
             let copy = floor.parallel_copy(0, 1000, right, false).unwrap();
             assert_eq!(copy.a, expected);
-            assert_eq!(copy.b, [30 + expected[0], 40 + expected[1]]);
+            assert_eq!(copy.b, [3000 + expected[0], 4000 + expected[1]]);
             assert_eq!(copy.angle(), floor.walls[0].angle());
         }
         assert!(
             floor
-                .parallel_copy(0, 1100, false, false)
+                .parallel_copy(0, 1101, false, false)
                 .unwrap_err()
-                .contains("1000")
+                .contains("1100")
         );
     }
     #[test]
     fn parallel_overlap_checks_respect_width_and_finite_length() {
         let mut floor = Level::empty(0);
-        floor.walls.push(Wall::between([0, 0], [50, 0]).unwrap());
-        floor.walls.push(Wall::between([60, 20], [30, 20]).unwrap());
+        floor.walls.push(Wall::between([0, 0], [5000, 0]).unwrap());
+        floor
+            .walls
+            .push(Wall::between([6000, 2000], [3000, 2000]).unwrap());
         for mm in [0, 100, 1900, 2000, 2100, 10000100, u32::MAX] {
             assert!(floor.parallel_copy(0, mm, false, false).is_err());
         }
         for mm in [200, 1800, 2200] {
             assert!(floor.parallel_copy(0, mm, false, false).is_ok());
         }
-        floor.walls[1].b = [50, 20];
+        floor.walls[1].b = [5000, 2000];
         assert!(floor.parallel_copy(0, 2000, false, false).is_ok());
     }
     #[test]
@@ -2352,7 +2418,7 @@ mod offset_tests {
         assert_eq!(copy.inserts, floor.walls[0].inserts);
         e.edit(|p| p.project.append_wall(0, copy));
         let w = e.walls().last().unwrap();
-        assert_eq!(w.a, [-69, 23]);
+        assert_eq!(w.a, [-6900, 2300]);
         assert!(w.to_next);
         assert_eq!(w.id, 17);
         assert_eq!(
@@ -2526,10 +2592,10 @@ mod wall_type_tests {
     fn split_inherits_type_and_join_requires_same_type() {
         let mut plan = Plan::default();
         plan.project
-            .append_wall(0, Wall::between([0, 0], [80, 0]).unwrap());
+            .append_wall(0, Wall::between([0, 0], [8000, 0]).unwrap());
         plan.project.create_type(0, 0, "Core".into());
         plan.selected = Some(0);
-        plan.split_selected([40, 0]);
+        plan.split_selected([4000, 0]);
         assert_eq!(
             plan.project.levels[0].joined_wall(0, 1).unwrap().wall_type,
             Some(0)
@@ -2543,11 +2609,11 @@ mod wall_type_tests {
         let mut editor = Editor::default();
         editor.plan.project = sample();
         for (i, kind) in [Some(0), None, Some(0)].into_iter().enumerate() {
-            let x = i as i32 * 40;
+            let x = i as i32 * 4000;
             let wall = editor
                 .plan
                 .project
-                .new_wall([x, 200], [x + 40, 200], kind)
+                .new_wall([x, 20000], [x + 4000, 20000], kind)
                 .unwrap();
             editor.edit(|p| p.project.append_wall(0, wall));
         }
@@ -2573,7 +2639,7 @@ mod wall_type_tests {
             editor
                 .plan
                 .project
-                .new_wall([0, 0], [10, 0], Some(1))
+                .new_wall([0, 0], [1000, 0], Some(1))
                 .is_none()
         );
     }
@@ -2606,7 +2672,11 @@ mod column_tests {
     #[test]
     fn invalid_or_conflicting_columns_are_rejected() {
         let p = Project::decode(include_bytes!("../examples/columns.json")).unwrap();
-        for (id, center, height) in [(1, [0, 0], 3600), (2, [-48, -30], 3600), (2, [0, 0], 3100)] {
+        for (id, center, height) in [
+            (1, [0, 0], 3600),
+            (2, [-4800, -3000], 3600),
+            (2, [0, 0], 3100),
+        ] {
             let mut bad = p.clone();
             let c = &mut bad.levels[0].columns[1];
             c.id = id;
@@ -2636,7 +2706,7 @@ mod frame_tests {
         );
         assert!(!p.project.accepts_elevation(1, 400));
         p.project.shift(1, 100);
-        p.project.levels[0].columns[0].center[0] -= 10;
+        p.project.levels[0].columns[0].center[0] -= 1000;
         let span = p.project.levels[0].spans().next().unwrap().1;
         assert_eq!(span.axis.length(), 6.);
         assert_eq!(span.top, 3700);
@@ -2679,10 +2749,10 @@ mod foundation_tests {
             ..Default::default()
         };
         let l = &mut plan.project.levels[0];
-        l.move_column(0, [-10, -30]);
-        assert_eq!(l.columns[0].center, [-50, -30]);
-        l.move_column(0, [-70, -30]);
-        assert_eq!(l.footings[0].center, [-70, -30]);
+        l.move_column(0, [-1000, -3000]);
+        assert_eq!(l.columns[0].center, [-5000, -3000]);
+        l.move_column(0, [-7000, -3000]);
+        assert_eq!(l.footings[0].center, [-7000, -3000]);
         plan.add_level(true);
         let copied = &plan.project.levels[2];
         assert_eq!(copied.footings.len(), 6);
@@ -2729,5 +2799,50 @@ mod foundation_tests {
                 .contains("15,1,1,-5000,-3000,1800,1500,500,-200,-700,1.3500")
         );
         assert!(crate::sheets::pdf(&p).starts_with(b"%PDF"));
+    }
+}
+
+#[cfg(test)]
+mod precision_tests {
+    use super::*;
+    #[test]
+    fn migrate_once_and_preserve_dimension_locks() {
+        let mut p = Project::decode(include_bytes!("../examples/spacing.json")).unwrap();
+        assert_eq!(p.levels[0].dimensions[1].locked_squared, Some(16_000_000));
+        assert_eq!(p.levels[0].dimensions[1].offset, 1000);
+        p.levels[0].walls[0].a[0] = -4001;
+        let encoded = serde_json::to_vec(&p).unwrap();
+        assert_eq!(Project::decode(&encoded).unwrap(), p);
+        let p = Project::decode(include_bytes!("../examples/precision.json")).unwrap();
+        assert_eq!(p.levels[0].walls[0].length_mm(), 4035);
+        assert_eq!(p.levels[0].dimensions[0].offset, -517);
+    }
+
+    #[test]
+    fn legacy_overflow_is_rejected() {
+        let mut json: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../examples/spacing.json")).unwrap();
+        for pointer in [
+            "/levels/0/walls/0/a/0",
+            "/levels/0/dimensions/1/offset",
+            "/levels/0/dimensions/1/locked_squared",
+        ] {
+            let field = json.pointer_mut(pointer).unwrap();
+            let original = field.take();
+            *field = if pointer.ends_with("squared") {
+                i64::MAX.into()
+            } else {
+                i32::MAX.into()
+            };
+            assert!(Project::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+            *json.pointer_mut(pointer).unwrap() = original;
+        }
+    }
+
+    #[test]
+    fn trim_at_model_extents_keeps_exact_intersection() {
+        let a = Wall::between([-10_000_000, 0], [10_000_000, 0]).unwrap();
+        let b = Wall::between([9_999_123, -10_000_000], [9_999_123, 10_000_000]).unwrap();
+        assert_eq!(a.trim_to(&b, false).unwrap().b, [9_999_123, 0]);
     }
 }

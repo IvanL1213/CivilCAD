@@ -30,7 +30,7 @@ impl Footing {
         -(self.thickness as f32) / 1000.
     }
     pub fn footprint(self) -> [[f32; 2]; 4] {
-        let [x, y] = self.center.map(|x| x as f32 / 10.);
+        let [x, y] = self.center.map(|x| x as f32 / 1000.);
         let a = self.width as f32 / 2000.;
         let b = self.depth as f32 / 2000.;
         [
@@ -47,18 +47,18 @@ impl Footing {
         [self.width, self.depth]
             .into_iter()
             .enumerate()
-            .all(|(i, size)| (self.center[i] as f32 - pos[i]).abs() <= size as f32 / 200.)
+            .all(|(i, size)| (self.center[i] as f32 - pos[i]).abs() <= size as f32 / 2.)
     }
     fn overlaps(self, other: Self) -> bool {
-        self.center[0].abs_diff(other.center[0]).saturating_mul(200)
+        self.center[0].abs_diff(other.center[0]).saturating_mul(2)
             < u32::from(self.width) + u32::from(other.width)
-            && self.center[1].abs_diff(other.center[1]).saturating_mul(200)
+            && self.center[1].abs_diff(other.center[1]).saturating_mul(2)
                 < u32::from(self.depth) + u32::from(other.depth)
     }
 }
 impl Level {
     pub fn fits_pad(&self, pad: Footing, except: Option<usize>) -> bool {
-        pad.center.iter().all(|v| v.unsigned_abs() <= 100000)
+        pad.center.iter().all(|v| v.unsigned_abs() <= 10_000_000)
             && (200..=10000).contains(&pad.width)
             && (200..=10000).contains(&pad.depth)
             && (100..=3000).contains(&pad.thickness)
@@ -125,8 +125,8 @@ impl Project {
                     f.id,
                     i + 1,
                     f.host.map(|v| v.to_string()).unwrap_or_default(),
-                    f.center[0] * 100,
-                    f.center[1] * 100,
+                    f.center[0],
+                    f.center[1],
                     f.width,
                     f.depth,
                     f.thickness,
