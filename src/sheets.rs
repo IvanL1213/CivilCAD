@@ -117,13 +117,12 @@ impl Drawing {
                 d.paths
                     .push((vec![plus(p, tick, -0.09), plus(p, tick, 0.09)], 0., ACCENT));
             }
-            d.tags.push((
-                plus(aa, bb, 1.).map(|v| v * 0.5),
-                floor
-                    .dimension_label(dim.id)
-                    .text(dim.length(&floor.walls).unwrap()),
-                0.,
-            ));
+            if let Some((ends, text)) = floor.annotation(*dim, &floor.walls) {
+                let [start, end] = ends.map(metres);
+                let center = plus(start, end, 1.).map(|v| v * 0.5);
+                d.tags
+                    .push((plus(center, n, dim.offset as f64 / 10.), text, 0.));
+            }
         }
         let spaces = rooms::detect(&floor.walls);
         let labels = rooms::Assignments::new(&spaces, &floor.tags);
@@ -375,7 +374,11 @@ fn page(
         3.,
         false,
         INK,
-        "Dimensions in metres. Room areas to wall centrelines.",
+        if floor.equalities.iter().any(|g| g.formula.is_some()) {
+            "Metres unless noted. Room areas to wall centrelines."
+        } else {
+            "Dimensions in metres. Room areas to wall centrelines."
+        },
     );
     finish(out, scale, position, count, 101 + index)
 }

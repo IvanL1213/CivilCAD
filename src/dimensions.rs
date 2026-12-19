@@ -235,9 +235,7 @@ pub fn paint(
     window: &mut Drawing,
     ends: [Point; 2],
     offset: f32,
-    length: f64,
     live: bool,
-    label: DimensionLabel,
     witnesses: [Witness; 2],
 ) {
     let [a, b] = ends;
@@ -270,13 +268,18 @@ pub fn paint(
             .line_to((p + tick).to_array());
     }
     window.path(lines, Some(1.25), color);
-    let bounds = label_bounds(ends, offset, length, label).unwrap();
+}
+
+pub fn paint_label(window: &mut Drawing, ends: [Point; 2], offset: f32, text: String, live: bool) {
+    let Some(bounds) = label_bounds(ends, offset, &text) else {
+        return;
+    };
     window.rect(bounds, rgb(0x090909));
     window.label(
-        label.text(length),
+        text,
         bounds.origin + point(4., 0.),
         12.,
-        color,
+        rgb(if live { 0xacacac } else { 0xb3b3b3 }),
     );
 }
 
@@ -302,18 +305,13 @@ impl Level {
             .map_or(DimensionLabel::Value, |g| g.display)
     }
 }
-pub fn label_bounds(
-    [a, b]: [Point; 2],
-    offset: f32,
-    length: f64,
-    label: DimensionLabel,
-) -> Option<Bounds> {
+pub fn label_bounds([a, b]: [Point; 2], offset: f32, text: &str) -> Option<Bounds> {
     let span = a.distance(b);
     if span < 1. {
         return None;
     }
     let normal = point(b.y - a.y, a.x - b.x) / span;
-    let width = Drawing::label_width(&label.text(length), 12.);
+    let width = Drawing::label_width(text, 12.);
     let shift = offset + if span < width + 18. { 16. } else { 0. };
     let center = (a + b) * 0.5 + normal * shift;
     Some(Bounds {

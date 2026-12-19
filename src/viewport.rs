@@ -278,6 +278,13 @@ impl Viewport {
         }
         self.editor.edit(|p| {
             let l = &mut p.project.levels[p.level];
+            if action == "Flip"
+                && let Some(mut d) = l.dimensions.iter().copied().find(|d| d.id == id)
+            {
+                d.offset = if d.offset == 0 { 10 } else { -d.offset };
+                l.place_dimension(d);
+                return;
+            }
             let dims = &mut l.dimensions;
             if action == "Release EQ" {
                 l.equalities.retain(|g| !g.spans.contains(&id));
@@ -287,7 +294,6 @@ impl Viewport {
                 match action {
                     "Lock" if d.lockable(&l.walls) => d.locked_squared = d.squared(&l.walls),
                     "Unlock" => d.locked_squared = None,
-                    "Flip" => d.offset = if d.offset == 0 { 10 } else { -d.offset },
                     _ => (),
                 }
             }
@@ -885,12 +891,8 @@ impl Viewport {
                     self.editor.edit(|p| {
                         if dim.id == 0 {
                             p.project.add_dimension(p.level, dim);
-                        } else if let Some(old) = p.project.levels[p.level]
-                            .dimensions
-                            .iter_mut()
-                            .find(|d| d.id == dim.id)
-                        {
-                            old.offset = dim.offset;
+                        } else {
+                            p.project.levels[p.level].place_dimension(dim);
                         }
                     });
                     self.start = None;
@@ -1054,6 +1056,7 @@ impl Viewport {
                     spans: preview.ids,
                     display: Default::default(),
                     witnesses: Default::default(),
+                    formula: None,
                     anchor: 0,
                 };
                 if let Some(refs) = group.references(l) {
@@ -1787,7 +1790,13 @@ impl Viewport {
         } else {
             None
         };
-        if let Some(mut d) = live {
+        if let Some(d) = live
+            && self.editor.plan.project.levels[level]
+                .equality(d.id)
+                .is_some_and(|g| g.formula.is_some())
+        {
+            self.editor.plan.project.levels[level].offset_row(d, &mut dimensions);
+        } else if let Some(mut d) = live {
             dimensions.retain(|old| old.id != d.id);
             d.id = 0;
             dimensions.push(d);
@@ -2254,29 +2263,33 @@ impl Viewport {
             }
             if let Some([a, b]) = offset_span {
                 let length = f64::from(b[0] - a[0]).hypot(f64::from(b[1] - a[1])) / 10.;
-                crate::dimensions::paint(
-                    window,
-                    [screen(a), screen(b)],
-                    22.,
-                    length,
-                    true,
-                    crate::dimensions::DimensionLabel::Value,
-                    Default::default(),
-                );
+                let ends = [screen(a), screen(b)];
+                crate::dimensions::paint(window, ends, 22., true, Default::default());
+                crate::dimensions::paint_label(window, ends, 22., format!("{length:.3} m"), true);
             }
             self.paint_pads(window, camera.origin(area), camera.scale, cursor);
             self.paint_beams(window, camera.origin(area), camera.scale, cursor);
             self.paint_columns(window, camera.origin(area), camera.scale, column_preview);
-            for dim in dimensions {
+            let floor = &self.editor.plan.project.levels[level];
+            for &dim in &dimensions {
                 if let Some(ends) = dim.points(&walls) {
                     crate::dimensions::paint(
                         window,
                         ends.map(screen),
                         dim.offset as f32 * camera.scale / 10.,
-                        dim.length(&walls).unwrap(),
                         dim.id == 0,
-                        self.editor.plan.project.levels[level].dimension_label(dim.id),
-                        self.editor.plan.project.levels[level].witnesses(dim),
+                        floor.witnesses(dim),
+                    );
+                }
+            }
+            for dim in dimensions {
+                if let Some((ends, text)) = floor.annotation(dim, &walls) {
+                    crate::dimensions::paint_label(
+                        window,
+                        ends.map(screen),
+                        dim.offset as f32 * camera.scale / 10.,
+                        text,
+                        dim.id == 0,
                     );
                 }
             }

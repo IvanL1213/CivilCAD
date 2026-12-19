@@ -190,11 +190,12 @@ impl Viewport {
         let screen = |[x, y]: XY| {
             self.camera.origin(area) + point(x as f32, -(y as f32)) * (self.camera.scale / 10.)
         };
+        let (ends, text) =
+            self.editor.plan.project.levels[self.editor.plan.level].annotation(d, walls)?;
         crate::dimensions::label_bounds(
-            d.points(walls)?.map(screen),
+            ends.map(screen),
             d.offset as f32 * self.camera.scale / 10.,
-            d.length(walls)?,
-            self.editor.plan.project.levels[self.editor.plan.level].dimension_label(d.id),
+            &text,
         )
     }
     pub(super) fn dimension_at(&self, at: Point) -> Option<Dimension> {

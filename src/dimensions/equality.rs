@@ -11,6 +11,8 @@ pub struct Equality {
     pub display: DimensionLabel,
     #[serde(default)]
     pub witnesses: Witness,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formula: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -57,6 +59,25 @@ impl Level {
 const CONFLICT: &str = "EQ needs equal grid steps · Check the anchor or release EQ";
 
 impl Equality {
+    pub const DEFAULT_FORMULA: &'static str = "{n} x {gap} = {total} m";
+    pub fn format(&self, pattern: &str, gap: f64) -> Result<String, &'static str> {
+        if pattern.len() > 64 || !pattern.bytes().all(|b| b.is_ascii_graphic() || b == b' ') {
+            return Err("Use up to 64 printable ASCII characters");
+        }
+        let n = self.spans.len();
+        let total = gap * n as f64;
+        let text = pattern
+            .replace("{n}", &n.to_string())
+            .replace("{gap}", &format!("{gap:.3}"))
+            .replace("{total}", &format!("{total:.3}"))
+            .replace("{gap_mm}", &format!("{:.0}", gap * 1000.))
+            .replace("{total_mm}", &format!("{:.0}", total * 1000.));
+        if text == pattern || text.contains(['{', '}']) {
+            return Err("Use {n}, {gap}, {total}, {gap_mm} or {total_mm}");
+        }
+        Ok(text)
+    }
+
     pub fn references(&self, l: &Level) -> Option<Vec<Anchor>> {
         if self.spans.len() < 2 || self.anchor > self.spans.len() {
             return None;
@@ -155,9 +176,11 @@ impl Level {
     }
     pub fn valid_equalities(&self) -> bool {
         let mut used = HashSet::new();
-        self.equalities
-            .iter()
-            .all(|g| g.spans.iter().all(|id| used.insert(*id)) && g.satisfied(self))
+        self.equalities.iter().all(|g| {
+            g.spans.iter().all(|id| used.insert(*id))
+                && g.satisfied(self)
+                && g.formula.as_ref().is_none_or(|f| g.format(f, 1.).is_ok())
+        })
     }
     pub fn prune_equalities(&mut self) {
         self.equalities.retain(|g| {
@@ -221,5 +244,59 @@ impl Project {
             return Err("EQ conflicts with a grid lock".into());
         }
         Ok(std::mem::take(&mut trial.levels[level].walls))
+    }
+}
+
+impl Level {
+    /// Use the direction of the picked span, including reversed picks, to
+    /// position the common dimension line on the same side of every span.
+    pub fn offset_row(&self, source: Dimension, dims: &mut [Dimension]) {
+        let Some(group) = self.equality(source.id).filter(|g| g.formula.is_some()) else {
+            return;
+        };
+        let Some(refs) = group.references(self) else {
+            return;
+        };
+        let forward = refs.windows(2).any(|pair| pair == source.anchors);
+        for d in dims.iter_mut().filter(|d| group.spans.contains(&d.id)) {
+            d.offset = if refs.windows(2).any(|pair| pair == d.anchors) == forward {
+                source.offset
+            } else {
+                -source.offset
+            };
+        }
+    }
+    pub fn place_dimension(&mut self, source: Dimension) {
+        if self
+            .equality(source.id)
+            .is_some_and(|g| g.formula.is_some())
+        {
+            let mut dims = self.dimensions.clone();
+            self.offset_row(source, &mut dims);
+            self.dimensions = dims;
+        } else if let Some(d) = self.dimensions.iter_mut().find(|d| d.id == source.id) {
+            d.offset = source.offset;
+        }
+    }
+    /// One label per row. Return the two outer references in the first
+    /// span's direction so its signed offset still describes the label.
+    pub fn annotation(&self, d: Dimension, walls: &[Wall]) -> Option<([XY; 2], String)> {
+        if let Some(g) = self.equality(d.id)
+            && let Some(pattern) = &g.formula
+        {
+            if g.spans.first() != Some(&d.id) {
+                return None;
+            }
+            let refs = g.references(self)?;
+            let mut ends = [refs.first()?.resolve(walls)?, refs.last()?.resolve(walls)?];
+            if refs[0] != d.anchors[0] {
+                ends.reverse();
+            }
+            return Some((ends, g.format(pattern, d.length(walls)?).ok()?));
+        }
+        Some((
+            d.points(walls)?,
+            self.dimension_label(d.id).text(d.length(walls)?),
+        ))
     }
 }

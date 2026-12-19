@@ -2,6 +2,7 @@ use super::*;
 use crate::{compound::Layer, model::Property, rooms::Tag};
 #[derive(Clone, Copy)]
 pub(super) enum Form {
+    Formula(u64),
     BeamEnds(structure::Ends),
     BoxLimits(usize),
     BoxAngle,
@@ -34,12 +35,36 @@ impl Form {
         v.ui.second = TextEdit::new(b);
         v.message.clear()
     }
+    fn formula_preview(v: &Viewport, id: u64) -> Result<String, &'static str> {
+        let p = &v.editor.plan;
+        let l = &p.project.levels[p.level];
+        let g = l.equality(id).ok_or("Select an EQ row")?;
+        let gap = l
+            .dimensions
+            .iter()
+            .find(|d| d.id == id)
+            .and_then(|d| d.length(&l.walls))
+            .ok_or("Missing dimension")?;
+        g.format(v.ui.first.text.trim(), gap)
+    }
     fn apply(self, v: &mut Viewport, assign: bool) -> Result<(), &'static str> {
         let a = v.ui.first.text.trim().to_owned();
         let b = v.ui.second.text.trim().to_owned();
         let p = &v.editor.plan;
         let project = &p.project;
         match self {
+            Self::Formula(id) => {
+                Self::formula_preview(v, id)?;
+                v.editor.edit(|p| {
+                    let l = &mut p.project.levels[p.level];
+                    if let Some(g) = l.equalities.iter_mut().find(|g| g.spans.contains(&id)) {
+                        g.formula = Some(a);
+                        if let Some(d) = l.dimensions.iter().copied().find(|d| d.id == id) {
+                            l.place_dimension(d);
+                        }
+                    }
+                });
+            }
             Self::BoxAngle => {
                 let angle = a.parse::<f32>().map_err(|_| "Enter an angle in degrees")?;
                 let section = v
@@ -158,6 +183,11 @@ impl Form {
             cutback_title = format!("{scope} · cutback in mm   + gap   − extend");
         }
         let (title, first, second) = match self {
+            Self::Formula(_) => (
+                "Equality formula · {n}  {gap}  {total}  {gap_mm}  {total_mm}",
+                "Label pattern",
+                None,
+            ),
             Self::BoxAngle => ("Section box · rotation about Z", "Degrees", None),
             Self::BoxLimits(axis) => {
                 labels = ["Minimum".into(), "Maximum".into()];
@@ -189,6 +219,11 @@ impl Form {
         }
         a = a.child(
             field(&v.ui.first, "first", first)
+                .w(if matches!(self, Self::Formula(_)) {
+                    320.
+                } else {
+                    185.
+                })
                 .on_edit(|s: &mut Viewport| &mut s.ui.first)
                 .on_submit(move |s: &mut Viewport, tx| {
                     if second.is_some() {
@@ -198,6 +233,23 @@ impl Form {
                     }
                 }),
         );
+        if let Self::Formula(id) = self {
+            a = a
+                .child(
+                    action("Metres", |s| {
+                        s.ui.first = TextEdit::new(crate::dimensions::Equality::DEFAULT_FORMULA)
+                    })
+                    .key("formula-m"),
+                )
+                .child(
+                    action("Millimetres", |s| {
+                        s.ui.first = TextEdit::new("{n} x {gap_mm} = {total_mm} mm")
+                    })
+                    .key("formula-mm"),
+                );
+            let preview = Self::formula_preview(v, id).unwrap_or_else(str::to_owned);
+            a = a.child(caption(preview, 13., INK));
+        }
         if let Self::SheetSet(id) = self {
             a = sets::options(id, a);
         }

@@ -101,6 +101,11 @@ if __name__ == "__main__":
             check(path, ["FLOOR PLAN"], [101])
             labels = subprocess.check_output(["pdftotext", path, "-"], text=True)
             assert labels.count("EQ") == marker and labels.count("4.000 m") == number, labels
+        formula = root / "formula.pdf"
+        check(formula, ["FLOOR PLAN"], [101])
+        text = subprocess.check_output(["pdftotext", formula, "-"], text=True)
+        assert text.count("4 x 5000 = 20000 mm") == 1 and "EQ 5.000 m" not in text, text
+        assert "Metres unless noted" in text
         for i in range(3):
             check(root / f"witness-{i}.pdf", ["FLOOR PLAN"], [101])
         if args.links:

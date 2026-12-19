@@ -452,14 +452,14 @@ impl Preview {
                 return;
             }
             let [x, y] = delta(c.from, c.to);
-            crate::dimensions::paint(
+            let ends = [screen(c.from), screen(c.to)];
+            crate::dimensions::paint(window, ends, 18., true, Default::default());
+            crate::dimensions::paint_label(
                 window,
-                [screen(c.from), screen(c.to)],
+                ends,
                 18.,
-                (x as f64).hypot(y as f64) / 10.,
+                format!("{:.3} m", (x as f64).hypot(y as f64) / 10.),
                 true,
-                crate::dimensions::DimensionLabel::Value,
-                Default::default(),
             );
         }
     }

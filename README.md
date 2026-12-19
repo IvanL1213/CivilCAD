@@ -230,6 +230,12 @@ Open `examples/equality.json` and click any **EQ 4.000 m** label. Type **5000** 
 
 For a less crowded drawing, select an EQ dimension in **Annotate** and choose **Tick and line**, **Tick only** or **Hide interior**. The setting applies to the row in plan and on PDF sheets. Both outside witness lines and their ticks remain visible. Tick only uses a short extension on each side of the dimension line.
 
+### Label the entire row with a formula
+
+In **Annotate**, select an EQ dimension and choose **Formula…** from the label menu. Choose a metre or millimetre preset or type a pattern such as `{n} bays @ {gap} m`. The preview uses the current model. **Apply** aligns the row at the selected span’s offset and puts one label at the centre in both the plan and PDF. **Move** and **Flip** now affect the whole row. Click the formula to resize the gaps. Choose a standard label to return to individual values.
+
+The pattern accepts up to 64 printable ASCII characters. Use `{n}` for the number of gaps, `{gap}` and `{total}` for metres or `{gap_mm}` and `{total_mm}` for millimetres. Include the unit in the pattern. Values are rounded for display after computing the total from geometry. The [Revit 2027 equality formula workflow](https://help.autodesk.com/cloudhelp/2027/ENU/Revit-Model/files/GUID-C929BD9A-6C9E-417C-9D26-F45DE94841A7.htm) uses dimension types. CivilCAD stores the pattern on each aligned EQ row.
+
 ## Set a wall length
 
 Select a wall and press **L**, or choose **Set length** under a wall dimension in **Annotate**. Type whole millimetres. The drawing previews the new endpoints and measurements. Press Enter to apply, Escape to cancel, Backspace to correct a digit or Delete to clear the value. Undo restores the entire edit.
