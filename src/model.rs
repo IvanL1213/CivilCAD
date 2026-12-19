@@ -85,6 +85,8 @@ pub struct Wall {
     pub inserts: Vec<Insert>,
     #[serde(default)]
     pub to_next: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_roof: Option<u64>,
 }
 fn grid_steps([x, y]: [i64; 2]) -> i64 {
     let (mut a, mut b) = (x.abs(), y.abs());
@@ -282,6 +284,7 @@ impl Wall {
             id: 0,
             inserts: vec![],
             to_next: false,
+            top_roof: None,
         })
     }
     pub fn relocated(&self, a: XY) -> Option<Self> {
@@ -727,7 +730,7 @@ pub struct Project {
     next_id: u64,
     pub levels: Vec<Level>,
 }
-const PROJECT_VERSION: u8 = 28;
+const PROJECT_VERSION: u8 = 29;
 impl Default for Project {
     fn default() -> Self {
         Self {
@@ -1176,6 +1179,7 @@ impl Project {
                             height: old.height,
                             inserts: vec![],
                             to_next: false,
+                            top_roof: None,
                         };
                         if !w.valid() {
                             return Err(invalid());
@@ -1286,6 +1290,9 @@ impl Project {
                 .all(|s| unique(s.id) && (50..=1000).contains(&s.thickness_mm))
             || !project.levels.iter().all(|l| {
                 l.valid_equalities()
+                    && l.walls
+                        .iter()
+                        .all(|w| w.top_roof.is_none() || l.attached(w).is_some_and(|r| r.covers(w)))
                     && l.dimensions.iter().all(|d| {
                         unique(d.id)
                             && d.offset.unsigned_abs() <= 30_000_000
@@ -1364,6 +1371,7 @@ impl Project {
         }
         for (level, floor, suffix) in self.schedule_levels(&mut out) {
             for w in &floor.walls {
+                let (gross, net) = floor.wall_volumes(w);
                 let kind = if self.wall_types.is_empty() {
                     String::new()
                 } else {
@@ -1379,9 +1387,9 @@ impl Project {
                     w.length(),
                     w.width,
                     w.height,
-                    w.volume(),
+                    gross,
                     w.inserts.len(),
-                    w.net_volume(),
+                    net,
                     if w.to_next {
                         (level + 2).to_string()
                     } else {
@@ -1511,7 +1519,7 @@ impl Plan {
             }
             self.project.levels[self.level].tags = self.project.levels[source].tags.clone();
             for roof in self.project.levels[source].roofs.clone() {
-                self.project.add_roof(self.level, roof);
+                supports.insert(roof.id, self.project.add_roof(self.level, roof).unwrap());
             }
             if let Some(s) = &self.project.levels[source].slab {
                 self.project.add_slab(self.level, s.thickness_mm);
@@ -1520,6 +1528,7 @@ impl Plan {
             for mut wall in self.project.levels[source].walls.clone() {
                 hosts.insert(wall.id, self.project.next_id);
                 wall.to_next = false;
+                wall.top_roof = wall.top_roof.map(|id| supports[&id]);
                 let old_ids = wall.inserts.iter().map(|o| o.id).collect::<Vec<_>>();
                 self.project.append_wall(self.level, wall);
                 let copy = self.project.levels[self.level].walls.last().unwrap();
@@ -1589,6 +1598,9 @@ impl Editor {
         self.lock_conflict = !next.project.valid_locks();
         if self.lock_conflict || self.dimension_error.is_some() {
             return;
+        }
+        for level in &mut next.project.levels {
+            level.detach_unsupported();
         }
         if next.project.views.len() != self.plan.project.views.len()
             || next.project.sections.len() != self.plan.project.sections.len()
@@ -2976,4 +2988,13 @@ mod midpoint_tests {
         e.plan.project.levels[0].walls[0].b[1] += 1;
         assert!(Project::decode(&serde_json::to_vec(&e.plan.project).unwrap()).is_err());
     }
+}
+
+#[test]
+fn wall_roof_links_round_trip_and_reject_missing_targets() {
+    let mut project = Project::load(std::path::Path::new("examples/gable.json")).unwrap();
+    let bytes = serde_json::to_vec(&project).unwrap();
+    assert_eq!(Project::decode(&bytes).unwrap(), project);
+    project.levels[0].walls[0].top_roof = Some(999);
+    assert!(Project::decode(&serde_json::to_vec(&project).unwrap()).is_err());
 }

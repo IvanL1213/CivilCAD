@@ -3120,3 +3120,92 @@ fn roof_copy_gets_a_new_id_and_rejects_invalid_edits() {
     p.project.levels[1].roofs[0].thickness = 0;
     assert!(!p.project.valid());
 }
+
+#[test]
+fn roof_attachment_actions_and_history() {
+    let mut rt = workspace("examples/roof.json");
+    press(&mut rt, "cmd-3");
+    click_model(&mut rt, [-1.4, 0., 3.2 + 2.6 / 3_f32.sqrt()]);
+    press(&mut rt, "roof-attach");
+    assert!(
+        rt.state
+            .editor
+            .walls()
+            .iter()
+            .all(|w| w.top_roof == Some(9))
+    );
+    pick(&mut rt, "roof-form", 1);
+    rt.state.change_roof(|r| r.pitch = 45);
+    let l = &rt.state.editor.plan.project.levels[0];
+    let w = &l.walls[1];
+    assert!((l.wall_volumes(w).0 - 7.8 * 0.2 * 5.05).abs() < 1e-5);
+    rt.state.change_roof(|r| r.base = 1500);
+    assert_eq!(rt.state.selected_roof().unwrap().base, 3000);
+    press(&mut rt, "roof-detach");
+    assert!(rt.state.editor.walls().iter().all(|w| w.top_roof.is_none()));
+    press(&mut rt, "cmd-z");
+    assert!(
+        rt.state
+            .editor
+            .walls()
+            .iter()
+            .all(|w| w.top_roof == Some(9))
+    );
+}
+
+#[test]
+fn individual_wall_attachment_restores_original_height() {
+    let mut rt = workspace("examples/roof.json");
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x + 32. * 4.1, y);
+    pick(&mut rt, "wall-top-roof", 1);
+    assert_eq!(rt.state.editor.walls()[1].top_roof, Some(9));
+    assert!(rt.find("wall-height").is_none());
+    pick(&mut rt, "wall-top-roof", 0);
+    assert!(rt.find("wall-height").is_some());
+    assert_eq!(rt.state.editor.walls()[1].height, 3000);
+}
+
+#[test]
+fn attached_roofs_remap_and_restore_after_deletion() {
+    let mut rt = workspace("examples/gable.json");
+    let e = &mut rt.state.editor;
+    e.edit(|p| p.add_level(true));
+    let l = &e.plan.project.levels[1];
+    assert_ne!(l.roofs[0].id, 9);
+    assert!(l.walls.iter().all(|w| w.top_roof == Some(l.roofs[0].id)));
+    e.edit(|p| p.project.levels[0].roofs.clear());
+    assert!(e.plan.project.valid());
+    assert!(
+        e.plan.project.levels[0]
+            .walls
+            .iter()
+            .all(|w| w.top_roof.is_none())
+    );
+    e.history(false);
+    assert_eq!(e.plan.project.levels[0].walls[0].top_roof, Some(9));
+}
+
+#[test]
+fn export_attached_gable_elevation() {
+    let rt = workspace("examples/gable.json");
+    let p = &rt.state.editor.plan.project;
+    let l = &p.levels[0];
+    if let Some(target) = std::env::var_os("CIVILCAD_PDF_TEST_DIR") {
+        std::fs::write(
+            std::path::Path::new(&target).join("gable.pdf"),
+            crate::sheets::elevations(p),
+        )
+        .unwrap();
+    }
+    let (gross, net) = l.wall_volumes(&l.walls[0]);
+    assert!((gross - 11. * 0.2 * (3. + 0.1 / 3_f64.sqrt())).abs() < 1e-5);
+    assert!((gross - net - (1.3 * 1.3 + 2. * 0.9 * 2.1) * 0.2).abs() < 1e-5);
+    let view = crate::elevation::Elevation::new(p, crate::elevation::Direction::East);
+    assert!(
+        view.roofs
+            .iter()
+            .any(|f| f.points.iter().any(|pt| (pt[1] - 5.3094).abs() < 0.001)
+                && f.points.iter().any(|pt| pt[1] < 3.1 && pt[1] >= 3.))
+    );
+}

@@ -100,9 +100,9 @@ impl Step {
         ));
         self.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,({rep}))"))
     }
-    fn roof_body(&mut self, roof: crate::roofs::Roof) -> String {
+    fn panel_body(&mut self, panels: Vec<crate::roofs::Panel>) -> String {
         let mut bodies = vec![];
-        for panel in roof.panels() {
+        for panel in panels {
             let points = panel
                 .vertices()
                 .into_iter()
@@ -261,7 +261,12 @@ impl Step {
             products.push(beam);
         }
         for w in &floor.walls {
-            let body = self.prism(w.footprint(0., w.length()), 0., f64::from(w.height) / 1000.);
+            let footprint = w.footprint(0., w.length());
+            let body = if let Some(roof) = floor.attached(w) {
+                self.panel_body(roof.wall_panels(footprint, 0.))
+            } else {
+                self.prism(footprint, 0., f64::from(w.height) / 1000.)
+            };
             let name = w.wall_type.map_or_else(
                 || format!("Wall {}", w.id),
                 |i| project.wall_types[i].name.clone(),
@@ -316,7 +321,7 @@ impl Step {
                 Flat => ".FLAT_ROOF.",
                 ShedX | ShedY => ".SHED_ROOF.",
             };
-            let body = self.roof_body(roof);
+            let body = self.panel_body(roof.panels());
             products.push(self.element("ROOF", roof.id, "Roof", &at, body, kind));
         }
         let rooms = crate::rooms::detect(&floor.walls);

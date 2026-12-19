@@ -45,8 +45,9 @@ pub(super) fn tools(v: &Viewport, mut row: El) -> El {
         actions.child(action("Cancel", Viewport::cancel).key("roof-cancel")),
     ))
 }
-pub(super) fn details(mut panel: El, r: Roof) -> El {
+pub(super) fn details(v: &Viewport, mut panel: El, r: Roof) -> El {
     panel = panel.child(detail(format!("Roof R{}", r.id), forms(r)));
+    panel = attach_controls(v, r, panel);
     if r.form != Form::Flat {
         panel = panel.child(detail("Pitch", pitch(r)).key("roof-pitch"));
     }
@@ -79,4 +80,83 @@ pub(super) fn details(mut panel: El, r: Roof) -> El {
             caption(format!("{:.3} m³", r.volume()), 14., INK),
         ))
         .child(action("Delete roof", |s| s.command("delete")).key("roof-delete"))
+}
+
+pub(super) fn wall_top(v: &Viewport, i: usize, panel: El) -> El {
+    let p = &v.editor.plan;
+    let l = &p.project.levels[p.level];
+    let w = &l.walls[i];
+    let roofs = l
+        .roofs
+        .iter()
+        .filter(|r| r.covers(w))
+        .copied()
+        .collect::<Vec<_>>();
+    if roofs.is_empty() {
+        return panel;
+    }
+    let mut labels = vec!["Detached".into()];
+    labels.extend(
+        roofs
+            .iter()
+            .map(|r| format!("R{} · {}", r.id, r.form.name())),
+    );
+    let selected = roofs
+        .iter()
+        .position(|r| Some(r.id) == w.top_roof)
+        .map_or(0, |i| i + 1);
+    panel.child(detail(
+        "Attach top",
+        picker(
+            "wall-top-roof",
+            labels,
+            Some(selected),
+            "Roof",
+            move |v, k| {
+                let id = k.checked_sub(1).map(|j| roofs[j].id);
+                v.editor
+                    .edit(|p| p.project.levels[p.level].walls[i].top_roof = id);
+            },
+        ),
+    ))
+}
+
+fn attach_controls(v: &Viewport, r: Roof, mut panel: El) -> El {
+    let p = &v.editor.plan;
+    let walls = &p.project.levels[p.level].walls;
+    let attached = walls.iter().filter(|w| w.top_roof == Some(r.id)).count();
+    let count = walls
+        .iter()
+        .filter(|w| w.top_roof.is_none() && r.covers(w))
+        .count();
+    if count > 0 {
+        panel = panel.child(
+            action(format!("Attach {count} wall tops"), move |s| {
+                s.editor.edit(|p| {
+                    for w in &mut p.project.levels[p.level].walls {
+                        if w.top_roof.is_none() && r.covers(w) {
+                            w.top_roof = Some(r.id);
+                        }
+                    }
+                })
+            })
+            .key("roof-attach")
+            .help("Attach unlinked walls fully covered by this roof on this level"),
+        );
+    }
+    if attached > 0 {
+        panel = panel.child(
+            action(format!("Detach {attached} wall tops"), move |s| {
+                s.editor.edit(|p| {
+                    for w in &mut p.project.levels[p.level].walls {
+                        if w.top_roof == Some(r.id) {
+                            w.top_roof = None;
+                        }
+                    }
+                })
+            })
+            .key("roof-detach"),
+        );
+    }
+    panel
 }

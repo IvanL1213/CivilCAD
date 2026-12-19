@@ -127,7 +127,13 @@ fn faces(project: &Project, direction: Direction) -> Vec<Face> {
             }
         }
         for w in &floor.walls {
+            let limit = floor.attached(w).map(|r| r.low_point(w) as f32);
             for [a, b, base, top] in w.sections() {
+                let top = if top == f32::from(w.height) / 1000. {
+                    limit.unwrap_or(top)
+                } else {
+                    top
+                };
                 let p = w.footprint(a, b);
                 for i in 0..4 {
                     face(
@@ -335,7 +341,13 @@ impl Section {
                     .map(|k| &project.wall_types[k])
                     .filter(|t| !t.layers.is_empty())
                     .map(|t| t.bands());
+                let limit = floor.attached(w).map(|r| r.low_point(w) as f32);
                 for [a, b, base, top] in w.sections() {
+                    let top = if top == f32::from(w.height) / 1000. {
+                        limit.unwrap_or(top)
+                    } else {
+                        top
+                    };
                     if let Some(layers) = &bands {
                         for &(low, high, depth) in layers {
                             intersect(
@@ -485,6 +497,7 @@ fn visible(faces: &[Face]) -> Vec<Panel> {
 }
 
 pub struct RoofFace {
+    pub wall_level: Option<usize>,
     pub points: Vec<[f32; 2]>,
     pub cut: bool,
     pub edge: bool,
@@ -493,54 +506,80 @@ pub struct RoofFace {
 fn roof_faces(project: &Project, side: Direction, cut: Option<Section>) -> Vec<RoofFace> {
     let depth = cut.map(|c| side.project([c.coordinate as f32 / 1000.; 2])[1]);
     let mut faces = vec![];
-    for floor in &project.levels {
-        for roof in &floor.roofs {
-            for panel in roof.panels() {
-                let project = |p: [f64; 2]| side.project(p.map(|v| v as f32));
-                let ring = if let Some(z) = depth {
-                    crate::roofs::clip(&panel.ring, |p| f64::from(z - project(p)[1]))
+    for (level, floor) in project.levels.iter().enumerate() {
+        let caps = floor
+            .walls
+            .iter()
+            .filter_map(|w| floor.attached(w).map(|r| (w, r)))
+            .flat_map(|(w, r)| r.wall_panels(w.footprint(0., w.length()), r.low_point(w)));
+        for (wall_level, panel) in caps.map(|p| (Some(level), p)).chain(
+            floor
+                .roofs
+                .iter()
+                .flat_map(|r| r.panels())
+                .map(|p| (None, p)),
+        ) {
+            if !panel
+                .ring
+                .iter()
+                .any(|&p| panel.top(p) > panel.bottom(p) + 1e-7)
+            {
+                continue;
+            }
+            let project = |p: [f64; 2]| side.project(p.map(|v| v as f32));
+            let ring = if let Some(z) = depth {
+                crate::roofs::clip(&panel.ring, |p| f64::from(z - project(p)[1]))
+            } else {
+                panel.ring.clone()
+            };
+            if ring.len() < 3 {
+                continue;
+            }
+            let vertex = |p, upper: bool| {
+                [
+                    project(p)[0],
+                    floor.metres() + (if upper { panel.top(p) } else { panel.bottom(p) }) as f32,
+                ]
+            };
+            let top: Vec<_> = ring.iter().map(|&p| vertex(p, true)).collect();
+            let area = top
+                .iter()
+                .zip(top.iter().cycle().skip(1))
+                .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
+                .sum::<f32>();
+            if area.abs() > 1e-5 {
+                let points = if area > 0. {
+                    top
                 } else {
-                    panel.ring.clone()
+                    ring.iter().map(|&p| vertex(p, false)).collect()
                 };
-                if ring.len() < 3 {
+                faces.push(RoofFace {
+                    wall_level,
+                    points,
+                    depth: ring.iter().map(|&p| project(p)[1]).sum::<f32>() / ring.len() as f32,
+                    cut: false,
+                    edge: false,
+                });
+            }
+            for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                let [x, d] = project(a);
+                let [y, e] = project(b);
+                if y <= x + 1e-6 {
                     continue;
                 }
-                let vertex = |p, h: f64| [project(p)[0], floor.metres() + (panel.z(p) + h) as f32];
-                let t = panel.thickness;
-                let top: Vec<_> = ring.iter().map(|&p| vertex(p, t)).collect();
-                let area = top
-                    .iter()
-                    .zip(top.iter().cycle().skip(1))
-                    .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
-                    .sum::<f32>();
-                if area.abs() > 1e-5 {
-                    let points = if area > 0. {
-                        top
-                    } else {
-                        ring.iter().map(|&p| vertex(p, 0.)).collect()
-                    };
-                    faces.push(RoofFace {
-                        points,
-                        depth: ring.iter().map(|&p| project(p)[1]).sum::<f32>() / ring.len() as f32,
-                        cut: false,
-                        edge: false,
-                    });
-                }
-                for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-                    let [x, d] = project(a);
-                    let [y, e] = project(b);
-                    if y <= x + 1e-6 {
-                        continue;
-                    }
-                    let is_cut =
-                        depth.is_some_and(|z| (z - d).abs() < 1e-5 && (z - e).abs() < 1e-5);
-                    faces.push(RoofFace {
-                        points: vec![vertex(a, 0.), vertex(b, 0.), vertex(b, t), vertex(a, t)],
-                        depth: (d + e) * 0.5,
-                        cut: is_cut,
-                        edge: true,
-                    });
-                }
+                let is_cut = depth.is_some_and(|z| (z - d).abs() < 1e-5 && (z - e).abs() < 1e-5);
+                faces.push(RoofFace {
+                    wall_level,
+                    points: vec![
+                        vertex(a, false),
+                        vertex(b, false),
+                        vertex(b, true),
+                        vertex(a, true),
+                    ],
+                    depth: (d + e) * 0.5,
+                    cut: is_cut,
+                    edge: true,
+                });
             }
         }
     }
@@ -677,13 +716,17 @@ impl Elevation {
                 None,
                 rgb(if face.cut {
                     0xffffff
+                } else if let Some(level) = face.wall_level {
+                    if level == active { 0xbbbbbb } else { 0x747474 }
                 } else if face.edge {
                     0xaaaaaa
                 } else {
                     0x666666
                 }),
             );
-            window.path(path, Some(1.), rgb(0x252525));
+            if face.wall_level.is_none() {
+                window.path(path, Some(1.), rgb(0x252525));
+            }
         }
         let mut previous = f32::NEG_INFINITY;
         for (i, &z) in self.levels.iter().enumerate() {

@@ -7,7 +7,7 @@ pub(super) fn picker(
     labels: Vec<String>,
     current: Option<usize>,
     placeholder: &str,
-    select: impl Fn(&mut Viewport, usize) + Copy + 'static,
+    select: impl Fn(&mut Viewport, usize) + Clone + 'static,
 ) -> El {
     let selected = current.filter(|&i| i < labels.len());
     let title = selected.map_or(placeholder, |i| labels[i].as_str());
@@ -37,6 +37,7 @@ pub(super) fn picker(
         &selected.map(|i| i.to_string()).unwrap_or_default(),
     );
     b.on_press(move |_: &mut Viewport, tx: &mut Tx| {
+        let select = select.clone();
         tx.popup_menu(menu.clone(), key, move |s: &mut Viewport, picked, _| {
             if let Some(i) = picked
                 .and_then(|id| id.parse::<usize>().ok())

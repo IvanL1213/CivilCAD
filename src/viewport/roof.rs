@@ -52,6 +52,16 @@ impl Viewport {
         } else if let Some(mut r) = self.selected_roof() {
             change(&mut r);
             if r.valid() {
+                if self
+                    .editor
+                    .walls()
+                    .iter()
+                    .any(|w| w.top_roof == Some(r.id) && !r.covers(w))
+                {
+                    self.message =
+                        "Roof would miss an attached wall or cut an opening · Detach first".into();
+                    return;
+                }
                 self.editor.edit(|p| {
                     if let Some(old) = p.project.levels[p.level]
                         .roofs

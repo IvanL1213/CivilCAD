@@ -26,6 +26,15 @@ def check(path):
         volume = ifcopenshell.util.shape.get_volume(shape.geometry)
         assert math.isfinite(volume) and volume > 0, (path, obj, volume)
         volumes[obj.id()] = volume
+    if path.stem == "gable":
+        walls = {w.Tag: w for w in model.by_type("IfcWall")}
+        wall = walls["3"]
+        shape = ifcopenshell.geom.create_shape(settings, wall)
+        assert math.isclose(max(shape.geometry.verts[2::3]), 3 + 4/math.sqrt(3), abs_tol=1e-6)
+        expected = 7.8 * 0.2 * (3 + 2.05/math.sqrt(3))
+        assert math.isclose(volumes[wall.id()], expected, abs_tol=1e-5)
+        net = 11 * 0.2 * (3 + 0.1/math.sqrt(3)) - (1.3**2 + 2*0.9*2.1) * 0.2
+        assert math.isclose(volumes[walls["1"].id()], net, abs_tol=1e-5)
     if path.stem == "roof":
         roof, = model.by_type("IfcRoof")
         assert roof.PredefinedType == "HIP_ROOF"
