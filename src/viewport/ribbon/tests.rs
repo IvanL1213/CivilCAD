@@ -3299,3 +3299,98 @@ fn reposition_stair_preserves_id_and_releases_old_cut() {
     press(&mut rt, "cmd-z");
     assert_eq!(rt.state.editor.plan.project.slab_geometry(1).1, vec![21]);
 }
+
+#[test]
+fn stair_railings_use_ribbon_defaults_and_selection_properties() {
+    use crate::stairs::{Sides, Style};
+    let mut rt = workspace("examples/empty-test.json");
+    press(&mut rt, "cmd-stair");
+    press(&mut rt, "stair-add-level");
+    assert_eq!(rt.state.stair_draft.railing.sides, Sides::Both);
+    pick(&mut rt, "stair-sides", 1);
+    pick(&mut rt, "stair-style", 0);
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y);
+    tap(&mut rt, x + 100., y);
+    let rail = rt.state.selected_stair().unwrap().0.railing;
+    assert_eq!(rail.sides, Sides::Left);
+    assert_eq!(rail.style, Style::Posts);
+    press(&mut rt, "stair-railings");
+    pick(&mut rt, "stair-sides", 0);
+    assert!(rt.find("rail-height").is_none());
+    pick(&mut rt, "stair-sides", 2);
+    pick(&mut rt, "stair-style", 1);
+    assert!(rt.find("rail-height").is_some());
+    press(&mut rt, "stair-flight");
+    press(&mut rt, "stair-reverse");
+    let (s, gap) = rt.state.selected_stair().unwrap();
+    assert_eq!(s.railing.sides, Sides::Right);
+    assert!(
+        s.rail_panels(gap, Sides::Right)[0]
+            .ring
+            .iter()
+            .all(|p| p[1] > 0.)
+    );
+    press(&mut rt, "cmd-z");
+    press(&mut rt, "cmd-z");
+    assert_eq!(
+        rt.state.editor.plan.project.levels[0].stairs[0]
+            .railing
+            .style,
+        Style::Posts
+    );
+}
+
+#[test]
+fn export_railing_section_clips_near_side_and_respects_exterior_walls() {
+    use crate::elevation::{Direction, Elevation};
+    let rt = workspace("examples/railings.json");
+    let p = &rt.state.editor.plan.project;
+    let cut = p.sections[0].cut;
+    let view = Elevation::section(p, cut);
+    assert!(!view.rails.is_empty());
+    let peak = view
+        .rails
+        .iter()
+        .flatten()
+        .map(|p| p[1])
+        .fold(0_f32, f32::max);
+    assert!((peak - 3.95).abs() < 0.001);
+    assert!(
+        Elevation::new(p, Direction::South)
+            .rails
+            .iter()
+            .flatten()
+            .all(|pt| pt[1] >= 3.699)
+    );
+    if let Some(dir) = std::env::var_os("CIVILCAD_PDF_TEST_DIR") {
+        std::fs::write(
+            std::path::Path::new(&dir).join("rail-section.pdf"),
+            crate::sheets::section(p, cut),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn picking_a_top_rail_opens_its_stair_and_updates_in_3d() {
+    let mut rt = workspace("examples/railings.json");
+    press(&mut rt, "cmd-3");
+    press(&mut rt, "isolate-level");
+    let top = [-2.16, 2.51, 9. * 3. / 17. + 0.95];
+    click_model(&mut rt, top);
+    assert_eq!(rt.state.selected_id(), Some(21));
+    press(&mut rt, "stair-railings");
+    let before = rt.state.projection();
+    pick(&mut rt, "stair-sides", 0);
+    assert_eq!(
+        rt.state.selected_stair().unwrap().0.railing.sides,
+        crate::stairs::Sides::None
+    );
+    let after = rt.state.projection();
+    let at = rt.state.orientation.screen(top);
+    assert!(before.hits(at, 0.).contains(&(0, 21)));
+    assert!(!after.hits(at, 0.).contains(&(0, 21)));
+    press(&mut rt, "cmd-z");
+    assert!(rt.state.projection().hits(at, 0.).contains(&(0, 21)));
+}

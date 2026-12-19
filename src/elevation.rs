@@ -1,5 +1,6 @@
 //! Orthographic elevations. Depth increases toward the observer. Vertical
 //! faces project to rectangles whose depth varies linearly across the page.
+mod railings;
 use crate::drawing::*;
 use crate::model::{Opening, Project};
 
@@ -642,6 +643,7 @@ fn roof_faces(project: &Project, side: Direction, cut: Option<Section>) -> Vec<R
 }
 
 pub struct Elevation {
+    pub rails: Vec<Vec<[f32; 2]>>,
     pub roofs: Vec<RoofFace>,
     pub panels: Vec<Panel>,
     pub levels: Vec<f32>,
@@ -653,6 +655,8 @@ impl Elevation {
     pub fn new(project: &Project, direction: Direction) -> Self {
         Self::from_faces(
             project,
+            direction,
+            None,
             faces(project, direction),
             roof_faces(project, direction, None),
         )
@@ -660,11 +664,20 @@ impl Elevation {
     pub fn section(project: &Project, cut: Section) -> Self {
         Self::from_faces(
             project,
+            cut.side,
+            Some(cut),
             cut.faces(project),
             roof_faces(project, cut.side, Some(cut)),
         )
     }
-    fn from_faces(project: &Project, geometry: Vec<Face>, roofs: Vec<RoofFace>) -> Self {
+    fn from_faces(
+        project: &Project,
+        side: Direction,
+        cut: Option<Section>,
+        geometry: Vec<Face>,
+        roofs: Vec<RoofFace>,
+    ) -> Self {
+        let rails = railings::project(project, side, cut, &geometry);
         let panels = visible(&geometry);
         let levels: Vec<_> = project.levels.iter().map(|l| l.metres()).collect();
         let mut min = [f32::INFINITY, levels[0]];
@@ -675,18 +688,23 @@ impl Elevation {
             min[1] = min[1].min(p.bottom);
             max[1] = max[1].max(p.top);
         }
-        for pt in roofs.iter().flat_map(|r| &r.points) {
+        for pt in roofs
+            .iter()
+            .flat_map(|r| &r.points)
+            .chain(rails.iter().flatten())
+        {
             for i in 0..2 {
                 min[i] = min[i].min(pt[i]);
                 max[i] = max[i].max(pt[i]);
             }
         }
-        if panels.is_empty() && roofs.is_empty() {
+        if panels.is_empty() && roofs.is_empty() && rails.is_empty() {
             min[0] = -5.;
             max[0] = 5.;
             max[1] += 3.;
         }
         Self {
+            rails,
             panels,
             roofs,
             levels,
@@ -756,6 +774,14 @@ impl Elevation {
                     0xdcdcdc,
                 );
             }
+        }
+        for rail in &self.rails {
+            let path = rune::shape::Path::new().polygon(
+                rail.iter()
+                    .map(|&[x, z]| screen(x, z).to_array())
+                    .collect::<Vec<_>>(),
+            );
+            window.path(path, None, rgb(0xeeeeee));
         }
         for face in &self.roofs {
             let path = rune::shape::Path::new().polygon(

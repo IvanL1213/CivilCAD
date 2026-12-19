@@ -733,7 +733,7 @@ pub struct Project {
     next_id: u64,
     pub levels: Vec<Level>,
 }
-const PROJECT_VERSION: u8 = 30;
+const PROJECT_VERSION: u8 = 31;
 impl Default for Project {
     fn default() -> Self {
         Self {

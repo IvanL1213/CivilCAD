@@ -161,6 +161,16 @@ fn solids(building: &Project, view: View) -> Vec<Solid> {
             continue;
         }
         for (s, gap) in building.flights(level) {
+            for side in s.railing.sides.active() {
+                panel_solids(
+                    &mut solids,
+                    level,
+                    floor.metres(),
+                    view,
+                    s.id,
+                    s.rail_panels(gap, side),
+                );
+            }
             for step in s.steps(gap) {
                 push_solid(
                     &mut solids,
