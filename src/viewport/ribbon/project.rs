@@ -202,7 +202,27 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
         ));
         if let Some(d) = dims.get(k) {
             let id = d.id;
-            if p.project.levels[p.level].equality(id).is_some() {
+            if let Some(group) = p.project.levels[p.level].equality(id) {
+                use crate::dimensions::DimensionLabel::{Both, Equality, Value};
+                let modes = [Both, Equality, Value];
+                a = a.child(picker(
+                    "eq-display",
+                    vec!["EQ + value".into(), "EQ only".into(), "Value only".into()],
+                    modes.iter().position(|m| *m == group.display),
+                    "Label",
+                    move |s, i| {
+                        s.editor.edit(|p| {
+                            if let Some(g) = p.project.levels[p.level]
+                                .equalities
+                                .iter_mut()
+                                .find(|g| g.spans.contains(&id))
+                            {
+                                g.display = modes[i];
+                            }
+                        });
+                    },
+                ));
+
                 a = a.child(
                     action("Release EQ", move |s| s.edit_dimension(id, "Release EQ"))
                         .key("release-eq"),

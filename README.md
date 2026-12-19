@@ -226,7 +226,7 @@ Choose **Keep equal** in the Equal gaps preview to link the spans. Each plan lab
 
 Open `examples/equality.json` and click any **EQ 4.000 m** label. Type **5000** and press **Enter** to resize the four gaps to 5 m each. The middle wall stays put. Choose another reference from the **Anchor** menu to change which wall stays put. Changing the anchor is an independent undoable edit. Moving the anchor translates the row. Moving another reference redistributes the row around the anchor when the resulting steps fit the 100 mm grid.
 
-**Annotate → Release EQ** keeps the dimensions and positions. Deleting a member dimension or its host releases that group. Copying a level gives it an independent group. Conflicting locks, fixed points, off-grid steps and overlaps can prevent resizing. The grouping applies to collinear endpoint dimensions. Printed drawings still show numeric distances.
+**Annotate → Release EQ** keeps the dimensions and positions. Deleting a member dimension or its host releases that group. Copying a level gives it an independent group. Conflicting locks, fixed points, off-grid steps and overlaps can prevent resizing. The grouping applies to collinear endpoint dimensions. In **Annotate**, choose an EQ dimension and set **EQ + value**, **EQ only** or **Value only**. The entire group uses that setting on screen and in PDF plans. Changing the labels leaves the constraint and numeric dimension schedule intact.
 
 ## Set a wall length
 

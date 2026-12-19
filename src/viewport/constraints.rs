@@ -194,9 +194,7 @@ impl Viewport {
             d.points(walls)?.map(screen),
             d.offset as f32 * self.camera.scale / 10.,
             d.length(walls)?,
-            self.editor.plan.project.levels[self.editor.plan.level]
-                .equality(d.id)
-                .is_some(),
+            self.editor.plan.project.levels[self.editor.plan.level].dimension_label(d.id),
         )
     }
     pub(super) fn dimension_at(&self, at: Point) -> Option<Dimension> {

@@ -109,7 +109,9 @@ impl Drawing {
             }
             d.tags.push((
                 plus(aa, bb, 1.).map(|v| v * 0.5),
-                format!("{:.3} m", dim.length(&floor.walls).unwrap()),
+                floor
+                    .dimension_label(dim.id)
+                    .text(dim.length(&floor.walls).unwrap()),
                 0.,
             ));
         }

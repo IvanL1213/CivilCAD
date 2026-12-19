@@ -75,6 +75,11 @@ if __name__ == "__main__":
             check=True,
         )
         root = Path(directory)
+        for name, marker, number in [("both", 4, 4), ("eq", 4, 0), ("value", 0, 4)]:
+            path = root / f"equality-{name}.pdf"
+            check(path, ["FLOOR PLAN"], [101])
+            labels = subprocess.check_output(["pdftotext", path, "-"], text=True)
+            assert labels.count("EQ") == marker and labels.count("4.000 m") == number, labels
         saved = check(root / "saved.pdf", ["Frame overview", "Footings below", "Corner joint"])
         assert len({drawing for drawing, _ in saved}) == 3
         fit = check(root / "fit.pdf", ["Crossing beams"])

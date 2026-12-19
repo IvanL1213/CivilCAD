@@ -237,7 +237,7 @@ pub fn paint(
     offset: f32,
     length: f64,
     live: bool,
-    eq: bool,
+    label: DimensionLabel,
 ) {
     let [a, b] = ends;
     let dx = b.x - a.x;
@@ -266,30 +266,50 @@ pub fn paint(
         }
     }
     window.path(lines, Some(1.25), color);
-    let bounds = label_bounds(ends, offset, length, eq).unwrap();
+    let bounds = label_bounds(ends, offset, length, label).unwrap();
     window.rect(bounds, rgb(0x090909));
     window.label(
-        label_text(length, eq),
+        label.text(length),
         bounds.origin + point(4., 0.),
         12.,
         color,
     );
 }
 
-fn label_text(length: f64, eq: bool) -> String {
-    if eq {
-        format!("EQ {length:.3} m")
-    } else {
-        format!("{length:.3} m")
+#[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub enum DimensionLabel {
+    #[default]
+    Both,
+    Equality,
+    Value,
+}
+impl DimensionLabel {
+    pub fn text(self, length: f64) -> String {
+        match self {
+            Self::Both => format!("EQ {length:.3} m"),
+            Self::Equality => "EQ".into(),
+            Self::Value => format!("{length:.3} m"),
+        }
     }
 }
-pub fn label_bounds([a, b]: [Point; 2], offset: f32, length: f64, eq: bool) -> Option<Bounds> {
+impl Level {
+    pub fn dimension_label(&self, id: u64) -> DimensionLabel {
+        self.equality(id)
+            .map_or(DimensionLabel::Value, |g| g.display)
+    }
+}
+pub fn label_bounds(
+    [a, b]: [Point; 2],
+    offset: f32,
+    length: f64,
+    label: DimensionLabel,
+) -> Option<Bounds> {
     let span = a.distance(b);
     if span < 1. {
         return None;
     }
     let normal = point(b.y - a.y, a.x - b.x) / span;
-    let width = Drawing::label_width(&label_text(length, eq), 12.);
+    let width = Drawing::label_width(&label.text(length), 12.);
     let shift = offset + if span < width + 18. { 16. } else { 0. };
     let center = (a + b) * 0.5 + normal * shift;
     Some(Bounds {

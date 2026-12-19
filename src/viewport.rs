@@ -1052,6 +1052,7 @@ impl Viewport {
             if mode == GapMode::Equal {
                 let mut group = crate::dimensions::Equality {
                     spans: preview.ids,
+                    display: Default::default(),
                     anchor: 0,
                 };
                 if let Some(refs) = group.references(l) {
@@ -2252,7 +2253,14 @@ impl Viewport {
             }
             if let Some([a, b]) = offset_span {
                 let length = f64::from(b[0] - a[0]).hypot(f64::from(b[1] - a[1])) / 10.;
-                crate::dimensions::paint(window, [screen(a), screen(b)], 22., length, true, false);
+                crate::dimensions::paint(
+                    window,
+                    [screen(a), screen(b)],
+                    22.,
+                    length,
+                    true,
+                    crate::dimensions::DimensionLabel::Value,
+                );
             }
             self.paint_pads(window, camera.origin(area), camera.scale, cursor);
             self.paint_beams(window, camera.origin(area), camera.scale, cursor);
@@ -2265,9 +2273,7 @@ impl Viewport {
                         dim.offset as f32 * camera.scale / 10.,
                         dim.length(&walls).unwrap(),
                         dim.id == 0,
-                        self.editor.plan.project.levels[level]
-                            .equality(dim.id)
-                            .is_some(),
+                        self.editor.plan.project.levels[level].dimension_label(dim.id),
                     );
                 }
             }
