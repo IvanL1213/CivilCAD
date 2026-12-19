@@ -126,7 +126,9 @@ impl Dimension {
             locked_squared: None,
         })
     }
-    pub fn measured(walls: &[Wall], points: [XY; 2], midpoints: [Option<u64>; 2]) -> Option<Self> {
+    pub fn measured(walls: &[Wall], picks: [SnapTarget; 2]) -> Option<Self> {
+        let points = picks.map(|p| p.point);
+        let midpoints = picks.map(|p| p.midpoint);
         let mut d = Self::between(walls, points[0], points[1])?;
         for (i, id) in midpoints.into_iter().enumerate() {
             if let Some(wall) = id {
@@ -175,10 +177,31 @@ impl Dimension {
     }
 }
 
+/// Preserve which midpoints were actually snapped, including during chain sorting.
+#[derive(Clone, Copy)]
+pub struct SnapTarget {
+    pub point: XY,
+    pub midpoint: Option<u64>,
+}
+impl SnapTarget {
+    pub fn new(point: XY) -> Self {
+        Self {
+            point,
+            midpoint: None,
+        }
+    }
+    pub fn midpoint(wall: &Wall) -> Option<Self> {
+        Some(Self {
+            point: wall.midpoint()?,
+            midpoint: Some(wall.id),
+        })
+    }
+}
+
 /// Pick order is preserved for Backspace. Only the output is sorted along
 /// the bearing of the first two references, including on reversed diagonals.
 #[derive(Default)]
-pub struct Chain(Vec<XY>);
+pub struct Chain(Vec<SnapTarget>);
 impl Chain {
     pub fn len(&self) -> usize {
         self.0.len()
@@ -188,45 +211,46 @@ impl Chain {
     }
     pub fn anchor(&self) -> Option<XY> {
         match self.0.as_slice() {
-            [a] => Some(*a),
+            [a] => Some(a.point),
             _ => None,
         }
     }
     pub fn accepts(&self, p: XY) -> bool {
-        if self.0.contains(&p) {
+        if self.0.iter().any(|t| t.point == p) {
             return false;
         }
         let [a, b, ..] = self.0.as_slice() else {
             return true;
         };
+        let (a, b) = (a.point, b.point);
         i64::from(b[0] - a[0]) * i64::from(p[1] - a[1])
             == i64::from(b[1] - a[1]) * i64::from(p[0] - a[0])
     }
-    pub fn push(&mut self, p: XY) {
-        if self.accepts(p) {
+    pub fn push(&mut self, p: SnapTarget) {
+        if self.accepts(p.point) {
             self.0.push(p);
         }
     }
     pub fn segments(
         &self,
         walls: &[Wall],
-        candidate: Option<XY>,
+        candidate: Option<SnapTarget>,
         placement: Option<XY>,
     ) -> Vec<Dimension> {
         let mut points = self.0.clone();
-        if let Some(p) = candidate.filter(|&p| self.accepts(p)) {
+        if let Some(p) = candidate.filter(|&p| self.accepts(p.point)) {
             points.push(p);
         }
         if points.len() < 2 {
             return vec![];
         }
-        let a = points[0];
-        let b = points[1];
+        let a = points[0].point;
+        let b = points[1].point;
         let k = usize::from(a[0] == b[0]);
-        points.sort_unstable_by_key(|p| if a[k] < b[k] { p[k] } else { -p[k] });
+        points.sort_unstable_by_key(|p| if a[k] < b[k] { p.point[k] } else { -p.point[k] });
         let mut segments = points
             .windows(2)
-            .map(|pair| Dimension::between(walls, pair[0], pair[1]).unwrap())
+            .map(|pair| Dimension::measured(walls, [pair[0], pair[1]]).unwrap())
             .collect::<Vec<_>>();
         let offset = placement.map_or(1000, |p| segments[0].placed(walls, p).offset);
         for d in &mut segments {
@@ -818,12 +842,20 @@ fn midpoint_prefers_matching_wall_at_shared_corner_and_ignores_underlay_hosts() 
     p.append_wall(0, Wall::between([0, 0], [0, 2000]).unwrap());
     p.append_wall(0, Wall::between([0, 0], [4000, 0]).unwrap());
     let walls = &p.levels[0].walls;
-    let points = [[0, 0], [2000, 0]];
-    let d = Dimension::measured(walls, points, [None, Some(2)]).unwrap();
+    let picks = |midpoint| {
+        [
+            SnapTarget::new([0, 0]),
+            SnapTarget {
+                point: [2000, 0],
+                midpoint,
+            },
+        ]
+    };
+    let d = Dimension::measured(walls, picks(Some(2))).unwrap();
     assert!(d.half_wall());
     assert_eq!(d.anchors.map(Anchor::host), [Some(2), Some(2)]);
     for other in [Some(3), None] {
-        let d = Dimension::measured(walls, points, [None, other]).unwrap();
+        let d = Dimension::measured(walls, picks(other)).unwrap();
         assert_eq!(d.anchors[1], Anchor::Fixed([2000, 0]));
     }
 }

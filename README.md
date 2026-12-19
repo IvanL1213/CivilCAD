@@ -194,13 +194,13 @@ For a specific wall, select it and choose **Dimension wall**, then click to plac
 
 Open `examples/midpoints.json` to try two midpoint dimensions. Click **4.000 m** to change the spacing between wall centres. Click **3.000 m** to set the half length of the left wall. The wall start stays fixed and the other end moves by twice the change in half length.
 
-**Measure** attaches to a wall midpoint when the triangle appears on the active level. A reference to an underlay stays fixed. With Snaps off, clicking the middle of a wall does not create a midpoint reference. Referenced midpoints must remain on whole millimetres. Before splitting or joining a host, select the dimension in **Annotate** and choose **Detach midpoint**. This fixes both midpoint references in place. Unlock the dimension or release EQ first if needed.
+**Measure** and **Chain** attach to a wall midpoint when the triangle appears on the active level. A reference to an underlay stays fixed. With Snaps off, clicking the middle of a wall does not create a midpoint reference. Referenced midpoints must remain on whole millimetres. Before splitting or joining a host, select the dimension in **Annotate** and choose **Detach midpoint**. This fixes both midpoint references in place. Unlock the dimension or release EQ first if needed.
 
 Use **Annotate** to move, flip or remove dimensions. Choose **Export → Dimensions** to write the project’s `.dimensions.csv`. The signed offset is positive to the left of the direction from the first point to the second. Measurements update with the model.
 
 ### Place a dimension chain
 
-Open `examples/chain.json`, choose **Annotate → Chain** and click the top ends of the five walls. The first two picks set the direction. You can fill in points out of order along that line. Repeated and off-line picks are ignored. **Backspace** removes the last pick.
+Open `examples/chain.json`, choose **Annotate → Chain** and click the top ends of the five walls. For a centre-to-centre chain, pick the triangles halfway along the walls instead. The first two picks set the direction. You can fill in points out of order along that line. Repeated and off-line picks are ignored. **Backspace** removes the last pick.
 
 Press **Enter** or **Place**, then click above the walls to set the common offset. During placement, **Backspace** resumes picking. **Esc** cancels the draft. Each span becomes a separate permanent dimension with its own wall references. Undo removes the whole placement in one step.
 
