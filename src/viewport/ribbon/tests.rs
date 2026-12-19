@@ -2771,3 +2771,32 @@ fn measure_picks_diagonal_midpoints_but_never_rounds_a_half_millimetre() {
     tap(&mut rt, x, y - 96.);
     assert!(!rt.state.snap_target(center + point(5., 0.)).midpoint);
 }
+
+#[test]
+fn wall_chain_and_restart_preserve_completed_segments_and_history() {
+    let mut rt = workspace("examples/empty-test.json");
+    assert!(rt.find("wall-chain").is_none());
+    press(&mut rt, "cmd-w");
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y);
+    tap(&mut rt, x + 128., y);
+    assert_eq!(rt.state.start, Some([4000, 0]));
+    press(&mut rt, "wall-restart");
+    assert_eq!(rt.state.start, None);
+    assert_eq!(rt.state.editor.walls().len(), 1);
+    tap(&mut rt, x, y - 96.);
+    press(&mut rt, "wall-chain");
+    assert_eq!(rt.state.start, Some([0, 3000]));
+    tap(&mut rt, x + 128., y - 96.);
+    assert_eq!(rt.state.start, None);
+    assert!(rt.state.tool == Tool::Wall);
+    tap(&mut rt, x, y + 96.);
+    assert_eq!(rt.state.editor.walls().len(), 2);
+    assert_eq!(rt.state.editor.walls()[1].a, [0, 3000]);
+    key(&mut rt, Key::Escape);
+    assert!(rt.find("wall-chain").is_none());
+    press(&mut rt, "cmd-z");
+    assert_eq!(rt.state.editor.walls().len(), 1);
+    press(&mut rt, "cmd-w");
+    assert!(!rt.state.chain_walls);
+}
