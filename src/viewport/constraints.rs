@@ -197,7 +197,7 @@ impl Viewport {
             self.editor.plan.project.levels[self.editor.plan.level].annotation(d, walls)?;
         crate::dimensions::label_bounds(
             ends.map(screen),
-            d.offset as f32 * self.camera.scale / 1000.,
+            d.label_offset(self.camera.scale, walls),
             &text,
         )
     }

@@ -1,0 +1,249 @@
+{
+  "version": 27,
+  "next_id": 16,
+  "levels": [
+    {
+      "elevation_mm": 0,
+      "walls": [
+        {
+          "id": 1,
+          "a": [
+            -6900,
+            5300
+          ],
+          "b": [
+            4100,
+            5300
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [
+            {
+              "id": 2,
+              "kind": "Window",
+              "offset": 5600,
+              "width": 1300,
+              "height": 1300,
+              "sill": 1000,
+              "hinge_at_end": false,
+              "swing_left": false
+            },
+            {
+              "id": 7,
+              "kind": "Door",
+              "offset": 1900,
+              "width": 900,
+              "height": 2100,
+              "sill": 0,
+              "hinge_at_end": true,
+              "swing_left": true
+            },
+            {
+              "id": 8,
+              "kind": "Door",
+              "offset": 8900,
+              "width": 900,
+              "height": 2100,
+              "sill": 0,
+              "hinge_at_end": false,
+              "swing_left": false
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "a": [
+            4100,
+            5300
+          ],
+          "b": [
+            4100,
+            -2500
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": []
+        },
+        {
+          "id": 4,
+          "a": [
+            4100,
+            -2500
+          ],
+          "b": [
+            -6900,
+            -2500
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": [
+            {
+              "id": 5,
+              "kind": "Door",
+              "offset": 5500,
+              "width": 900,
+              "height": 2100,
+              "sill": 0,
+              "hinge_at_end": false,
+              "swing_left": false
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "a": [
+            -6900,
+            -2500
+          ],
+          "b": [
+            -6900,
+            5300
+          ],
+          "width": 200,
+          "height": 3000,
+          "inserts": []
+        }
+      ],
+      "dimensions": [
+        {
+          "id": 9,
+          "anchors": [
+            {
+              "Endpoint": {
+                "wall": 1,
+                "end": false
+              }
+            },
+            {
+              "Opening": {
+                "wall": 1,
+                "insert": 7,
+                "reference": "Start"
+              }
+            }
+          ],
+          "offset": 1900
+        },
+        {
+          "id": 10,
+          "anchors": [
+            {
+              "Opening": {
+                "wall": 1,
+                "insert": 7,
+                "reference": "Start"
+              }
+            },
+            {
+              "Opening": {
+                "wall": 1,
+                "insert": 7,
+                "reference": "End"
+              }
+            }
+          ],
+          "offset": 1900
+        },
+        {
+          "id": 11,
+          "anchors": [
+            {
+              "Opening": {
+                "wall": 1,
+                "insert": 7,
+                "reference": "End"
+              }
+            },
+            {
+              "Opening": {
+                "wall": 1,
+                "insert": 2,
+                "reference": "Start"
+              }
+            }
+          ],
+          "offset": 1900
+        },
+        {
+          "id": 12,
+          "anchors": [
+            {
+              "Opening": {
+                "wall": 1,
+                "insert": 2,
+                "reference": "Start"
+              }
+            },
+            {
+              "Opening": {
+                "wall": 1,
+                "insert": 2,
+                "reference": "End"
+              }
+            }
+          ],
+          "offset": 1900
+        },
+        {
+          "id": 13,
+          "anchors": [
+            {
+              "Opening": {
+                "wall": 1,
+                "insert": 2,
+                "reference": "End"
+              }
+            },
+            {
+              "Opening": {
+                "wall": 1,
+                "insert": 8,
+                "reference": "Start"
+              }
+            }
+          ],
+          "offset": 1900
+        },
+        {
+          "id": 14,
+          "anchors": [
+            {
+              "Opening": {
+                "wall": 1,
+                "insert": 8,
+                "reference": "Start"
+              }
+            },
+            {
+              "Opening": {
+                "wall": 1,
+                "insert": 8,
+                "reference": "End"
+              }
+            }
+          ],
+          "offset": 1900
+        },
+        {
+          "id": 15,
+          "anchors": [
+            {
+              "Opening": {
+                "wall": 1,
+                "insert": 8,
+                "reference": "End"
+              }
+            },
+            {
+              "Endpoint": {
+                "wall": 1,
+                "end": true
+              }
+            }
+          ],
+          "offset": 1900
+        }
+      ]
+    }
+  ]
+}
