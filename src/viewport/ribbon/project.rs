@@ -170,6 +170,8 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
                     "EQ"
                 } else if d.locked_squared.is_some() {
                     "Locked"
+                } else if d.has_opening() {
+                    "Opening"
                 } else if d.has_midpoint() {
                     "Midpoint"
                 } else {

@@ -1,17 +1,29 @@
 //! Aligned dimensions reference wall endpoints, midpoints or fixed grid points.
 //! Values are derived from current geometry and never stored as display text.
 mod equality;
+mod openings;
 use crate::drawing::*;
 use crate::model::{Level, Project, Wall, XY};
 pub use equality::{Equality, Witness};
+pub use openings::{OpeningReference, WallReferences};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Anchor {
     Fixed(XY),
-    Midpoint { wall: u64 },
-    Endpoint { wall: u64, end: bool },
+    Opening {
+        wall: u64,
+        insert: u64,
+        reference: OpeningReference,
+    },
+    Midpoint {
+        wall: u64,
+    },
+    Endpoint {
+        wall: u64,
+        end: bool,
+    },
 }
 impl Anchor {
     pub fn at(walls: &[Wall], point: XY) -> Self {
@@ -25,6 +37,7 @@ impl Anchor {
     }
     pub fn resolve(self, walls: &[Wall]) -> Option<XY> {
         match self {
+            Self::Opening { .. } => self.opening_point(walls),
             Self::Fixed(p) => p
                 .iter()
                 .all(|v| v.unsigned_abs() <= 10_000_000)
@@ -39,12 +52,17 @@ impl Anchor {
     pub fn host(self) -> Option<u64> {
         match self {
             Self::Fixed(_) => None,
-            Self::Endpoint { wall, .. } | Self::Midpoint { wall } => Some(wall),
+            Self::Opening { wall, .. } | Self::Endpoint { wall, .. } | Self::Midpoint { wall } => {
+                Some(wall)
+            }
         }
     }
     pub fn label(self) -> String {
         match self {
             Self::Fixed(_) => "Grid".into(),
+            Self::Opening {
+                insert, reference, ..
+            } => format!("Opening {insert} {reference:?}"),
             Self::Midpoint { wall } => format!("Wall {wall} midpoint"),
             Self::Endpoint { wall, end } => {
                 format!("Wall {wall} {}", if end { "end" } else { "start" })
@@ -69,7 +87,8 @@ impl Dimension {
         Some((0..2).map(|k| u64::from(a[k].abs_diff(b[k])).pow(2)).sum())
     }
     pub fn lockable(self, walls: &[Wall]) -> bool {
-        self.anchors.iter().any(|a| a.host().is_some())
+        !self.has_opening()
+            && self.anchors.iter().any(|a| a.host().is_some())
             && self.squared(walls).is_some_and(|x| x > 0)
     }
     pub fn lock_valid(self, walls: &[Wall]) -> bool {
@@ -85,7 +104,7 @@ impl Dimension {
         self.has_midpoint() && self.anchors[0].host() == self.anchors[1].host()
     }
     pub fn wall_index(&self, walls: &[Wall]) -> Option<usize> {
-        if self.has_midpoint() {
+        if self.has_midpoint() || self.has_opening() {
             return None;
         }
         let id = self.anchors[0].host()?;
@@ -159,6 +178,9 @@ impl Dimension {
         ])
     }
     pub fn length(&self, walls: &[Wall]) -> Option<f64> {
+        if let Some(mm) = self.opening_length(walls) {
+            return Some(f64::from(mm) / 1000.);
+        }
         let [a, b] = self.points(walls)?;
         Some(f64::from(b[0] - a[0]).hypot(f64::from(b[1] - a[1])) / 1000.)
     }
@@ -557,6 +579,13 @@ impl Project {
                 .any(|d| d.has_midpoint() && d.points(&level.walls).is_none_or(|[a, b]| a == b))
             {
                 return Err("Midpoint dimension needs distinct whole-mm points");
+            }
+            if level
+                .dimensions
+                .iter()
+                .any(|d| d.has_opening() && d.points(&level.walls).is_none_or(|[a, b]| a == b))
+            {
+                return Err("Opening dimension needs distinct references");
             }
             level.prune_equalities();
             let Some(id) = level

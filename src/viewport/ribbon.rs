@@ -235,6 +235,7 @@ fn tools(v: &Viewport) -> El {
     let r = strip(format!(
         "tools-{}-{:?}-{}-{}",
         match v.tool {
+            Tool::Measure if v.wall_references.is_some() => "wall-references",
             Tool::Chain { .. } => "chain",
             Tool::Spacing { .. } => "spacing",
             Tool::Equalize { .. } => "equalize",
@@ -273,6 +274,30 @@ fn tools(v: &Viewport) -> El {
     }
     if let Some(form) = v.ui.form {
         return form.controls(v, r);
+    }
+    if v.measuring()
+        && let Some(mode) = v.wall_references
+    {
+        use WallReferences::*;
+        let modes = [Overall, Centres, Edges];
+        let choices = picker(
+            "wall-references",
+            vec![
+                "Overall length".into(),
+                "Opening centres".into(),
+                "Opening edges".into(),
+            ],
+            modes.iter().position(|x| *x == mode),
+            "References",
+            move |s, i| s.wall_references = Some(modes[i]),
+        );
+        return r.child(group(
+            "Dimension wall",
+            line()
+                .gap(6.)
+                .child(choices)
+                .child(action("Cancel", Viewport::cancel).key("cancel-wall-dimension")),
+        ));
     }
     if let Tool::Chain { placing } = v.tool {
         let count = v.chain.len();

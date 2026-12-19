@@ -665,13 +665,18 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
                 }))
             }
         }
-        r = r.child(action("Remove opening", move |s| {
-            s.editor.edit(|p| {
-                p.project.levels[p.level].walls[i]
-                    .inserts
-                    .retain(|o| o.id != id)
+        r = r.child(
+            action("Remove opening", move |s| {
+                s.editor.edit(|p| {
+                    let floor = &mut p.project.levels[p.level];
+                    floor.walls[i].inserts.retain(|o| o.id != id);
+                    floor
+                        .dimensions
+                        .retain(|d| !d.anchors.iter().any(|a| a.opening() == Some(id)));
+                })
             })
-        }))
+            .key("remove-opening"),
+        )
     }
     Some(r)
 }
