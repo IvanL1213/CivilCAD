@@ -27,7 +27,7 @@ impl Default for Column {
 }
 impl Column {
     pub fn footprint(self) -> [[f32; 2]; 4] {
-        let [x, y] = self.center.map(|n| f64::from(n) / 10.);
+        let [x, y] = self.center.map(|n| f64::from(n) / 1000.);
         let (u, v) = (f64::from(self.width) / 2000., f64::from(self.depth) / 2000.);
         [
             [x - u, y - v],
@@ -44,16 +44,16 @@ impl Column {
         [self.width, self.depth]
             .into_iter()
             .enumerate()
-            .all(|(i, w)| (p[i] - self.center[i] as f32).abs() <= w as f32 / 200. + pad)
+            .all(|(i, w)| (p[i] - self.center[i] as f32).abs() <= w as f32 / 2. + pad)
     }
     fn overlaps(self, other: Self) -> bool {
-        self.center[0].abs_diff(other.center[0]).saturating_mul(200)
+        self.center[0].abs_diff(other.center[0]).saturating_mul(2)
             < u32::from(self.width) + u32::from(other.width)
-            && self.center[1].abs_diff(other.center[1]).saturating_mul(200)
+            && self.center[1].abs_diff(other.center[1]).saturating_mul(2)
                 < u32::from(self.depth) + u32::from(other.depth)
     }
     pub fn valid(self) -> bool {
-        self.center.iter().all(|x| x.unsigned_abs() <= 100000)
+        self.center.iter().all(|x| x.unsigned_abs() <= 10_000_000)
             && (100..=2000).contains(&self.width)
             && (100..=2000).contains(&self.depth)
             && (100..=20000).contains(&self.height)
@@ -82,8 +82,8 @@ impl Project {
                     "{},{},{},{},{},{},{},{},{},{},{:.4}{}",
                     c.id,
                     i + 1,
-                    c.center[0] * 100,
-                    c.center[1] * 100,
+                    c.center[0],
+                    c.center[1],
                     l.elevation_mm,
                     l.elevation_mm + i32::from(c.height),
                     c.width,

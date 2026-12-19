@@ -124,7 +124,7 @@ pub(super) fn levels(v: &Viewport, mut r: El) -> El {
         "Level quantities",
         caption(
             format!(
-                "{} walls   ·   {:.2} m   ·   {:.3} m³ gross   ·   {:.3} m³ net",
+                "{} walls   ·   {:.3} m   ·   {:.3} m³ gross   ·   {:.3} m³ net",
                 walls.len(),
                 walls.iter().map(Wall::length).sum::<f32>(),
                 walls.iter().map(Wall::volume).sum::<f32>(),
@@ -185,9 +185,9 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
                 format!(" · {n} locked")
             };
             format!(
-                "Grid {} · {:+.1} m{suffix}",
+                "Grid {} · {:+.3} m{suffix}",
                 g.label(),
-                g.coordinate as f32 / 10.
+                g.coordinate as f32 / 1000.
             )
         }))
         .collect::<Vec<_>>();

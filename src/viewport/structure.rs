@@ -114,7 +114,7 @@ impl Viewport {
     ) {
         let p = &self.editor.plan;
         let mut draw = |c: Column, selected: bool, valid: bool| {
-            let center = origin + point(c.center[0] as f32, -(c.center[1] as f32)) * scale / 10.;
+            let center = origin + point(c.center[0] as f32, -(c.center[1] as f32)) * scale / 1000.;
             let half = point(c.width as f32, c.depth as f32) * scale / 2000.;
             let half = half.max(Point::splat(3.));
             let [a, b, d, e] = [
@@ -183,7 +183,7 @@ impl Viewport {
             .columns
             .iter()
             .copied()
-            .filter(|c| c.contains(pos, 50. / self.camera.scale))
+            .filter(|c| c.contains(pos, 5000. / self.camera.scale))
             .min_by(|a, b| {
                 let distance =
                     |c: &Column| (pos[0] - c.center[0] as f32).hypot(pos[1] - c.center[1] as f32);
@@ -279,7 +279,7 @@ impl Viewport {
             && let Some(c) = l.columns.iter().find(|c| c.id == id)
             && let Some(at) = cursor
         {
-            let center = |c: Column| screen(c.center.map(|v| v as f32 / 10.));
+            let center = |c: Column| screen(c.center.map(|v| v as f32 / 1000.));
             let end = self.beam_support(at).map_or(at, center);
             drawing.path(
                 rune::shape::Path::new()

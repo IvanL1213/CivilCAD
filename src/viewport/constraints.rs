@@ -12,8 +12,8 @@ pub(super) struct Badge {
 }
 fn geometry(l: &Level, lock: Lock) -> Option<([f32; 2], [[f32; 2]; 4])> {
     let id = lock.target;
-    let metres = |xy: XY| xy.map(|x| x as f32 / 10.);
-    let middle = |w: &Wall| [0, 1].map(|i| (w.a[i] + w.b[i]) as f32 / 20.);
+    let metres = |xy: XY| xy.map(|x| x as f32 / 1000.);
+    let middle = |w: &Wall| [0, 1].map(|i| (w.a[i] + w.b[i]) as f32 / 2000.);
     if let Some(w) = l.walls.iter().find(|w| w.id == id) {
         let anchor = match lock.feature {
             Feature::Start => metres(w.a),
@@ -58,7 +58,7 @@ impl Viewport {
             let Some((mut xy, outline)) = geometry(l, lock) else {
                 continue;
             };
-            xy[lock.grid.axis()] = lock.grid.coordinate as f32 / 10.;
+            xy[lock.grid.axis()] = lock.grid.coordinate as f32 / 1000.;
             let anchor = self.camera.origin(area) + point(xy[0], -xy[1]) * self.camera.scale;
             if !area.contains(&anchor) {
                 continue;
@@ -188,13 +188,13 @@ impl Viewport {
         let area = self.bounds.get();
         let walls = self.editor.walls();
         let screen = |[x, y]: XY| {
-            self.camera.origin(area) + point(x as f32, -(y as f32)) * (self.camera.scale / 10.)
+            self.camera.origin(area) + point(x as f32, -(y as f32)) * (self.camera.scale / 1000.)
         };
         let (ends, text) =
             self.editor.plan.project.levels[self.editor.plan.level].annotation(d, walls)?;
         crate::dimensions::label_bounds(
             ends.map(screen),
-            d.offset as f32 * self.camera.scale / 10.,
+            d.offset as f32 * self.camera.scale / 1000.,
             &text,
         )
     }

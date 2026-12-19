@@ -77,7 +77,7 @@ impl Project {
                     let a = (o.offset - o.width / 2) as f32 / 1000.;
                     let b = (o.offset + o.width / 2) as f32 / 1000.;
                     let opening = w.footprint(a, b);
-                    let at = [0, 1].map(|k| (opening[0][k] + opening[2][k]) * 5.);
+                    let at = [0, 1].map(|k| (opening[0][k] + opening[2][k]) * 500.);
                     let top = o.sill + o.height;
                     for c in &l.columns {
                         if i32::from(c.height) > o.sill && clash(opening, c.footprint()) {
@@ -170,8 +170,8 @@ impl Project {
                 csv,
                 "{},{:.3},{:.3},\"{}\"",
                 issue.level + 1,
-                issue.at[0] / 10.,
-                issue.at[1] / 10.,
+                issue.at[0] / 1000.,
+                issue.at[1] / 1000.,
                 issue.description.replace('"', "\"\"")
             )
             .unwrap();
@@ -188,13 +188,13 @@ mod tests {
     fn touching_faces_do_not_overlap() {
         let a = Column::default();
         let mut b = Column {
-            center: [4, 0],
+            center: [400, 0],
             ..a
         };
         assert!(!clash(a.footprint(), b.footprint()));
         b.center[0] = 3;
         assert!(clash(a.footprint(), b.footprint()));
-        let w = Wall::between([-10, -10], [10, 10]).unwrap();
+        let w = Wall::between([-1000, -1000], [1000, 1000]).unwrap();
         assert!(clash(a.footprint(), w.footprint(0., w.length())));
     }
     #[test]

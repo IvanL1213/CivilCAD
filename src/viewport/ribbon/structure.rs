@@ -62,9 +62,9 @@ pub(super) fn details(v: &Viewport, c: Column, mut r: El) -> El {
         format!("Column C{}  ·  {}", c.id, level.title(p.level)),
         caption(
             format!(
-                "X {:.2} m    Y {:.2} m",
-                c.center[0] as f32 / 10.,
-                c.center[1] as f32 / 10.
+                "X {:.3} m    Y {:.3} m",
+                c.center[0] as f32 / 1000.,
+                c.center[1] as f32 / 1000.
             ),
             13.,
             INK,
@@ -264,7 +264,7 @@ pub(super) fn table(v: &Viewport) -> (El, String, String) {
                 let scale = 96.;
                 s.camera = Camera {
                     scale,
-                    offset: point(-(x as f32), y as f32) * (scale / 10.),
+                    offset: point(-(x as f32), y as f32) * (scale / 1000.),
                 };
             });
         for ((_, width), value) in fields.into_iter().zip([

@@ -215,6 +215,17 @@ pub(super) fn status_controls(v: &Viewport) -> El {
                 "Attract to elements and reference grids",
                 |s| s.snaps = !s.snaps,
             ));
+        let steps = [1, 5, 10, 25, 50, 100, 250, 500, 1000];
+        row = row.child(
+            picker(
+                "snap-step",
+                steps.iter().map(|n| format!("{n} mm")).collect(),
+                steps.iter().position(|&n| n == v.step_mm),
+                "Step",
+                move |s, i| s.step_mm = steps[i],
+            )
+            .help("Drawing step · typed distances always use millimetres"),
+        );
         if v.tool == Tool::Select
             && (v.level_locks().next().is_some()
                 || v.editor.plan.project.levels[v.editor.plan.level]

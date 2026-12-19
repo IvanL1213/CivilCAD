@@ -249,7 +249,7 @@ fn bounds(
                 for [x, y] in room.rings.into_iter().flatten() {
                     let p = glam::Vec3::from(section_box::transform(
                         axes,
-                        [x as f32 / 10., y as f32 / 10., l.metres()],
+                        [x as f32 / 1000., y as f32 / 1000., l.metres()],
                     ));
                     lo = lo.min(p);
                     hi = hi.max(p);
@@ -265,8 +265,8 @@ pub fn selection_center(plan: &crate::model::Plan) -> Option<[f32; 3]> {
     let l = plan.project.levels.get(plan.level)?;
     let center = |a: crate::model::XY, b: crate::model::XY, h: f32| {
         [
-            (a[0] as f32 + b[0] as f32) / 20.,
-            (a[1] as f32 + b[1] as f32) / 20.,
+            (a[0] as f32 + b[0] as f32) / 2000.,
+            (a[1] as f32 + b[1] as f32) / 2000.,
             l.metres() + h,
         ]
     };
@@ -313,7 +313,7 @@ pub fn extents(building: &Project, view: View) -> Option<([f32; 2], [f32; 2])> {
                 .flat_map(|(floor, z)| {
                     floor.walls.iter().flat_map(move |w| {
                         [w.a, w.b].map(|[x, y]| {
-                            let [x, y] = view.rotate([x as f32 / 10., y as f32 / 10.]);
+                            let [x, y] = view.rotate([x as f32 / 1000., y as f32 / 1000.]);
                             view.orientation.project([x, y, z])
                         })
                     })

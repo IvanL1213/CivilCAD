@@ -13,7 +13,7 @@ use std::fmt::Write;
 
 type Pt = [f64; 2];
 fn metres(p: XY) -> Pt {
-    p.map(|n| n as f64 / 10.)
+    p.map(|n| n as f64 / 1000.)
 }
 fn plus(a: Pt, b: Pt, k: f64) -> Pt {
     [a[0] + b[0] * k, a[1] + b[1] * k]
@@ -99,8 +99,8 @@ impl Drawing {
             };
             let [a, b] = ends.map(metres);
             let (u, n) = axes(a, b);
-            let aa = plus(a, n, dim.offset as f64 / 10.);
-            let bb = plus(b, n, dim.offset as f64 / 10.);
+            let aa = plus(a, n, dim.offset as f64 / 1000.);
+            let bb = plus(b, n, dim.offset as f64 / 1000.);
             d.paths.push((vec![aa, bb], 0., ACCENT));
             let tick = plus(u, n, 1.);
             for ((base, p), style) in [(a, aa), (b, bb)].into_iter().zip(floor.witnesses(*dim)) {
@@ -121,7 +121,7 @@ impl Drawing {
                 let [start, end] = ends.map(metres);
                 let center = plus(start, end, 1.).map(|v| v * 0.5);
                 d.tags
-                    .push((plus(center, n, dim.offset as f64 / 10.), text, 0.));
+                    .push((plus(center, n, dim.offset as f64 / 1000.), text, 0.));
             }
         }
         let spaces = rooms::detect(&floor.walls);
@@ -129,9 +129,9 @@ impl Drawing {
         for (i, room) in spaces.iter().enumerate() {
             let (center, radius) = room.label;
             d.tags.push((
-                center.map(|v| v / 10.),
+                center.map(|v| v / 1000.),
                 format!("{}   /   {:.2} m2", labels.title(&floor.tags, i), room.area),
-                radius / 10.,
+                radius / 1000.,
             ));
         }
         d
@@ -152,7 +152,7 @@ impl Drawing {
         }
         for axis in axes {
             let k = axis.axis();
-            let v = f64::from(axis.coordinate) / 10.;
+            let v = f64::from(axis.coordinate) / 1000.;
             lo[k] = lo[k].min(v);
             hi[k] = hi[k].max(v);
         }
@@ -221,7 +221,7 @@ fn page(
     let place = |[x, y]: Pt| [210. + (x - center[0]) * unit, 164. + (y - center[1]) * unit];
     let mut out = sheet_frame();
     for g in &project.grids {
-        let [x, y] = place([f64::from(g.coordinate) / 10.; 2]);
+        let [x, y] = place([f64::from(g.coordinate) / 1000.; 2]);
         let (x1, y1, x2, y2) = if g.horizontal {
             (23., y, 397., y)
         } else {
@@ -268,7 +268,7 @@ fn page(
     // Keep references in the sheet margin without changing the plan scale.
     for (i, section) in project.sections.iter().enumerate() {
         let cut = section.cut;
-        let [x, y] = place([cut.coordinate as f64 / 10.; 2]);
+        let [x, y] = place([cut.coordinate as f64 / 1000.; 2]);
         let label = format!("S{} {} / A-{}", section.id, &cut.side.name()[..1], 301 + i);
         let (x1, y1, x2, y2, tx, ty) = if cut.side.horizontal() {
             if !(55. ..=277.).contains(&y) {
@@ -732,8 +732,8 @@ mod tests {
     fn section_set_preserves_view_references_and_common_scale() {
         use crate::elevation::Direction;
         let mut p = Project::load(std::path::Path::new("examples/storeys.json")).unwrap();
-        p.save_section(Section::at(Direction::North, [0, 14]));
-        p.save_section(Section::at(Direction::East, [-13, 0]));
+        p.save_section(Section::at(Direction::North, [0, 1400]));
+        p.save_section(Section::at(Direction::East, [-1300, 0]));
         let doc = String::from_utf8(sections(&p)).unwrap();
         assert!(doc.contains("/Count 2 /Kids [5 0 R 7 0 R]"));
         assert_eq!(doc.matches("SCALE   1:50").count(), 2);
@@ -748,13 +748,13 @@ mod tests {
         let project = Project::load(std::path::Path::new("examples/storeys.json")).unwrap();
         let doc = String::from_utf8(section(
             &project,
-            Section::at(crate::elevation::Direction::West, [-13, 0]),
+            Section::at(crate::elevation::Direction::West, [-1300, 0]),
         ))
         .unwrap();
         for token in [
             "/Count 1 /Kids [5 0 R]",
             "(A-301)",
-            "(From West at X = -1.3 m)",
+            "(From West at X = -1.300 m)",
             "0.11 0.17 0.21 rg",
         ] {
             assert!(doc.contains(token), "{token}");

@@ -183,7 +183,7 @@ mod tests {
                 for _ in 0..2 {
                     let faces = ordered(&members);
                     for c in &model.levels[0].columns {
-                        let [cx, cy] = c.center.map(|v| v as f64 / 10.);
+                        let [cx, cy] = c.center.map(|v| v as f64 / 1000.);
                         for dx in [-0.175, -0.075, 0.075, 0.175] {
                             for dy in [-0.275, -0.125, 0.125, 0.275] {
                                 let [x, y] = view.rotate([(cx + dx) as f32, (cy + dy) as f32]);

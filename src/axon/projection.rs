@@ -152,7 +152,7 @@ impl Projection {
                     for ring in room.rings {
                         let mut ring = ring
                             .into_iter()
-                            .map(|p| p.map(|x| x as f32 / 10.))
+                            .map(|p| p.map(|x| x as f32 / 1000.))
                             .collect::<Vec<_>>();
                         if let Some(section) = view.section {
                             ring = section.ring(ring);
@@ -461,7 +461,7 @@ fn isolated_slab_uses_room_boundaries_without_showing_the_walls() {
 #[test]
 fn top_view_picks_the_highest_surface_even_across_levels() {
     let mut plan = crate::model::Plan::default();
-    let mut wall = crate::model::Wall::between([0, 0], [40, 0]).unwrap();
+    let mut wall = crate::model::Wall::between([0, 0], [4000, 0]).unwrap();
     wall.height = 7000;
     plan.project.append_wall(0, wall);
     plan.add_level(true);

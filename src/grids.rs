@@ -1,4 +1,4 @@
-//! Project-wide reference axes. Coordinates use the same 100 mm lattice as walls.
+//! Project-wide reference axes. Coordinates use the same millimetre lattice as walls.
 use crate::drawing::*;
 use crate::model::{Project, XY};
 
@@ -92,7 +92,7 @@ pub fn valid(grids: &[Grid]) -> bool {
     grids.iter().all(|g| {
         g.number > 0
             && g.number <= 200001
-            && g.coordinate.unsigned_abs() <= 100000
+            && g.coordinate.unsigned_abs() <= 10_000_000
             && names.insert((g.horizontal, g.number))
             && places.insert((g.horizontal, g.coordinate))
     })
@@ -114,7 +114,7 @@ impl Project {
         }
     }
     pub fn place_grid(&mut self, g: Grid) -> bool {
-        if g.coordinate.unsigned_abs() > 100000 {
+        if g.coordinate.unsigned_abs() > 10_000_000 {
             return false;
         }
         if self
@@ -168,19 +168,19 @@ mod tests {
         let old = e.plan.project.clone();
         let g = old.grids[1];
         e.edit(|p| {
-            assert!(!p.project.place_grid(g.at([-69, 0])));
+            assert!(!p.project.place_grid(g.at([-6900, 0])));
         });
         assert_eq!(e.plan.project, old);
         e.edit(|p| {
-            assert!(p.project.place_grid(g.at([-20, 0])));
+            assert!(p.project.place_grid(g.at([-2000, 0])));
         });
         assert_eq!(e.plan.project.grids.len(), 5);
-        assert_eq!(e.plan.project.grids[1].coordinate, -20);
+        assert_eq!(e.plan.project.grids[1].coordinate, -2000);
         assert_eq!(e.plan.project.levels, old.levels);
         e.history(false);
         assert_eq!(e.plan.project, old);
         e.history(true);
-        assert_eq!(e.plan.project.grids[1].coordinate, -20);
+        assert_eq!(e.plan.project.grids[1].coordinate, -2000);
     }
     #[test]
     fn grids_on_all_sheets_and_old_projects_start_without_grids() {
@@ -204,7 +204,7 @@ mod tests {
         bad(&p);
         p.grids[0] = Grid { number: 2, ..g };
         bad(&p);
-        p.grids[0] = g.at([41, 0]);
+        p.grids[0] = g.at([4100, 0]);
         bad(&p);
         let path =
             std::env::temp_dir().join(format!("civilcad-bad-grids-{}.json", std::process::id()));

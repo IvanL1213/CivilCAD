@@ -92,7 +92,7 @@ impl Viewport {
                 .map(|(i, g)| {
                     (
                         i,
-                        (pos[g.axis()] - g.coordinate as f32).abs() * self.camera.scale / 10.,
+                        (pos[g.axis()] - g.coordinate as f32).abs() * self.camera.scale / 1000.,
                     )
                 })
                 .filter(|(_, d)| *d <= 8.)
@@ -102,7 +102,7 @@ impl Viewport {
             p.project.levels[p.level]
                 .columns
                 .iter()
-                .rposition(|c| c.contains(pos, 50. / self.camera.scale))
+                .rposition(|c| c.contains(pos, 5000. / self.camera.scale))
         };
         if let Some(i) = index
             && let Some(marked) = self.pad_targets.get_mut(i)

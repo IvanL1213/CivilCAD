@@ -39,7 +39,7 @@ impl Span {
     }
     pub fn contains(&self, grid: [f32; 2], pad: f32) -> bool {
         let point = glam::Vec2::from_array(grid);
-        let corners = self.corners.map(|p| glam::Vec2::from_array(p) * 10.);
+        let corners = self.corners.map(|p| glam::Vec2::from_array(p) * 1000.);
         corners
             .iter()
             .zip(corners.iter().cycle().skip(1))
@@ -60,7 +60,7 @@ impl Span {
 // edge with the support face crossed by that line. Work in metres in f64
 // until emitting vertices, including for unequal and skew supports.
 fn joined(a: Column, b: Column, width: u16, ends: [i32; 2]) -> Option<([[f32; 2]; 4], f64)> {
-    let center = |c: Column| DVec2::from_array(c.center.map(f64::from)) / 10.;
+    let center = |c: Column| DVec2::from_array(c.center.map(f64::from)) / 1000.;
     let delta = center(b) - center(a);
     let dir = delta.normalize();
     let half = dir.perp() * (f64::from(width) / 2000.);
@@ -206,7 +206,7 @@ mod tests {
     fn skew_cuts_follow_different_faces_and_reversed_supports() {
         let mut project = Project::load("examples/frame.json".as_ref()).unwrap();
         let l = &mut project.levels[0];
-        l.columns[0].center = [-40, -40];
+        l.columns[0].center = [-4000, -4000];
         l.columns[1].center = [0, 0];
         l.columns[1].width = 600;
         l.columns[1].depth = 400;
@@ -216,8 +216,8 @@ mod tests {
         assert_eq!(reversed.footprint(), [c, d, a, b]);
         assert_eq!([a[0], d[0]], [-3.8; 2]);
         assert_eq!([b[1], c[1]], [-0.2; 2]);
-        assert!(s.contains([-20., -20.], 0.));
-        assert!(!s.contains([-39., -39.], 0.));
+        assert!(s.contains([-2000., -2000.], 0.));
+        assert!(!s.contains([-3900., -3900.], 0.));
         assert!(!s.contains([0., 0.], 0.));
         let area: f64 = s
             .footprint()
@@ -258,14 +258,14 @@ mod tests {
     #[test]
     fn touching_supports_report_conflict_until_moved() {
         let mut p = Project::load("examples/frame.json".as_ref()).unwrap();
-        p.levels[0].columns[0].center = [-4, -30];
+        p.levels[0].columns[0].center = [-400, -3000];
         assert!(p.valid());
         assert!(p.review_csv().contains("B8 has no clear span"));
         assert!(
             p.beam_schedule()
                 .contains("8,1,1,2,0.400,300,500,3100,3600,0.0600,,")
         );
-        p.levels[0].columns[0].center = [-5, -30];
+        p.levels[0].columns[0].center = [-500, -3000];
         assert!(!p.review_csv().contains("B8 has no clear span"));
         assert!(
             p.beam_schedule()

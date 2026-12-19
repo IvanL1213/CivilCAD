@@ -60,7 +60,7 @@ impl Lock {
                     feature => {
                         let sign = (w.b[1 - a] - w.a[1 - a]).signum() * if a == 0 { -1 } else { 1 };
                         w.a[a] == w.b[a]
-                            && (coord - w.a[a]) * 200 == sign * feature.offset(w, &p.wall_types)
+                            && (coord - w.a[a]) * 2 == sign * feature.offset(w, &p.wall_types)
                     }
                 };
             }
@@ -127,7 +127,7 @@ impl Project {
                                 return false;
                             }
                             let other = i64::from(w.a[1 - a]) + n * d[1 - a] / d[a];
-                            if other.abs() > 100000 {
+                            if other.abs() > 10_000_000 {
                                 return false;
                             }
                             let mut at = w.a;
@@ -207,7 +207,7 @@ mod tests {
         let p = &mut e.plan.project;
         let grid = p.next_grid(false);
         p.place_grid(grid);
-        p.append_wall(0, Wall::between([0, 0], [0, 30]).unwrap());
+        p.append_wall(0, Wall::between([0, 0], [0, 3000]).unwrap());
         let lock = Lock {
             grid,
             target: 1,
@@ -226,7 +226,7 @@ mod tests {
         assert_eq!(e.walls()[0].a, [0, 0]);
         e.edit(|p| p.project.grids.clear());
         assert!(e.plan.project.locks.is_empty());
-        e.edit(|p| assert!(p.project.place_grid(grid.at([30, 0]))));
+        e.edit(|p| assert!(p.project.place_grid(grid.at([3000, 0]))));
         assert_eq!(e.walls()[0].a, [0, 0]);
         e.history(false);
         e.history(false);
@@ -246,7 +246,7 @@ mod tests {
         });
         e.plan
             .project
-            .append_wall(1, Wall::between([0, -30], [50, -30]).unwrap());
+            .append_wall(1, Wall::between([0, -3000], [5000, -3000]).unwrap());
         let target = e.plan.project.levels[1].walls[0].id;
         e.plan.project.locks.push(Lock {
             grid: g,
@@ -255,7 +255,7 @@ mod tests {
         });
         let before = e.plan.project.clone();
         assert!(before.valid());
-        assert!(!e.plan.project.place_grid(g.at([0, 29])));
+        assert!(!e.plan.project.place_grid(g.at([0, 2900])));
         assert_eq!(e.plan.project, before);
         assert!(e.plan.project.place_grid(g.at([0, 0])));
         assert_eq!(e.plan.project.levels[1].walls[0].a[1], 0);

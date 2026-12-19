@@ -44,7 +44,7 @@ fn ribbon_and_canvas_share_selection_and_history() {
     tap(&mut rt, x, y);
     tap(&mut rt, x + 160., y);
     assert_eq!(rt.state.editor.walls()[0].a, [0, 0]);
-    assert_eq!(rt.state.editor.walls()[0].b, [50, 0]);
+    assert_eq!(rt.state.editor.walls()[0].b, [5000, 0]);
     key(&mut rt, Key::Escape);
     tap(&mut rt, x + 80., y);
     assert_eq!(rt.state.editor.plan.selected, Some(0));
@@ -155,21 +155,21 @@ fn ortho_constrains_measurement_but_not_dimension_placement() {
     tap(&mut rt, x + 160., y - 64.);
     assert_eq!(
         rt.state.pending.unwrap().points(&[]),
-        Some([[0, 0], [50, 0]])
+        Some([[0, 0], [5000, 0]])
     );
     tap(&mut rt, x + 90., y - 32.);
     assert_eq!(
         rt.state.editor.plan.project.levels[0].dimensions[0]
             .offset
             .abs(),
-        10
+        1000
     );
     press(&mut rt, "cmd-o");
     tap(&mut rt, x, y);
     tap(&mut rt, x + 160., y - 64.);
     assert_eq!(
         rt.state.pending.unwrap().points(&[]),
-        Some([[0, 0], [50, 20]])
+        Some([[0, 0], [5000, 2000]])
     );
 }
 #[test]
@@ -223,16 +223,16 @@ fn underlay_is_read_only_and_supports_snapping_and_aligned_copy() {
     tap(&mut rt, x, y - 96.);
     assert!(rt.state.selected_column().is_none());
     let near = rt.state.bounds.get().center() + point(5., -96.);
-    assert_eq!(rt.state.snap(near), [0, 30]);
+    assert_eq!(rt.state.snap(near), [0, 3000]);
     press(&mut rt, "underlay-Off");
-    assert_ne!(rt.state.snap(near), [0, 30]);
+    assert_ne!(rt.state.snap(near), [0, 3000]);
     pick(&mut rt, "active-level", 0);
     tap(&mut rt, x, y - 96.);
     assert!(rt.find("properties").is_some());
     press(&mut rt, "column-copy-above");
     let levels = &rt.state.editor.plan.project.levels;
     let copy = levels[1].columns[0];
-    assert_eq!(copy.center, [0, 30]);
+    assert_eq!(copy.center, [0, 3000]);
     assert!(!copy.to_next);
     assert_ne!(copy.id, levels[0].columns[4].id);
     press(&mut rt, "cmd-z");
@@ -253,7 +253,7 @@ fn column_placement_copy_and_delete() {
     key(&mut rt, Key::Text("c".into()));
     let (x, y) = rt.find("drawing").unwrap();
     tap(&mut rt, x + 160., y);
-    assert_eq!(rt.state.selected_column().unwrap().center, [50, 0]);
+    assert_eq!(rt.state.selected_column().unwrap().center, [5000, 0]);
     key(&mut rt, Key::Delete);
     assert_eq!(rt.state.editor.plan.project.levels[0].columns.len(), 1);
     press(&mut rt, "cmd-z");
@@ -266,14 +266,14 @@ fn fit_plan_centres_remote_columns_without_editing() {
     let p = &mut rt.state.editor.plan.project;
     p.grids.clear();
     for c in &mut p.levels[0].columns {
-        c.center[0] += 2000;
-        c.center[1] -= 1000;
+        c.center[0] += 200000;
+        c.center[1] -= 100000;
     }
     let before = p.clone();
     press(&mut rt, "tab-View");
     press(&mut rt, "fit-plan");
     let center = rt.state.bounds.get().center();
-    assert_eq!(rt.state.snap(center), [2000, -1000]);
+    assert_eq!(rt.state.snap(center), [200000, -100000]);
     assert!(before == rt.state.editor.plan.project);
 }
 
@@ -291,7 +291,7 @@ fn column_schedule_locates_selected_instance_after_sorting() {
     assert_eq!(rt.state.editor.plan.level, 0);
     assert_eq!(rt.state.selected_column().unwrap().id, 6);
     assert!(rt.find("properties").is_some());
-    assert_eq!(rt.state.snap(rt.state.bounds.get().center()), [50, 30]);
+    assert_eq!(rt.state.snap(rt.state.bounds.get().center()), [5000, 3000]);
 }
 
 #[test]
@@ -370,7 +370,7 @@ fn review_finds_obstructed_window_and_opens_its_host() {
     assert!(p.place_column(
         0,
         crate::columns::Column {
-            center: [-13, 53],
+            center: [-1300, 5300],
             height: 900,
             ..Default::default()
         }
@@ -387,7 +387,7 @@ fn review_finds_obstructed_window_and_opens_its_host() {
     press(&mut rt, "issue-0");
     assert_eq!(rt.state.editor.plan.selected, Some(0));
     assert!(rt.find("properties").is_some());
-    assert_eq!(rt.state.snap(rt.state.bounds.get().center()), [-13, 53]);
+    assert_eq!(rt.state.snap(rt.state.bounds.get().center()), [-1300, 5300]);
     assert!(before == rt.state.editor.plan.project);
 }
 
@@ -496,7 +496,7 @@ fn pad_copy_preserves_dimensions_and_move_preserves_identity() {
     tap(&mut rt, x + 160., y);
     let moved = rt.state.selected_pad().unwrap();
     assert_eq!(copy.id, moved.id);
-    assert_eq!(moved.center, [50, 0]);
+    assert_eq!(moved.center, [5000, 0]);
 }
 
 #[test]
@@ -772,7 +772,10 @@ fn select_in_3d_inspect_rotate_undo_and_locate_in_plan() {
     press(&mut rt, "show-in-plan");
     assert!(rt.state.tool == Tool::Select);
     assert_eq!(rt.state.selected_id(), Some(1));
-    assert_eq!(rt.state.world(rt.state.bounds.get().center()), [-50., -30.]);
+    assert_eq!(
+        rt.state.world(rt.state.bounds.get().center()),
+        [-5000., -3000.]
+    );
 }
 
 #[test]
@@ -1821,9 +1824,9 @@ fn align_reuses_grid_moves_beam_supports_and_pads_and_undoes_each_click() {
     tap(&mut rt, x - 80., y + 96.);
     let moved = rt.state.editor.plan.project.clone();
     let floor = &moved.levels[0];
-    assert_eq!(floor.columns[0].center, [-50, 0]);
+    assert_eq!(floor.columns[0].center, [-5000, 0]);
     assert_eq!(floor.columns[1].center, [0, 0]);
-    assert_eq!(floor.beams[0].span(floor).unwrap().axis.a, [-50, 0]);
+    assert_eq!(floor.beams[0].span(floor).unwrap().axis.a, [-5000, 0]);
     for id in [1, 2] {
         assert_eq!(
             floor
@@ -1839,7 +1842,7 @@ fn align_reuses_grid_moves_beam_supports_and_pads_and_undoes_each_click() {
     tap(&mut rt, x + 160., y + 96.);
     assert_eq!(
         rt.state.editor.plan.project.levels[0].columns[2].center,
-        [50, 0]
+        [5000, 0]
     );
     press(&mut rt, "cmd-v");
     assert!(rt.state.tool == Tool::Select);
@@ -1855,15 +1858,15 @@ fn align_reuses_grid_moves_beam_supports_and_pads_and_undoes_each_click() {
 fn align_wall_to_wall_keeps_doors_on_their_world_station() {
     let mut rt = workspace("examples/empty-test.json");
     let p = &mut rt.state.editor.plan.project;
-    p.append_wall(0, Wall::between([-20, -20], [-20, 20]).unwrap());
-    p.append_wall(0, Wall::between([0, 0], [60, 0]).unwrap());
+    p.append_wall(0, Wall::between([-2000, -2000], [-2000, 2000]).unwrap());
+    p.append_wall(0, Wall::between([0, 0], [6000, 0]).unwrap());
     p.place(0, 1, Opening::Door, 2500);
     key(&mut rt, Key::Text("a".into()));
     let (x, y) = rt.find("drawing").unwrap();
     tap(&mut rt, x - 64., y - 40.);
     tap(&mut rt, x + 32., y);
     let wall = &rt.state.editor.walls()[1];
-    assert_eq!((wall.a, wall.b), ([-20, 0], [60, 0]));
+    assert_eq!((wall.a, wall.b), ([-2000, 0], [6000, 0]));
     assert_eq!(wall.inserts[0].offset, 4500);
     assert!(rt.state.editor.plan.project.valid());
     key(&mut rt, Key::Escape);
@@ -1874,8 +1877,8 @@ fn align_wall_to_wall_keeps_doors_on_their_world_station() {
 fn align_faces_uses_clicked_side_and_preserves_reference_across_preference_changes() {
     let mut rt = workspace("examples/empty-test.json");
     let p = &mut rt.state.editor.plan.project;
-    p.append_wall(0, Wall::between([-60, 0], [-10, 0]).unwrap());
-    p.append_wall(0, Wall::between([60, 30], [10, 30]).unwrap());
+    p.append_wall(0, Wall::between([-6000, 0], [-1000, 0]).unwrap());
+    p.append_wall(0, Wall::between([6000, 3000], [1000, 3000]).unwrap());
     p.set_width(0, 1, 400);
     assert!(p.place_grid(Grid {
         horizontal: true,
@@ -1887,22 +1890,22 @@ fn align_faces_uses_clicked_side_and_preserves_reference_across_preference_chang
     let (x, y) = rt.find("drawing").unwrap();
     tap(&mut rt, x - 90., y - 3.);
     tap(&mut rt, x - 90., y + 3.);
-    assert_eq!(rt.state.editor.walls()[0].a, [-60, 0]);
+    assert_eq!(rt.state.editor.walls()[0].a, [-6000, 0]);
     tap(&mut rt, x + 90., y - 96. - 5.);
-    assert_eq!(rt.state.editor.walls()[1].a, [60, -1]);
+    assert_eq!(rt.state.editor.walls()[1].a, [6000, -100]);
     pick(&mut rt, "align-preference", 0);
     tap(&mut rt, x + 90., y + 3.);
-    assert_eq!(rt.state.editor.walls()[1].a, [60, 1]);
+    assert_eq!(rt.state.editor.walls()[1].a, [6000, 100]);
     assert!(rt.state.editor.plan.project.valid());
     press(&mut rt, "cmd-z");
-    assert_eq!(rt.state.editor.walls()[1].a, [60, -1]);
+    assert_eq!(rt.state.editor.walls()[1].a, [6000, -100]);
 }
 
 #[test]
 fn align_core_centre_follows_asymmetric_finishes_across_sessions_of_the_tool() {
     let mut rt = workspace("examples/empty-test.json");
     let p = &mut rt.state.editor.plan.project;
-    p.append_wall(0, Wall::between([-40, 30], [40, 30]).unwrap());
+    p.append_wall(0, Wall::between([-4000, 3000], [4000, 3000]).unwrap());
     p.create_type(0, 0, "Cavity".into());
     p.change_layers(0, |layers| {
         layers.push(crate::compound::Layer {
@@ -1923,11 +1926,11 @@ fn align_core_centre_follows_asymmetric_finishes_across_sessions_of_the_tool() {
     let (x, y) = rt.find("drawing").unwrap();
     tap(&mut rt, x, y);
     tap(&mut rt, x, y - 96.);
-    assert_eq!(rt.state.editor.walls()[0].a, [-40, 1]);
+    assert_eq!(rt.state.editor.walls()[0].a, [-4000, 100]);
     assert!(rt.state.editor.plan.project.valid());
     pick(&mut rt, "align-preference", 2);
     tap(&mut rt, x, y - 8.);
-    assert_eq!(rt.state.editor.walls()[0].a, [-40, 0]);
+    assert_eq!(rt.state.editor.walls()[0].a, [-4000, 0]);
 }
 
 #[test]
@@ -1988,8 +1991,8 @@ fn grid_lock_reopens_moves_frame_and_unlocks_in_properties() {
 fn grid_lock_wall_face_and_end_follow_grid_without_moving_door() {
     let mut rt = workspace("examples/empty-test.json");
     let p = &mut rt.state.editor.plan.project;
-    p.append_wall(0, Wall::between([-60, 30], [-10, 30]).unwrap());
-    p.append_wall(0, Wall::between([20, 20], [20, 80]).unwrap());
+    p.append_wall(0, Wall::between([-6000, 3000], [-1000, 3000]).unwrap());
+    p.append_wall(0, Wall::between([2000, 2000], [2000, 8000]).unwrap());
     p.place(0, 1, Opening::Door, 3000);
     assert!(p.place_grid(Grid {
         horizontal: true,
@@ -2005,18 +2008,18 @@ fn grid_lock_wall_face_and_end_follow_grid_without_moving_door() {
     tap(&mut rt, x + 64., y - 82.);
     let p = &rt.state.editor.plan.project;
     assert_eq!(p.locks.len(), 2);
-    assert_eq!(p.levels[0].walls[0].a[1], -1);
+    assert_eq!(p.levels[0].walls[0].a[1], -100);
     assert_eq!(p.levels[0].walls[1].a[1], 0);
     assert!(p.valid());
     let mut g = p.grids[0];
-    g.coordinate = 10;
+    g.coordinate = 1000;
     rt.state.editor.edit(|p| assert!(p.project.place_grid(g)));
     let p = &rt.state.editor.plan.project;
-    assert_eq!(p.levels[0].walls[0].a[1], 9);
-    assert_eq!(p.levels[0].walls[1].a[1], 10);
+    assert_eq!(p.levels[0].walls[0].a[1], 900);
+    assert_eq!(p.levels[0].walls[1].a[1], 1000);
     assert_eq!(p.levels[0].walls[1].inserts[0].offset, 4000);
     let before = p.clone();
-    g.coordinate = 50;
+    g.coordinate = 5000;
     rt.state.editor.edit(|p| assert!(!p.project.place_grid(g)));
     assert_eq!(rt.state.editor.plan.project, before);
 }
@@ -2073,7 +2076,7 @@ fn dimension_lock_reopens_rejects_resize_and_unlocks_on_plan() {
     press(&mut rt, "tab-Annotate");
     press(&mut rt, "dimension-lock");
     let l = &rt.state.editor.plan.project.levels[0];
-    assert_eq!(l.dimensions[0].locked_squared, Some(22500));
+    assert_eq!(l.dimensions[0].locked_squared, Some(225000000));
     assert!(rt.state.editor.plan.project.valid());
     let file = std::env::temp_dir().join(format!("cc-dim-lock-{}.json", std::process::id()));
     rt.state.editor.plan.project.save(&file).unwrap();
@@ -2124,7 +2127,7 @@ fn dimension_lock_label_edits_and_host_deletion_are_undoable() {
     pick(&mut rt, "annotation-picker", 1);
     press(&mut rt, "dimension-lock");
     let dim = rt.state.editor.plan.project.levels[0].dimensions[1];
-    assert_eq!(dim.locked_squared, Some(50 * 50 + 38 * 38));
+    assert_eq!(dim.locked_squared, Some(5000 * 5000 + 3800 * 3800));
     rt.state.edit_dimension(dim.id, "Flip");
     rt.state.edit_dimension(dim.id, "Move");
     let (x, y) = rt.find("drawing").unwrap();
@@ -2159,16 +2162,22 @@ fn spacing_value_moves_locked_chain_or_switches_side_as_one_edit() {
         key(&mut rt, Key::Text(c.to_string()));
     }
     let positions = |walls: &[Wall]| walls.iter().map(|w| w.a[0]).collect::<Vec<_>>();
-    assert_eq!(positions(&rt.state.typed_walls().unwrap()), [-40, 10, 50]);
+    assert_eq!(
+        positions(&rt.state.typed_walls().unwrap()),
+        [-4000, 1000, 5000]
+    );
     press(&mut rt, "spacing-side");
-    assert_eq!(positions(&rt.state.typed_walls().unwrap()), [-50, 0, 40]);
+    assert_eq!(
+        positions(&rt.state.typed_walls().unwrap()),
+        [-5000, 0, 4000]
+    );
     assert_eq!(rt.state.editor.plan.project, original);
     press(&mut rt, "apply-spacing");
-    assert_eq!(positions(rt.state.editor.walls()), [-50, 0, 40]);
+    assert_eq!(positions(rt.state.editor.walls()), [-5000, 0, 4000]);
     rt.state.editor.history(false);
     assert_eq!(rt.state.editor.plan.project, original);
     rt.state.editor.history(true);
-    assert_eq!(positions(rt.state.editor.walls()), [-50, 0, 40]);
+    assert_eq!(positions(rt.state.editor.walls()), [-5000, 0, 4000]);
 }
 
 #[test]
@@ -2177,11 +2186,11 @@ fn spacing_ribbon_commits_connected_walls() {
     press(&mut rt, "tab-Annotate");
     pick(&mut rt, "annotation-picker", 0);
     press(&mut rt, "set-spacing");
-    for c in "5000".chars() {
+    for c in "4127".chars() {
         key(&mut rt, Key::Text(c.to_string()));
     }
     key(&mut rt, Key::Enter);
-    assert_eq!(rt.state.editor.walls()[2].a, [50, -30]);
+    assert_eq!(rt.state.editor.walls()[2].a, [4127, -3000]);
     assert!(rt.state.editor.plan.project.valid());
 }
 
@@ -2191,22 +2200,26 @@ fn equal_gaps_preview_then_lock_reversed_dimensions_together() {
     let l = &mut rt.state.editor.plan.project.levels[0];
     l.dimensions[1].anchors.reverse();
     l.dimensions[1].locked_squared = None;
-    l.walls[1] = l.walls[1].relocated([-10, -30]).unwrap();
+    l.walls[1] = l.walls[1].relocated([-1000, -3000]).unwrap();
     let original = l.clone();
     press(&mut rt, "tab-Annotate");
     press(&mut rt, "set-spacing");
     press(&mut rt, "equal-gaps");
-    assert_eq!(rt.state.typed_walls().unwrap()[1].a, [0, -30]);
-    assert_eq!(rt.state.editor.walls()[1].a, [-10, -30]);
+    assert_eq!(rt.state.typed_walls().unwrap()[1].a, [0, -3000]);
+    assert_eq!(rt.state.editor.walls()[1].a, [-1000, -3000]);
     press(&mut rt, "lock-equal-gaps");
     let l = &rt.state.editor.plan.project.levels[0];
-    assert!(l.dimensions.iter().all(|d| d.locked_squared == Some(1600)));
-    assert_eq!(l.walls[1].a, [0, -30]);
+    assert!(
+        l.dimensions
+            .iter()
+            .all(|d| d.locked_squared == Some(16000000))
+    );
+    assert_eq!(l.walls[1].a, [0, -3000]);
     rt.state.editor.edit(|p| {
         let l = &mut p.project.levels[0];
-        l.walls[0] = l.walls[0].relocated([-45, -30]).unwrap();
+        l.walls[0] = l.walls[0].relocated([-4500, -3000]).unwrap();
     });
-    assert_eq!(rt.state.editor.walls()[2].a, [35, -30]);
+    assert_eq!(rt.state.editor.walls()[2].a, [3500, -3000]);
     rt.state.editor.history(false);
     rt.state.editor.history(false);
     assert_eq!(rt.state.editor.plan.project.levels[0], original);
@@ -2221,12 +2234,12 @@ fn equal_gaps_excludes_locked_ambiguous_and_half_grid_targets() {
     p.levels[0].dimensions[1].locked_squared = None;
     assert_eq!(p.equal_gaps(0, first).unwrap().mm, 4000);
     let w = &mut p.levels[0].walls[2];
-    *w = w.relocated([41, -30]).unwrap();
+    *w = w.relocated([4101, -3000]).unwrap();
     assert!(p.equal_gaps(0, first).is_none());
     let w = &mut p.levels[0].walls[2];
-    *w = w.relocated([40, -30]).unwrap();
-    p.append_wall(0, Wall::between([60, -30], [60, 30]).unwrap());
-    let d = Dimension::between(&p.levels[0].walls, [0, 30], [60, 30]).unwrap();
+    *w = w.relocated([4000, -3000]).unwrap();
+    p.append_wall(0, Wall::between([6000, -3000], [6000, 3000]).unwrap());
+    let d = Dimension::between(&p.levels[0].walls, [0, 3000], [6000, 3000]).unwrap();
     p.add_dimension(0, d);
     assert!(p.equal_gaps(0, first).is_none());
 }
@@ -2256,7 +2269,7 @@ fn chain_picks_infill_rejects_duplicates_and_places_in_one_undo() {
     let dims = &p.levels[0].dimensions;
     assert_eq!(dims.len(), 4);
     for (i, d) in dims.iter().enumerate() {
-        assert_eq!(d.offset, 15);
+        assert_eq!(d.offset, 1500);
         assert_eq!(
             d.anchors.map(|a| a.host().unwrap()),
             [i as u64 + 1, i as u64 + 2]
@@ -2283,8 +2296,8 @@ fn chain_diagonal_keeps_reverse_bearing_and_cancel_discards_draft() {
     tap(&mut rt, x + 32., y);
     let dims = &rt.state.editor.plan.project.levels[0].dimensions;
     assert_eq!(dims.len(), 2);
-    assert_eq!(dims[0].points(&[]), Some([[20, 20], [0, 0]]));
-    assert!(dims.iter().all(|d| d.offset == 7));
+    assert_eq!(dims[0].points(&[]), Some([[2000, 2000], [0, 0]]));
+    assert!(dims.iter().all(|d| d.offset == 707));
     tap(&mut rt, x, y);
     tap(&mut rt, x + 96., y);
     key(&mut rt, Key::Escape);
@@ -2317,7 +2330,7 @@ fn equal_gaps_from_middle_previews_whole_row_and_persists_locks() {
     let positions = |walls: &[Wall]| walls.iter().map(|w| w.a[0]).collect::<Vec<_>>();
     assert_eq!(
         positions(&rt.state.typed_walls().unwrap()),
-        [-80, -40, 0, 40, 80]
+        [-8000, -4000, 0, 4000, 8000]
     );
     assert_eq!(rt.state.editor.plan.project, original);
     press(&mut rt, "equal-back");
@@ -2331,8 +2344,12 @@ fn equal_gaps_from_middle_previews_whole_row_and_persists_locks() {
     let reopened = workspace(file.to_str().unwrap());
     std::fs::remove_file(file).unwrap();
     let l = &reopened.state.editor.plan.project.levels[0];
-    assert_eq!(positions(&l.walls), [-80, -40, 0, 40, 80]);
-    assert!(l.dimensions.iter().all(|d| d.locked_squared == Some(1600)));
+    assert_eq!(positions(&l.walls), [-8000, -4000, 0, 4000, 8000]);
+    assert!(
+        l.dimensions
+            .iter()
+            .all(|d| d.locked_squared == Some(16000000))
+    );
     rt.state.editor.history(false);
     assert_eq!(rt.state.editor.plan.project, original);
 }
@@ -2350,13 +2367,13 @@ fn equal_gaps_checks_distant_conflicts_before_offering_preview() {
     }
     let first = p.levels[0].dimensions[0];
     assert_eq!(p.equal_gaps(0, first).unwrap().ids.len(), 4);
-    p.levels[0].dimensions[3].locked_squared = Some(2500);
+    p.levels[0].dimensions[3].locked_squared = Some(25000000);
     assert!(p.equal_gaps(0, first).is_none());
     p.levels[0].dimensions[3].locked_squared = None;
-    p.levels[0].walls[4] = p.levels[0].walls[4].relocated([82, -30]).unwrap();
+    p.levels[0].walls[4] = p.levels[0].walls[4].relocated([8202, -3000]).unwrap();
     assert!(p.equal_gaps(0, first).is_none());
-    p.levels[0].walls[4] = p.levels[0].walls[4].relocated([80, -30]).unwrap();
-    p.append_wall(0, Wall::between([40, -25], [40, 25]).unwrap());
+    p.levels[0].walls[4] = p.levels[0].walls[4].relocated([8000, -3000]).unwrap();
+    p.append_wall(0, Wall::between([4000, -2500], [4000, 2500]).unwrap());
     assert!(p.equal_gaps(0, first).is_none());
 }
 
@@ -2389,11 +2406,11 @@ fn equality_create_from_inner_span_reanchor_resize_release_and_undo() {
     let xs = |w: &[Wall]| w.iter().map(|w| w.a[0]).collect::<Vec<_>>();
     assert_eq!(
         xs(&rt.state.typed_walls().unwrap()),
-        [-100, -50, 0, 50, 100]
+        [-10000, -5000, 0, 5000, 10000]
     );
-    assert_eq!(xs(rt.state.editor.walls()), [-80, -40, 0, 40, 80]);
+    assert_eq!(xs(rt.state.editor.walls()), [-8000, -4000, 0, 4000, 8000]);
     press(&mut rt, "apply-spacing");
-    assert_eq!(xs(rt.state.editor.walls()), [-100, -50, 0, 50, 100]);
+    assert_eq!(xs(rt.state.editor.walls()), [-10000, -5000, 0, 5000, 10000]);
     let project = rt.state.editor.plan.project.clone();
     assert!(project.valid());
     let file = std::env::temp_dir().join(format!("cc-eq-{}.json", std::process::id()));
@@ -2406,7 +2423,7 @@ fn equality_create_from_inner_span_reanchor_resize_release_and_undo() {
     rt.state.editor.history(false);
     assert_eq!(rt.state.editor.plan.project, project);
     rt.state.editor.history(false);
-    assert_eq!(xs(rt.state.editor.walls()), [-80, -40, 0, 40, 80]);
+    assert_eq!(xs(rt.state.editor.walls()), [-8000, -4000, 0, 4000, 8000]);
 }
 
 #[test]
@@ -2416,16 +2433,16 @@ fn equality_driven_move_rejects_fractional_step_and_remaps_copied_level() {
     let move_end = |x| {
         move |p: &mut crate::model::Plan| {
             let w = &mut p.project.levels[0].walls[4];
-            *w = w.relocated([x, -30]).unwrap();
+            *w = w.relocated([x, -3000]).unwrap();
         }
     };
     let original = e.plan.project.clone();
-    e.edit(move_end(91));
+    e.edit(move_end(9101));
     assert!(e.dimension_conflict);
     assert_eq!(e.plan.project, original);
-    e.edit(move_end(100));
-    assert_eq!(e.walls()[0].a, [-100, -30]);
-    assert_eq!(e.walls()[2].a, [0, -30]);
+    e.edit(move_end(10000));
+    assert_eq!(e.walls()[0].a, [-10000, -3000]);
+    assert_eq!(e.walls()[2].a, [0, -3000]);
     e.edit(|p| p.add_level(true));
     assert!(e.plan.project.valid());
     let levels = &e.plan.project.levels;
@@ -2469,7 +2486,7 @@ fn equality_grid_drives_row_and_conflicting_lock_rolls_back() {
     use crate::locks::{Feature, Lock};
     let mut rt = workspace("examples/equality.json");
     let p = &mut rt.state.editor.plan.project;
-    let g = p.next_grid(false).at([80, 0]);
+    let g = p.next_grid(false).at([8000, 0]);
     assert!(p.place_grid(g));
     p.locks.push(Lock {
         grid: g,
@@ -2478,10 +2495,10 @@ fn equality_grid_drives_row_and_conflicting_lock_rolls_back() {
     });
     let d = p.levels[0].dimensions[0];
     assert!(p.spacing_preview(0, d, 1, 5000).is_err());
-    let next = g.at([100, 0]);
+    let next = g.at([10000, 0]);
     assert!(p.place_grid(next));
-    assert_eq!(p.levels[0].walls[0].a, [-100, -30]);
-    let left = p.next_grid(false).at([-100, 0]);
+    assert_eq!(p.levels[0].walls[0].a, [-10000, -3000]);
+    let left = p.next_grid(false).at([-10000, 0]);
     assert!(p.place_grid(left));
     p.locks.push(Lock {
         grid: left,
@@ -2490,7 +2507,7 @@ fn equality_grid_drives_row_and_conflicting_lock_rolls_back() {
     });
     assert!(p.valid());
     let original = p.clone();
-    assert!(!p.place_grid(next.at([120, 0])));
+    assert!(!p.place_grid(next.at([12000, 0])));
     assert_eq!(*p, original);
     rt.state.edit_dimension(d.id, "Remove");
     assert!(rt.state.editor.plan.project.levels[0].equalities.is_empty());
@@ -2673,15 +2690,15 @@ fn formula_aligns_reversed_spans_and_flips_as_one_row() {
     pick(&mut rt, "eq-display", 3);
     press(&mut rt, "apply-form");
     let l = &rt.state.editor.plan.project.levels[0];
-    assert_eq!(l.dimensions[0].offset, -15);
+    assert_eq!(l.dimensions[0].offset, -1500);
     let (ends, label) = l.annotation(l.dimensions[0], &l.walls).unwrap();
-    assert_eq!(ends, [[80, 30], [-80, 30]]);
+    assert_eq!(ends, [[8000, 3000], [-8000, 3000]]);
     assert_eq!(label, "4 x 4.000 = 16.000 m");
     press(&mut rt, "dimension-Flip");
     let l = &rt.state.editor.plan.project.levels[0];
     assert_eq!(
         l.dimensions.iter().map(|d| d.offset).collect::<Vec<_>>(),
-        [15, -15, -15, -15]
+        [1500, -1500, -1500, -1500]
     );
     press(&mut rt, "dimension-Move");
     let (x, y) = rt.find("drawing").unwrap();
@@ -2689,6 +2706,24 @@ fn formula_aligns_reversed_spans_and_flips_as_one_row() {
     let l = &rt.state.editor.plan.project.levels[0];
     assert_eq!(
         l.dimensions.iter().map(|d| d.offset).collect::<Vec<_>>(),
-        [-20, 20, 20, 20]
+        [-2000, 2000, 2000, 2000]
     );
+}
+
+#[test]
+fn drawing_step_changes_without_disabling_ortho_or_endpoint_snaps() {
+    let mut rt = workspace("examples/empty-test.json");
+    press(&mut rt, "cmd-w");
+    assert_eq!(rt.state.step_mm, 100);
+    rt.state.camera.scale = 100.;
+    pick(&mut rt, "snap-step", 0);
+    let (x, y) = rt.find("drawing").unwrap();
+    tap(&mut rt, x, y);
+    tap(&mut rt, x + 403.5, y + 3.);
+    assert_eq!(rt.state.editor.walls()[0].b, [4035, 0]);
+    pick(&mut rt, "snap-step", 3);
+    tap(&mut rt, x + 404., y - 103.);
+    assert_eq!(rt.state.editor.walls()[1].b, [4035, 1025]);
+    assert!(rt.state.ortho && rt.state.snaps);
+    assert_eq!(rt.state.step_mm, 25);
 }

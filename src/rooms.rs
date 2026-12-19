@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 type Node = [i64; 2];
 type Point = [f64; 2];
 // Quantise intersections far below the model grid to coalesce concurrent edges.
-const SCALE: f64 = 1_000_000.;
+const SCALE: f64 = 10_000.;
 fn node([x, y]: XY) -> Node {
     [x as i64 * SCALE as i64, y as i64 * SCALE as i64]
 }
@@ -29,7 +29,7 @@ fn signed_area(ring: &[Point]) -> f64 {
     edges(ring)
         .map(|(a, b)| cross(sub(a, origin), sub(b, origin)))
         .sum::<f64>()
-        / 200.
+        / 2_000_000.
 }
 fn contains(ring: &[Point], [x, y]: Point) -> bool {
     edges(ring)
@@ -99,7 +99,7 @@ impl Room {
             .flat_map(|r| edges(r))
             .map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]))
             .sum::<f64>()
-            / 10.
+            / 1000.
     }
 }
 
@@ -144,7 +144,7 @@ pub fn render_sections(w: &Wall, walls: &[Wall]) -> Vec<[f32; 4]> {
         .filter(|&p| p != node(w.a) && p != node(w.b))
         .map(|p| {
             let [x, y] = sub(point(p), w.a.map(f64::from));
-            (x.hypot(y) / 10.) as f32
+            (x.hypot(y) / 1000.) as f32
         })
         .collect::<Vec<_>>();
     stations.sort_by(f32::total_cmp);
@@ -275,7 +275,7 @@ impl Tag {
         if self
             .point
             .iter()
-            .any(|x| !x.is_finite() || x.abs() > 100000.)
+            .any(|x| !x.is_finite() || x.abs() > 10_000_000.)
         {
             return Err("Invalid room point");
         }
@@ -378,23 +378,23 @@ mod tests {
     }
     #[test]
     fn partition_and_crossing() {
-        let mut walls = rect(0, 100);
-        walls.push(Wall::between([50, 0], [50, 100]).unwrap());
-        walls.push(Wall::between([-10, 50], [100, 50]).unwrap());
-        walls.push(Wall::between([10, 0], [20, 0]).unwrap());
+        let mut walls = rect(0, 10000);
+        walls.push(Wall::between([5000, 0], [5000, 10000]).unwrap());
+        walls.push(Wall::between([-1000, 5000], [10000, 5000]).unwrap());
+        walls.push(Wall::between([1000, 0], [2000, 0]).unwrap());
         let rooms = detect(&walls);
         assert_eq!(rooms.len(), 4);
         assert!(rooms.iter().all(|r| r.area == 25. && r.perimeter() == 20.));
     }
     #[test]
     fn nested_and_dangling() {
-        let mut walls = rect(0, 100);
-        walls.extend(rect(25, 75));
-        walls.push(Wall::between([5, 0], [5, 10]).unwrap());
+        let mut walls = rect(0, 10000);
+        walls.extend(rect(2500, 7500));
+        walls.push(Wall::between([500, 0], [500, 1000]).unwrap());
         let rooms = detect(&walls);
         assert_eq!(rooms.len(), 2);
-        let outer = rooms.iter().find(|r| r.includes([10., 10.])).unwrap();
-        assert!(!outer.includes([50., 50.]));
+        let outer = rooms.iter().find(|r| r.includes([1000., 1000.])).unwrap();
+        assert!(!outer.includes([5000., 5000.]));
         assert!(outer.includes(outer.label.0.map(|v| v as f32)));
         assert_eq!((outer.area, outer.perimeter()), (75., 60.));
         walls.pop();
@@ -403,10 +403,10 @@ mod tests {
     }
     #[test]
     fn diagonal_and_gap() {
-        let mut walls = rect(0, 40);
+        let mut walls = rect(0, 4000);
         walls.pop();
         assert!(detect(&walls).is_empty());
-        walls.push(Wall::between([0, 0], [40, 40]).unwrap());
+        walls.push(Wall::between([0, 0], [4000, 4000]).unwrap());
         assert_eq!(detect(&walls)[0].area, 8.);
     }
 }
@@ -500,7 +500,7 @@ mod tag_tests {
     fn boundary_points_are_unresolved_and_invalid_metadata_is_blocked() {
         let p = sample();
         let mut tags = p.levels[0].tags.clone();
-        tags[0].point = [0., 10.];
+        tags[0].point = [0., 1000.];
         let labels = Assignments::new(&detect(&p.levels[0].walls), &tags);
         assert_eq!(labels.unresolved, [0]);
         tags[0].number = tags[1].number.clone();

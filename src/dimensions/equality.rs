@@ -147,7 +147,7 @@ impl Equality {
         for (i, a) in refs.iter().enumerate() {
             let target =
                 [0, 1].map(|k| i64::from(points[fixed][k]) + step[k] * (i as i64 - fixed as i64));
-            if target.iter().any(|v| v.abs() > 100000) {
+            if target.iter().any(|v| v.abs() > 10_000_000) {
                 return Err(CONFLICT);
             }
             let target = target.map(|v| v as i32);
