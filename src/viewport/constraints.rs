@@ -4,6 +4,13 @@ use super::*;
 use crate::locks::{Feature, Lock};
 use crate::model::Level;
 
+fn separated(a: Bounds, b: Bounds) -> bool {
+    a.left() > b.right() + 2.
+        || a.right() + 2. < b.left()
+        || a.top() > b.bottom() + 2.
+        || a.bottom() + 2. < b.top()
+}
+
 pub(super) struct Badge {
     pub lock: Lock,
     pub bounds: Bounds,
@@ -50,6 +57,7 @@ impl Viewport {
         let p = &self.editor.plan;
         let l = &p.project.levels[p.level];
         let area = self.bounds.get();
+        let labels = self.dimension_labels();
         let mut result: Vec<Badge> = vec![];
         for &lock in &p.project.locks {
             if filter.is_some_and(|g| g != lock.grid) {
@@ -94,13 +102,8 @@ impl Viewport {
                         (area.contains(&origin)
                             && b.right() <= area.right()
                             && b.bottom() <= area.bottom()
-                            && result.iter().all(|other| {
-                                let a = other.bounds;
-                                a.left() > b.right() + 2.
-                                    || a.right() + 2. < b.left()
-                                    || a.top() > b.bottom() + 2.
-                                    || a.bottom() + 2. < b.top()
-                            }))
+                            && result.iter().all(|other| separated(other.bounds, b))
+                            && labels.iter().all(|label| separated(*label, b)))
                         .then_some(b)
                     });
             if let Some(bounds) = bounds {
@@ -213,7 +216,14 @@ impl Viewport {
                     && self.dimension_label(*d).is_some_and(|b| b.contains(&at))
             })
     }
-    pub(super) fn dimension_badges(&self) -> Vec<(Dimension, Bounds)> {
+    fn dimension_labels(&self) -> Vec<Bounds> {
+        self.editor.plan.project.levels[self.editor.plan.level]
+            .dimensions
+            .iter()
+            .filter_map(|&d| self.dimension_label(d))
+            .collect()
+    }
+    pub(super) fn dimension_badges(&self, grids: &[Badge]) -> Vec<(Dimension, Bounds)> {
         if self.tool != Tool::Select {
             return vec![];
         }
@@ -221,6 +231,7 @@ impl Viewport {
         let level = &p.project.levels[p.level];
         let area = self.bounds.get();
         let mut badges: Vec<(Dimension, Bounds)> = vec![];
+        let labels = std::cell::OnceCell::new();
         for (i, &d) in level.dimensions.iter().enumerate() {
             let selected = self
                 .selected_id()
@@ -237,8 +248,24 @@ impl Viewport {
                 continue;
             };
             let center = label.center();
-            for side in [1., -1.] {
-                let at = center + point(side * (label.size.width * 0.5 + 15.), 0.);
+            // Prefer the side away from the measured geometry, clear of witness lines.
+            let Some([a, b]) = d.points(&level.walls) else {
+                continue;
+            };
+            let dx = b[0] - a[0];
+            let dy = b[1] - a[1];
+            let side = if d.offset < 0 { -1. } else { 1. };
+            let mut across = point(label.size.width * 0.5 + 15., 0.);
+            let mut above = point(0., -label.size.height * 0.5 - 15.);
+            if dx.abs() >= dy.abs() {
+                above *= side * dx.signum() as f32;
+            } else {
+                across *= -side * dy.signum() as f32;
+                std::mem::swap(&mut above, &mut across);
+            }
+            let labels = labels.get_or_init(|| self.dimension_labels());
+            for delta in [above, -above, across, -across] {
+                let at = center + delta;
                 let bounds = Bounds {
                     origin: at - point(11., 11.),
                     size: size(22., 22.),
@@ -246,7 +273,9 @@ impl Viewport {
                 if area.contains(&bounds.origin)
                     && bounds.bottom() <= area.bottom()
                     && bounds.right() <= area.right()
-                    && badges.iter().all(|(_, b)| b.center().distance(at) > 26.)
+                    && labels.iter().all(|&b| separated(bounds, b))
+                    && grids.iter().all(|g| separated(bounds, g.bounds))
+                    && badges.iter().all(|(_, b)| separated(bounds, *b))
                 {
                     badges.push((d, bounds));
                     break;

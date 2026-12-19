@@ -951,8 +951,9 @@ impl Viewport {
                 }
             }
             Tool::Select => {
+                let grids = self.lock_badges();
                 if let Some((d, _)) = self
-                    .dimension_badges()
+                    .dimension_badges(&grids)
                     .into_iter()
                     .find(|(_, b)| b.contains(&at))
                 {
@@ -966,7 +967,7 @@ impl Viewport {
                     );
                     return;
                 }
-                if let Some(b) = self.lock_badges().iter().find(|b| b.bounds.contains(&at)) {
+                if let Some(b) = grids.iter().find(|b| b.bounds.contains(&at)) {
                     self.select_instance(self.editor.plan.level, b.lock.target);
                     return;
                 }
@@ -1904,8 +1905,8 @@ impl Viewport {
             None
         };
         let column_preview = cursor.and_then(|at| self.candidate_column(self.snap(at)));
-        let dimension_badges = self.dimension_badges();
         let badges = self.lock_badges();
+        let dimension_badges = self.dimension_badges(&badges);
         let hovered_lock = cursor
             .and_then(|at| badges.iter().find(|b| b.bounds.contains(&at)))
             .map(|b| b.lock);

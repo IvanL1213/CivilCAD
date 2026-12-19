@@ -2102,7 +2102,7 @@ fn dimension_lock_reopens_rejects_resize_and_unlocks_on_plan() {
     key(&mut rt, Key::Escape);
     press(&mut rt, "reveal-locks");
     let (x, y) = rt.find("drawing").unwrap();
-    let badges = rt.state.dimension_badges();
+    let badges = rt.state.dimension_badges(&rt.state.lock_badges());
     assert_eq!(badges.len(), 1);
     let at = point(x, y) - rt.state.bounds.get().center() + badges[0].1.center();
     tap(&mut rt, at.x, at.y);
@@ -2396,7 +2396,11 @@ fn equality_create_from_inner_span_reanchor_resize_release_and_undo() {
     let l = &rt.state.editor.plan.project.levels[0];
     assert_eq!(l.equalities[0].spans, [6, 7, 8, 9]);
     assert!(rt.find("dimension-lock").is_none());
-    assert!(rt.state.dimension_badges().is_empty());
+    assert!(
+        rt.state
+            .dimension_badges(&rt.state.lock_badges())
+            .is_empty()
+    );
     press(&mut rt, "set-spacing");
     assert!(rt.find("spacing-side").is_none());
     pick(&mut rt, "eq-anchor", 2);
@@ -2930,4 +2934,31 @@ fn midpoint_chain_sorts_infill_with_its_host_and_drives_eq() {
             .all(|d| d.length(&floor.walls) == Some(4.5))
     );
     assert!(rt.state.editor.plan.project.valid());
+}
+
+#[test]
+fn close_spans_keep_neighbouring_values_clickable_beside_active_lock() {
+    let mut rt = workspace("examples/spacing.json");
+    rt.state.camera.scale = 18.;
+    rt.state
+        .editor
+        .edit(|p| p.project.levels[0].dimensions[1].locked_squared = None);
+    press(&mut rt, "tab-Annotate");
+    let (x, y) = rt.find("drawing").unwrap();
+    let center = rt.state.bounds.get().center();
+    let other = center + point(36., -72.);
+    let d = rt.state.dimension_at(other).unwrap();
+    let badges = rt.state.dimension_badges(&rt.state.lock_badges());
+    assert_eq!(badges.len(), 1);
+    let hit = other - point(21., 0.);
+    assert_eq!(rt.state.dimension_at(hit).unwrap().id, d.id);
+    assert!(!badges[0].1.contains(&hit));
+    tap(&mut rt, x + 15., y - 72.);
+    assert!(matches!(rt.state.tool,Tool::Spacing{dim,..} if dim.id==d.id));
+    assert!(
+        rt.state.editor.plan.project.levels[0]
+            .dimensions
+            .iter()
+            .all(|d| d.locked_squared.is_none())
+    );
 }
