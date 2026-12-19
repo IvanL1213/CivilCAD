@@ -1,4 +1,4 @@
-use crate::dimensions::Dimension;
+use crate::dimensions::{Dimension, SnapTarget};
 use crate::drawing::*;
 use crate::elevation::{Direction, Elevation, Section};
 use crate::grids::Grid;
@@ -155,8 +155,7 @@ pub struct Viewport {
     distance_input: String,
     cache: std::cell::RefCell<crate::rooms::Cache>,
     pub room: Option<usize>,
-    start: Option<XY>,
-    measure_midpoint: Option<u64>,
+    start: Option<SnapTarget>,
     pending: Option<Dimension>,
     chain: crate::dimensions::Chain,
     path: PathBuf,
@@ -201,7 +200,6 @@ impl Viewport {
             message,
             closing: false,
             start: None,
-            measure_midpoint: None,
             pending: None,
             chain: Default::default(),
             tool: Tool::Select,
@@ -272,7 +270,6 @@ impl Viewport {
     }
     pub fn edit_dimension(&mut self, id: u64, action: &str) {
         self.chain = Default::default();
-        self.measure_midpoint = None;
         self.pending = None;
         self.start = None;
         if action == "Move" {
@@ -715,7 +712,6 @@ impl Viewport {
         self.room = None;
         self.pad_targets.clear();
         self.chain = Default::default();
-        self.measure_midpoint = None;
         self.pending = None;
         self.start = None;
     }
@@ -746,9 +742,9 @@ impl Viewport {
     }
     fn snap_target(&self, at: Point) -> SnapTarget {
         let anchor = match self.tool {
-            Tool::Wall => self.start,
+            Tool::Wall => self.start.map(|s| s.point),
             Tool::Chain { .. } => self.chain.anchor(),
-            Tool::Measure if self.pending.is_none() => self.start,
+            Tool::Measure if self.pending.is_none() => self.start.map(|s| s.point),
             Tool::Resize => self.editor.plan.selected.map(|i| self.editor.walls()[i].a),
             _ => None,
         };
@@ -758,7 +754,7 @@ impl Viewport {
         let floors = std::iter::once(floor).chain(reference);
         let use_midpoints = matches!(
             self.tool,
-            Tool::Wall | Tool::Resize | Tool::Move | Tool::Copy
+            Tool::Wall | Tool::Resize | Tool::Move | Tool::Copy | Tool::Chain { placing: false }
         ) || (self.tool == Tool::Measure && self.pending.is_none());
         let midpoints = floors
             .clone()
@@ -791,11 +787,12 @@ impl Viewport {
     fn preview(&self, end: XY) -> Option<Wall> {
         let selected = || self.editor.walls().get(self.editor.plan.selected?);
         match self.tool {
-            Tool::Wall => self
-                .editor
-                .plan
-                .project
-                .new_wall(self.start?, end, self.drawing_type),
+            Tool::Wall => {
+                self.editor
+                    .plan
+                    .project
+                    .new_wall(self.start?.point, end, self.drawing_type)
+            }
             Tool::Move | Tool::Copy => selected()?.relocated(end),
             Tool::Resize => selected()?.resized(end),
             _ => None,
@@ -911,7 +908,7 @@ impl Viewport {
             Tool::Section(side) => {
                 self.open_section(Section::at(side, end));
             }
-            Tool::Chain { placing: false } => self.chain.push(end),
+            Tool::Chain { placing: false } => self.chain.push(target),
             Tool::Chain { placing: true } => {
                 let segments = self.chain.segments(self.editor.walls(), None, Some(end));
                 self.editor.edit(|p| {
@@ -934,14 +931,9 @@ impl Viewport {
                     });
                     self.start = None;
                 } else if let Some(a) = self.start {
-                    self.pending = Dimension::measured(
-                        self.editor.walls(),
-                        [a, end],
-                        [self.measure_midpoint, target.midpoint],
-                    );
+                    self.pending = Dimension::measured(self.editor.walls(), [a, target]);
                 } else {
-                    self.measure_midpoint = target.midpoint;
-                    self.start = Some(end);
+                    self.start = Some(target);
                 }
             }
             Tool::Rooms => {
@@ -1017,7 +1009,7 @@ impl Viewport {
                 }
             }
 
-            Tool::Wall if self.start.is_none() => self.start = Some(end),
+            Tool::Wall if self.start.is_none() => self.start = Some(target),
             tool => {
                 if let Some(w) = self.preview(end) {
                     self.editor.edit(|p| {
@@ -1031,7 +1023,7 @@ impl Viewport {
                         }
                     });
                     if tool == Tool::Wall {
-                        self.start = self.chain_walls.then_some(w.b)
+                        self.start = self.chain_walls.then_some(target)
                     } else {
                         self.tool = Tool::Select
                     }
@@ -1529,7 +1521,6 @@ impl Viewport {
                 }
                 self.start = None;
                 self.chain = Default::default();
-                self.measure_midpoint = None;
                 self.pending = None;
                 let reframe = self.editor.history(key == "y");
                 self.named_view = self
@@ -1824,9 +1815,9 @@ impl Viewport {
             dimensions.push(Dimension::wall(&walls[i]));
         }
         let chain_hint = if let Tool::Chain { placing } = self.tool {
-            let point = cursor.map(|c| self.snap(c));
+            let point = cursor.map(|c| self.snap_target(c));
             let (candidate, placement) = if placing {
-                (None, point)
+                (None, point.map(|p| p.point))
             } else {
                 (point, None)
             };
@@ -1837,7 +1828,7 @@ impl Viewport {
                 "Pick first point"
             } else if self.chain.len() == 1 {
                 "Pick second point to set direction"
-            } else if point.is_some_and(|p| !self.chain.accepts(p)) {
+            } else if point.is_some_and(|p| !self.chain.accepts(p.point)) {
                 "Pick a different point on the line · Enter to place"
             } else {
                 "Add point · Backspace to remove last · Enter to place"
@@ -1851,11 +1842,7 @@ impl Viewport {
                 .map(|d| cursor.map_or(d, |c| d.placed(&walls, self.snap(c))))
                 .or_else(|| {
                     let target = self.snap_target(cursor?);
-                    Dimension::measured(
-                        &walls,
-                        [self.start?, target.point],
-                        [self.measure_midpoint, target.midpoint],
-                    )
+                    Dimension::measured(&walls, [self.start?, target])
                 })
         } else {
             None
@@ -2043,7 +2030,7 @@ impl Viewport {
             } else if self.start.is_some() {
                 "Pick a different second point".into()
             } else {
-                "Pick first point   ·   Snap to wall ends or grid".into()
+                "Pick first point   ·   Snap to wall ends, midpoints or grid".into()
             }
         } else if let Some(rooms) = rooms.as_ref().filter(|_| show_labels) {
             if rooms.is_empty() {
@@ -2501,27 +2488,6 @@ fn paint_grid(window: &mut Drawing, bounds: Bounds, camera: Camera, step_mm: i32
     }
     if origin.y >= bounds.top() && origin.y < bounds.bottom() {
         window.rect(horizontal(origin.y), rgb(0x606060));
-    }
-}
-
-/// Grid units are millimetres. Endpoint attraction stays within eight screen pixels.
-#[derive(Clone, Copy)]
-struct SnapTarget {
-    point: XY,
-    midpoint: Option<u64>,
-}
-impl SnapTarget {
-    fn new(point: XY) -> Self {
-        Self {
-            point,
-            midpoint: None,
-        }
-    }
-    fn midpoint(wall: &Wall) -> Option<Self> {
-        Some(Self {
-            point: wall.midpoint()?,
-            midpoint: Some(wall.id),
-        })
     }
 }
 

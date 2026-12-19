@@ -2360,7 +2360,7 @@ fn equal_gaps_checks_distant_conflicts_before_offering_preview() {
     let mut p = rt.state.editor.plan.project.clone();
     let mut chain = crate::dimensions::Chain::default();
     for w in &p.levels[0].walls {
-        chain.push(w.b);
+        chain.push(SnapTarget::new(w.b));
     }
     for d in chain.segments(&p.levels[0].walls, None, None) {
         p.add_dimension(0, d);
@@ -2777,7 +2777,7 @@ fn measure_picks_diagonal_midpoints_but_never_rounds_a_half_millimetre() {
             .is_some()
     );
     tap(&mut rt, x + 5., y);
-    assert_eq!(rt.state.start, Some([0, 0]));
+    assert_eq!(rt.state.start.map(|s| s.point), Some([0, 0]));
     tap(&mut rt, x, y - 96.);
     assert!(
         rt.state
@@ -2795,15 +2795,15 @@ fn wall_chain_and_restart_preserve_completed_segments_and_history() {
     let (x, y) = rt.find("drawing").unwrap();
     tap(&mut rt, x, y);
     tap(&mut rt, x + 128., y);
-    assert_eq!(rt.state.start, Some([4000, 0]));
+    assert_eq!(rt.state.start.map(|s| s.point), Some([4000, 0]));
     press(&mut rt, "wall-restart");
-    assert_eq!(rt.state.start, None);
+    assert_eq!(rt.state.start.map(|s| s.point), None);
     assert_eq!(rt.state.editor.walls().len(), 1);
     tap(&mut rt, x, y - 96.);
     press(&mut rt, "wall-chain");
-    assert_eq!(rt.state.start, Some([0, 3000]));
+    assert_eq!(rt.state.start.map(|s| s.point), Some([0, 3000]));
     tap(&mut rt, x + 128., y - 96.);
-    assert_eq!(rt.state.start, None);
+    assert_eq!(rt.state.start.map(|s| s.point), None);
     assert!(rt.state.tool == Tool::Wall);
     tap(&mut rt, x, y + 96.);
     assert_eq!(rt.state.editor.walls().len(), 2);
@@ -2879,4 +2879,55 @@ fn export_half_wall_value_edits_total_length_from_start() {
         std::fs::copy(path, std::path::Path::new(&target).join("midpoints.pdf")).unwrap();
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn midpoint_chain_sorts_infill_with_its_host_and_drives_eq() {
+    let mut rt = workspace("examples/chain.json");
+    press(&mut rt, "tab-Annotate");
+    press(&mut rt, "cmd-chain");
+    let (x, y) = rt.find("drawing").unwrap();
+    for dx in [-256., 256., 96., 0., -160.] {
+        tap(&mut rt, x + dx + 2., y + 3.);
+    }
+    key(&mut rt, Key::Backspace);
+    tap(&mut rt, x - 160., y);
+    press(&mut rt, "place-chain");
+    tap(&mut rt, x, y - 48.);
+    key(&mut rt, Key::Escape);
+    let floor = &rt.state.editor.plan.project.levels[0];
+    assert_eq!(floor.dimensions.len(), 4);
+    for (i, d) in floor.dimensions.iter().enumerate() {
+        let id = i as u64 + 1;
+        assert_eq!(
+            d.anchors,
+            [id, id + 1].map(|wall| crate::dimensions::Anchor::Midpoint { wall })
+        );
+        assert_eq!(d.offset, 1500);
+    }
+    pick(&mut rt, "annotation-picker", 1);
+    press(&mut rt, "set-spacing");
+    press(&mut rt, "equal-gaps");
+    press(&mut rt, "keep-equal");
+    let floor = &rt.state.editor.plan.project.levels[0];
+    assert_eq!(floor.equalities.len(), 1);
+    assert!(
+        floor
+            .dimensions
+            .iter()
+            .all(|d| d.length(&floor.walls) == Some(4.))
+    );
+    assert!(rt.find("detach-midpoint").is_none());
+    rt.state.editor.edit(|p| {
+        let w = &mut p.project.levels[0].walls[4];
+        *w = w.relocated([10000, -3000]).unwrap();
+    });
+    let floor = &rt.state.editor.plan.project.levels[0];
+    assert!(
+        floor
+            .dimensions
+            .iter()
+            .all(|d| d.length(&floor.walls) == Some(4.5))
+    );
+    assert!(rt.state.editor.plan.project.valid());
 }
