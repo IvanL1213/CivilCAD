@@ -212,7 +212,7 @@ pub(super) fn status_controls(v: &Viewport) -> El {
                 "snaps",
                 "Snaps",
                 v.snaps,
-                "Attract to elements and reference grids",
+                "Attract to endpoints, wall midpoints, supports and grids",
                 |s| s.snaps = !s.snaps,
             ));
         let steps = [1, 5, 10, 25, 50, 100, 250, 500, 1000];

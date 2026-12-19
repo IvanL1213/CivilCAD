@@ -727,6 +727,9 @@ impl Viewport {
         Some(next.at(self.snap(at)))
     }
     fn snap(&self, at: Point) -> XY {
+        self.snap_target(at).point
+    }
+    fn snap_target(&self, at: Point) -> SnapTarget {
         let anchor = match self.tool {
             Tool::Wall => self.start,
             Tool::Chain { .. } => self.chain.anchor(),
@@ -737,14 +740,26 @@ impl Viewport {
         let p = &self.editor.plan;
         let floor = &p.project.levels[p.level];
         let reference = self.reference_level().map(|i| &p.project.levels[i]);
-        let targets = std::iter::once(floor).chain(reference).flat_map(|floor| {
-            floor
-                .walls
-                .iter()
-                .flat_map(|w| [w.a, w.b])
-                .chain(floor.columns.iter().map(|c| c.center))
-                .chain(floor.footings.iter().map(|f| f.center))
-        });
+        let floors = std::iter::once(floor).chain(reference);
+        let use_midpoints = matches!(
+            self.tool,
+            Tool::Wall | Tool::Resize | Tool::Move | Tool::Copy
+        ) || (self.tool == Tool::Measure && self.pending.is_none());
+        let midpoints = floors
+            .clone()
+            .flat_map(|f| &f.walls)
+            .filter_map(SnapTarget::midpoint);
+        let targets = floors
+            .flat_map(|floor| {
+                floor
+                    .walls
+                    .iter()
+                    .flat_map(|w| [w.a, w.b])
+                    .chain(floor.columns.iter().map(|c| c.center))
+                    .chain(floor.footings.iter().map(|f| f.center))
+            })
+            .map(SnapTarget::new)
+            .chain(midpoints.take(if use_midpoints { usize::MAX } else { 0 }));
         snap_point(
             self.world(at),
             self.camera.scale,
@@ -1532,14 +1547,6 @@ impl Viewport {
         let bounds = self.bounds.get();
         let cursor = self.cursor;
         let cursor = cursor.filter(|cursor| bounds.contains(cursor));
-        let coordinates = cursor.map_or_else(
-            || "X        —   Y        —".to_owned(),
-            |cursor| {
-                let position = (cursor - camera.origin(bounds)) * (1.0 / camera.scale);
-                format!("X {:>8.3}   Y {:>8.3}", position.x, -position.y)
-            },
-        );
-
         let elevation = self.elevation();
         let building =
             (self.tool == Tool::Preview && elevation.is_none()).then(|| self.projection());
@@ -1731,8 +1738,9 @@ impl Viewport {
                 )
             })
             .map(|c| {
-                preview.as_ref().map_or_else(
-                    || self.snap(c),
+                let target = self.snap_target(c);
+                let point = preview.as_ref().map_or_else(
+                    || target.point,
                     |w| {
                         if matches!(self.tool, Tool::Move | Tool::Copy) {
                             w.a
@@ -1740,8 +1748,24 @@ impl Viewport {
                             w.b
                         }
                     },
-                )
+                );
+                if target.point == point {
+                    target
+                } else {
+                    SnapTarget::new(point)
+                }
             });
+        // During placement report the actual point that a click would commit.
+        let coordinates = cursor.map_or_else(
+            || "X        —   Y        —".to_owned(),
+            |cursor| {
+                let [x, y] = marker.map_or_else(
+                    || self.world(cursor).map(f64::from),
+                    |target| target.point.map(f64::from),
+                );
+                format!("X {:>8.3}   Y {:>8.3}", x / 1000., y / 1000.)
+            },
+        );
         let show_labels = self.viewing_rooms();
         let rooms = (show_labels || self.editor.plan.project.levels[level].slab.is_some())
             .then(|| self.cache.borrow_mut().get(&walls));
@@ -1941,7 +1965,7 @@ impl Viewport {
         } else if let Some(side) = guide {
             let label = marker.map_or_else(
                 || format!("From {}", side.name()),
-                |p| Section::at(side, p).label(),
+                |p| Section::at(side, p.point).label(),
             );
             format!("{label}   ·   Click to cut section   ·   Esc to cancel")
         } else if let Some(cut) = self.cut {
@@ -2334,7 +2358,7 @@ impl Viewport {
                     );
                 }
             }
-            if let Some(p) = marker {
+            if let Some(SnapTarget { point: p, midpoint }) = marker {
                 if let Some(side) = guide {
                     let at = screen(p);
                     let line = if side.horizontal() {
@@ -2350,13 +2374,24 @@ impl Viewport {
                     };
                     window.rect(line, rgb(0xffffff));
                 }
-                window.rect(
-                    Bounds {
-                        origin: screen(p) - point(4., 4.),
-                        size: size(8., 8.),
-                    },
-                    rgb(0xffffff),
-                );
+                if midpoint {
+                    let at = screen(p);
+                    let triangle = rune::shape::Path::new().polygon([
+                        [at.x, at.y - 8.],
+                        [at.x + 8., at.y + 6.],
+                        [at.x - 8., at.y + 6.],
+                    ]);
+                    window.path(triangle.clone(), None, rgb(0x090909));
+                    window.path(triangle, Some(2.), rgb(0xffffff));
+                } else {
+                    window.rect(
+                        Bounds {
+                            origin: screen(p) - point(4., 4.),
+                            size: size(8., 8.),
+                        },
+                        rgb(0xffffff),
+                    );
+                }
             }
             self.paint_locks(window, &badges);
             for (d, b) in dimension_badges {
@@ -2422,14 +2457,36 @@ fn paint_grid(window: &mut Drawing, bounds: Bounds, camera: Camera, step_mm: i32
 }
 
 /// Grid units are millimetres. Endpoint attraction stays within eight screen pixels.
+#[derive(Clone, Copy)]
+struct SnapTarget {
+    point: XY,
+    midpoint: bool,
+}
+impl SnapTarget {
+    fn new(point: XY) -> Self {
+        Self {
+            point,
+            midpoint: false,
+        }
+    }
+    fn midpoint(wall: &Wall) -> Option<Self> {
+        // Never present a rounded half-millimetre as the exact centre.
+        let sum = [0, 1].map(|i| wall.a[i] + wall.b[i]);
+        sum.iter().all(|v| v % 2 == 0).then(|| Self {
+            point: sum.map(|v| v / 2),
+            midpoint: true,
+        })
+    }
+}
+
 fn snap_point(
     p: [f32; 2],
     scale: f32,
-    targets: impl IntoIterator<Item = XY>,
+    targets: impl IntoIterator<Item = SnapTarget>,
     axes: &[Grid],
     anchor: Option<XY>,
     step_mm: i32,
-) -> XY {
+) -> SnapTarget {
     let constrain = |q| anchor.map_or(q, |a| Wall::orthogonal(a, q));
     let grid = constrain(p.map(|v| {
         ((v / step_mm as f32).round() as i32)
@@ -2439,8 +2496,12 @@ fn snap_point(
     let distance = |q: XY| (p[0] - q[0] as f32).hypot(p[1] - q[1] as f32);
     targets
         .into_iter()
-        .filter(|&q| Some(q) != anchor && constrain(q) == q && distance(q) * scale <= 8000.)
-        .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
+        .filter(|&q| {
+            Some(q.point) != anchor
+                && constrain(q.point) == q.point
+                && distance(q.point) * scale <= 8000.
+        })
+        .min_by(|&a, &b| distance(a.point).total_cmp(&distance(b.point)))
         .unwrap_or_else(|| {
             let mut result = grid;
             for k in 0..2 {
@@ -2456,7 +2517,7 @@ fn snap_point(
                     result[k] = near.coordinate;
                 }
             }
-            result
+            SnapTarget::new(result)
         })
 }
 
@@ -2464,33 +2525,51 @@ fn snap_point(
 fn endpoint_attraction_respects_pixel_tolerance_and_axis_lock() {
     let w = [Wall::between([0, 0], [3000, 4000]).unwrap()];
     assert_eq!(
-        snap_point([3100., 3900.], 32., [w[0].a, w[0].b], &[], None, 100),
+        snap_point(
+            [3100., 3900.],
+            32.,
+            [w[0].a, w[0].b].map(SnapTarget::new),
+            &[],
+            None,
+            100
+        )
+        .point,
         [3000, 4000]
     );
     assert_eq!(
-        snap_point([3100., 3900.], 128., [w[0].a, w[0].b], &[], None, 100),
+        snap_point(
+            [3100., 3900.],
+            128.,
+            [w[0].a, w[0].b].map(SnapTarget::new),
+            &[],
+            None,
+            100
+        )
+        .point,
         [3100, 3900]
     );
     assert_eq!(
         snap_point(
             [3100., 3900.],
             32.,
-            [w[0].a, w[0].b],
+            [w[0].a, w[0].b].map(SnapTarget::new),
             &[],
             Some([0, 0]),
             100
-        ),
+        )
+        .point,
         [0, 3900]
     );
     assert_eq!(
         snap_point(
             [3100., 3900.],
             32.,
-            [w[0].a, w[0].b],
+            [w[0].a, w[0].b].map(SnapTarget::new),
             &[],
             Some([3000, 0]),
             100
-        ),
+        )
+        .point,
         [3000, 4000]
     );
 }
@@ -2510,15 +2589,26 @@ fn grid_attraction_respects_zoom_endpoint_priority_and_ortho() {
         },
     ];
     let p = [2100., 3900.];
-    assert_eq!(snap_point(p, 32., [], &axes, None, 100), [2000, 4000]);
-    assert_eq!(snap_point(p, 128., [], &axes, None, 100), [2100, 3900]);
+    assert_eq!(snap_point(p, 32., [], &axes, None, 100).point, [2000, 4000]);
     assert_eq!(
-        snap_point(p, 32., [], &axes, Some([2200, 0]), 100),
+        snap_point(p, 128., [], &axes, None, 100).point,
+        [2100, 3900]
+    );
+    assert_eq!(
+        snap_point(p, 32., [], &axes, Some([2200, 0]), 100).point,
         [2200, 4000]
     );
     let w = [Wall::between([2200, 3900], [5000, 3900]).unwrap()];
     assert_eq!(
-        snap_point(p, 32., [w[0].a, w[0].b], &axes, None, 100),
+        snap_point(
+            p,
+            32.,
+            [w[0].a, w[0].b].map(SnapTarget::new),
+            &axes,
+            None,
+            100
+        )
+        .point,
         [2200, 3900]
     );
 }
