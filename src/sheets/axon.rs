@@ -1,6 +1,6 @@
 //! A3 vector views consume the same ordered, clipped surfaces as 3D picking.
 //! Selection outlines, temporary controls and handles never reach the page.
-use super::{document, sheet_frame, text};
+use super::{frame, text};
 use crate::{
     axon::{Projection, View, VisualStyle},
     model::Project,
@@ -10,6 +10,7 @@ use glam::Vec2;
 use std::fmt::Write;
 
 pub struct Sheet<'a> {
+    pub metadata: &'a crate::metadata::Metadata,
     pub title: &'a str,
     pub projection: &'a Projection,
     pub view: View,
@@ -19,14 +20,14 @@ pub struct Sheet<'a> {
 }
 impl Sheet<'_> {
     fn page(&self, index: usize, count: usize, number: usize) -> String {
-        let mut out = sheet_frame();
+        let mut out = frame::start();
         let bounds = self.projection.bounds_matching(|_| true);
         if let Some((lo, hi)) = self.window.or(bounds) {
             let size = (hi - lo).max(Vec2::splat(0.0001));
-            let scale = (376. / size.x).min(224. / size.y);
+            let scale = (324. / size.x).min(257. / size.y);
             let center = (lo + hi) * 0.5;
             let map = |p: Vec2| {
-                (Vec2::new(210., 164.) + (p - center) * Vec2::new(scale, -scale)).to_array()
+                (Vec2::new(182., 148.5) + (p - center) * Vec2::new(scale, -scale)).to_array()
             };
             let [x, y] = map(Vec2::new(lo.x, hi.y));
             let w = size.x * scale;
@@ -74,54 +75,17 @@ impl Sheet<'_> {
             }
             out.push_str("Q\n");
         }
-        let ink = "0.08 0.08 0.08";
         let muted = "0.3 0.3 0.3";
         if bounds.is_none() {
             text(
                 &mut out,
-                186.,
-                164.,
+                163.,
+                148.5,
                 4.,
                 false,
                 muted,
                 "No visible geometry",
             );
-        }
-        out.push_str("0.15 G 0.2 w 246 10 m 246 41 l S 334 10 m 334 41 l S\n");
-        text(
-            &mut out,
-            18.,
-            32.,
-            3.,
-            true,
-            muted,
-            "CIVILCAD    /    3D VIEW",
-        );
-        if self.title.is_ascii() {
-            text(&mut out, 18., 17., 5.6, true, ink, self.title);
-        } else {
-            // Preserve the complete name for searching and copying. Base PDF
-            // Helvetica supports only the WinAnsi subset for display.
-            out.push_str("/Span << /ActualText <FEFF");
-            for code in self.title.encode_utf16() {
-                write!(out, "{code:04X}").unwrap();
-            }
-            write!(out, "> >> BDC\n{ink} rg BT /B 5.6 Tf 18 17 Td <").unwrap();
-            for ch in self.title.chars() {
-                let byte = match ch {
-                    ' '..='~' | '\u{a0}'..='ÿ' => ch as u8,
-                    '–' => 150,
-                    '—' => 151,
-                    '’' => 146,
-                    '‘' => 145,
-                    '“' => 147,
-                    '”' => 148,
-                    '…' => 133,
-                    _ => b'?',
-                };
-                write!(out, "{byte:02X}").unwrap();
-            }
-            out.push_str("> Tj ET\nEMC\n");
         }
         let style = VisualStyle::CHOICES
             .iter()
@@ -133,57 +97,29 @@ impl Sheet<'_> {
         } else {
             "All levels".to_owned()
         };
-        let crop = if self.view.section.is_some() {
-            "   /   Section box"
-        } else {
-            ""
-        };
-        text(
-            &mut out,
-            254.,
-            32.,
-            3.,
-            true,
-            muted,
-            &format!("{style}   /   {scope}{crop}"),
-        );
         let extent = if self.window.is_some() {
             "Visible window"
         } else {
             "Fit to page"
         };
-        text(
-            &mut out,
-            254.,
-            17.,
-            3.3,
-            false,
-            ink,
-            &format!("{extent}   /   A3   /   Not to scale"),
-        );
-        text(
-            &mut out,
-            342.,
-            32.,
-            3.,
-            true,
-            muted,
-            &format!("SHEET {} OF {}", index + 1, count),
-        );
-        text(
-            &mut out,
-            342.,
-            17.,
-            7.,
-            true,
-            ink,
-            &format!("A-{number:03}"),
-        );
-        out.push_str("Q\n");
-        out
+        let mut notes = vec![scope.as_str(), extent];
+        if self.view.section.is_some() {
+            notes.push("Section box");
+        }
+        frame::Block {
+            kind: "3D VIEW",
+            title: self.title,
+            detail: style,
+            scale: None,
+            key: &[],
+            notes: &notes,
+        }
+        .finish(out, self.metadata, index, count, number)
     }
     pub fn pdf(&self) -> Vec<u8> {
-        document(1, |_| self.page(0, 1, 701))
+        super::navigable(Some(self.metadata), 1, &[], |_| {
+            (self.page(0, 1, 701), vec![])
+        })
     }
 }
 
@@ -193,7 +129,7 @@ pub fn saved(project: &Project, views: &[&SavedView]) -> Vec<u8> {
         .enumerate()
         .map(|(i, v)| format!("A-{}   3D · {}", 701 + i, v.name))
         .collect::<Vec<_>>();
-    super::titled_document(&titles, |i| {
+    super::titled_document(&project.metadata, &titles, |i| {
         saved_page(project, views[i], i, views.len(), 701 + i)
     })
 }
@@ -211,6 +147,7 @@ pub(super) fn saved_page(
     };
     let geometry = Projection::new(project, view, |id| !saved.hidden.contains(&id));
     Sheet {
+        metadata: &project.metadata,
         title: &saved.name,
         view,
         projection: &geometry,

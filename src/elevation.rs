@@ -26,7 +26,7 @@ impl Direction {
             Self::West => "West",
         }
     }
-    fn project(self, [x, y]: [f32; 2]) -> [f32; 2] {
+    pub(crate) fn project(self, [x, y]: [f32; 2]) -> [f32; 2] {
         match self {
             Self::South => [x, -y],
             Self::North => [-x, y],
@@ -59,6 +59,15 @@ impl Panel {
     // A stair can hide several strips of the same window. Draw only original
     // jambs and mullions that fall inside this visible fragment.
     pub fn frame_lines(&self) -> Vec<[[f32; 2]; 2]> {
+        if matches!(self.material, Material::Door | Material::Window) {
+            self.visible_edges()
+        } else {
+            vec![]
+        }
+    }
+
+    // Ignore seams introduced when nearer faces split this face into strips.
+    pub fn visible_edges(&self) -> Vec<[[f32; 2]; 2]> {
         let mut lines = vec![];
         if let Some([left, right, bottom, top]) = self.frame {
             for x in [left, right, (left + right) * 0.5] {
@@ -534,8 +543,7 @@ fn visible(faces: &[Face]) -> Vec<Panel> {
             } else {
                 let src = faces[idx].rect;
                 result.push(Panel {
-                    frame: matches!(src.material, Material::Door | Material::Window)
-                        .then_some([src.left, src.right, src.bottom, src.top]),
+                    frame: Some([src.left, src.right, src.bottom, src.top]),
                     left,
                     right,
                     bottom,

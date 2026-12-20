@@ -8,6 +8,14 @@ pub(super) struct Marker {
 }
 
 impl Marker {
+    // The name and signed height share one destination.
+    pub fn datum(target: Page, x: f64, y: f64) -> Self {
+        Self {
+            target,
+            rect: [x - 1., y - 4.8, x + 35., y + 4.8],
+        }
+    }
+
     pub fn label(target: Page, x: f64, y: f64, size: f64, label: &str) -> Self {
         // Widths of Helvetica Bold section/level characters, in ems. Add
         // padding around the baseline for both mouse and touch selection.

@@ -1610,7 +1610,7 @@ fn export_current_box_and_visible_window_use_live_geometry_without_overlays() {
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
     let fit = read("angled-box.view-3d.pdf");
     assert!(fit.contains("/XR gs") && fit.contains("X-ray") && fit.contains("Section box"));
-    assert!(!fit.contains(" re W n"));
+    assert_eq!(fit.matches(" re W n").count(), 1); // Drawing frame only.
     press(&mut rt, "box-handles");
     key(&mut rt, Key::Command('a'));
     rt.state.camera.scale *= 3.;
@@ -1621,7 +1621,7 @@ fn export_current_box_and_visible_window_use_live_geometry_without_overlays() {
     pick(&mut rt, "sheet-picker", 5);
     press(&mut rt, "cmd-window-3d");
     let window = read("angled-box.window-3d.pdf");
-    assert!(window.contains("Visible window") && window.contains(" re W n"));
+    assert!(window.contains("Visible window") && window.matches(" re W n").count() == 2);
     assert_ne!(fit, window);
     assert_eq!(rt.state.selected_ids().len(), 2);
     if let Some(target) = std::env::var_os("CIVILCAD_PDF_TEST_DIR") {
@@ -3435,4 +3435,29 @@ fn dxf_import_traces_saves_and_reexports_without_touching_source() {
     rt.state.command("z");
     assert_eq!(rt.state.editor.plan.project, model);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn export_title_block_edits_are_atomic_and_undoable() {
+    let mut rt = workspace("examples/views.json");
+    press(&mut rt, "tab-Export");
+    press(&mut rt, "title-block");
+    press(&mut rt, "metadata-1");
+    key(&mut rt, Key::Text("Westmere".into()));
+    press(&mut rt, "add-revision");
+    press(&mut rt, "apply-form");
+    assert!(rt.state.message.contains("unique code"));
+    assert!(rt.state.editor.plan.project.metadata.is_empty());
+    press(&mut rt, "rev-0-0");
+    key(&mut rt, Key::Text("P01".into()));
+    press(&mut rt, "apply-form");
+    let m = &rt.state.editor.plan.project.metadata;
+    assert_eq!(m.client, "Westmere");
+    assert_eq!(m.revisions[0].code, "P01");
+    press(&mut rt, "title-block");
+    press(&mut rt, "remove-rev-0");
+    key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.editor.plan.project.metadata.revisions.len(), 1);
+    press(&mut rt, "cmd-z");
+    assert!(rt.state.editor.plan.project.metadata.is_empty());
 }

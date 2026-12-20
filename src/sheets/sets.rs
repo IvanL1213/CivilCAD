@@ -118,7 +118,9 @@ pub fn pdf(project: &Project, set: &SheetSet) -> Vec<u8> {
         .map(|page| page.label(project))
         .collect::<Vec<_>>();
     let render = renderer(project, set);
-    super::navigable(set.pages.len(), &titles, |i| render(i, None))
+    super::navigable(Some(&project.metadata), set.pages.len(), &titles, |i| {
+        render(i, None)
+    })
 }
 fn renderer<'a>(
     project: &'a Project,
@@ -150,7 +152,7 @@ fn renderer<'a>(
             }
             Page::Elevation(_) | Page::Section(_) => {
                 let (view, cut) = vertical[i].as_ref().unwrap();
-                super::vertical_page(view, *cut, scale, i, count, number, &mut markers)
+                super::vertical_page(project, view, *cut, scale, i, count, number, &mut markers)
             }
         };
         let annotations = markers

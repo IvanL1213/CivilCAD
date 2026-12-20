@@ -155,9 +155,12 @@ pub fn export(
             let target = dest.join(name);
             let mut file = fs::File::create_new(&target)?;
             created.push(target);
-            file.write_all(&super::super::navigable(1, &[], |_| {
-                render(i, Some(&names))
-            }))?;
+            file.write_all(&super::super::navigable(
+                Some(&project.metadata),
+                1,
+                &[],
+                |_| render(i, Some(&names)),
+            ))?;
         }
         Ok(())
     })();

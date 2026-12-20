@@ -13,6 +13,7 @@ mod grids;
 mod ifc;
 mod locks;
 mod materials;
+mod metadata;
 mod model;
 mod review;
 mod roofs;
