@@ -2,6 +2,7 @@ use super::*;
 use crate::{compound::Layer, model::Property, rooms::Tag};
 #[derive(Clone, Copy)]
 pub(super) enum Form {
+    Metadata,
     Formula(u64),
     BeamEnds(structure::Ends),
     BoxLimits(usize),
@@ -89,6 +90,7 @@ impl Form {
                 v.apply_box(section);
             }
             Self::BeamEnds(target) => target.apply(v, [&a, &b])?,
+            Self::Metadata => metadata::apply(v)?,
             Self::SheetSet(id) => v.save_set(id, a)?,
             Self::NamedView(id) => v.save_named(id, a)?,
             Self::Level => {
@@ -202,6 +204,21 @@ impl Form {
                 )
             }
             Self::BeamEnds(_) => (cutback_title.as_str(), "Keep start", Some("Keep end")),
+            Self::Metadata => {
+                return r.child(group(
+                    "Project title block",
+                    line()
+                        .child(
+                            button("Apply", true, true)
+                                .key("apply-form")
+                                .on_press(move |s: &mut Viewport| self.submit(s, true)),
+                        )
+                        .child(action("Cancel", |s| {
+                            s.ui.form = None;
+                            s.message.clear();
+                        })),
+                ));
+            }
             Self::SheetSet(_) => ("PDF sheet set", "Set name", None),
             Self::NamedView(_) => ("3D view", "Name this view", None),
             Self::Level => ("Level name", "Blank to reset", None),

@@ -715,6 +715,8 @@ pub struct WallType {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default, skip_serializing_if = "crate::metadata::Metadata::is_empty")]
+    pub metadata: crate::metadata::Metadata,
     #[serde(default)]
     pub materials: Vec<crate::materials::Material>,
     // Append-only. Indices remain stable across renames and model copies.
@@ -736,11 +738,12 @@ pub struct Project {
     next_id: u64,
     pub levels: Vec<Level>,
 }
-const PROJECT_VERSION: u8 = 33;
+const PROJECT_VERSION: u8 = 34;
 impl Default for Project {
     fn default() -> Self {
         Self {
             version: PROJECT_VERSION,
+            metadata: Default::default(),
             materials: vec![],
             wall_types: vec![],
             grids: vec![],
@@ -1248,7 +1251,8 @@ impl Project {
         let mut ids = std::collections::HashSet::new();
         let mut unique = |id| id > 0 && id < project.next_id && ids.insert(id);
         let mut positions = std::collections::HashSet::new();
-        !(!project.valid_materials()
+        !(project.metadata.check().is_err()
+            || !project.valid_materials()
             || !project.levels.iter().enumerate().all(|(i, l)| {
                 l.reference.as_ref().is_none_or(|r| r.valid())
                     && l.stairs
@@ -1637,6 +1641,7 @@ impl Editor {
             }
         }
         if same_levels
+            && next.project.metadata == self.plan.project.metadata
             && next.project.locks == self.plan.project.locks
             && next.project.sheet_sets == self.plan.project.sheet_sets
             && next.project.views == self.plan.project.views

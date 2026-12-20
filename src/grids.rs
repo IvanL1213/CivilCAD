@@ -187,7 +187,10 @@ mod tests {
         let p = Project::load(Path::new("examples/grids.json")).unwrap();
         let pdf = String::from_utf8(crate::sheets::pdf(&p)).unwrap();
         for g in &p.grids {
-            assert_eq!(pdf.matches(&format!("({})", g.label())).count(), 2);
+            let labels = pdf.lines().filter(|line| {
+                line.contains("/B 3.2 Tf") && line.contains(&format!("({})", g.label()))
+            });
+            assert_eq!(labels.count(), 2);
         }
         let old = Project::load(Path::new("examples/sections.json")).unwrap();
         assert!(old.grids.is_empty());

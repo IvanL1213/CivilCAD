@@ -28,7 +28,7 @@ def check(path, titles, references=None, position=None):
         ])
         magic, size, depth, pixels = image.split(b"\n", 3)
         assert (magic, size, depth) == (b"P5", b"420 297", b"255")
-        drawing = b"".join(pixels[y*420+15:y*420+405] for y in range(15, 250))
+        drawing = b"".join(pixels[y*420+15:y*420+350] for y in range(28, 277))
         assert min(drawing) < 235, (path, number, "blank drawing")
         renders.append((drawing, pixels))
     print(path.name, len(renders), "A3 pages")
@@ -38,10 +38,12 @@ def check(path, titles, references=None, position=None):
 def witness_graphics(root):
     import pymupdf as pdf
 
-    # The five walls span 16 m. This A3 plan is at 1:50, so one metre is 20 mm.
-    unit = 20 * 72 / 25.4
     for index, (full, short, ticks) in enumerate([(5, 0, 5), (2, 3, 5), (2, 0, 2)]):
         with pdf.open(root / f"witness-{index}.pdf") as doc:
+            # Compare geometry in model metres at the scale printed on this sheet.
+            scale = re.search(r"SCALE\s+1:(\d+)", doc[0].get_text())
+            assert scale, "Missing drawing scale"
+            unit = 1000 * 72 / (25.4 * int(scale[1]))
             strokes = [p["rect"] for p in doc[0].get_drawings() if p["color"]]
 
             def matching(w, h):
@@ -76,6 +78,7 @@ def navigation(root, separate, refs):
                         continue
                     link, = links
                     marker = "S7 S / A-301" if i == 1 else "Ground"
+                    assert link["from"].x1 < 354 * 72 / 25.4, link
                     assert marker in page.get_textbox(link["from"]), link
                     if page.parent is combined:
                         assert link["kind"] == pdf.LINK_GOTO and link["page"] == target

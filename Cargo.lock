@@ -562,7 +562,9 @@ version = "0.1.0"
 dependencies = [
  "dirs",
  "dxf",
+ "flate2",
  "glam",
+ "image",
  "rfd",
  "rune",
  "serde",

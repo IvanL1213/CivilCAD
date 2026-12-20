@@ -402,6 +402,7 @@ impl Viewport {
                     .find(|v| Some(v.id) == self.named_view)
                     .map_or("Current 3D view", |v| v.name.as_str());
                 crate::sheets::axon::Sheet {
+                    metadata: &project.metadata,
                     title,
                     projection: &geometry,
                     view: self.axon_view(),

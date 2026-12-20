@@ -8,6 +8,7 @@ use controls::*;
 mod flights;
 mod footings;
 mod icons;
+mod metadata;
 mod multi;
 mod named;
 mod pdf;
@@ -47,6 +48,7 @@ pub(super) struct Ribbon {
     pub(super) align_preference: align::Preference,
     opening: Option<u64>,
     form: Option<Form>,
+    metadata: metadata::Draft,
     view_options: named::Options,
     first: TextEdit,
     second: TextEdit,
@@ -689,6 +691,10 @@ fn tools(v: &Viewport) -> El {
                     ))
                     .child(cmd(v, schedules[csv].0, "Export CSV")),
             ))
+            .child(group(
+                "Project",
+                action("Title block", metadata::open).key("title-block"),
+            ))
             .child(pdf::sheets(v))
             .child(caption("  Saves to Downloads", 13., MUTED))
         }
@@ -926,6 +932,8 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
     let drawing_width = if sidebar.is_some() { w - 270. } else { w };
     let (body, hint, coords) = if matches!(v.ui.form, Some(Form::SheetSet(_))) && !v.closing {
         sets::table(v)
+    } else if matches!(v.ui.form, Some(Form::Metadata)) && !v.closing {
+        metadata::table(v)
     } else if v.tool == Tool::Schedule && !v.closing && v.ui.form.is_none() {
         table(v)
     } else if v.tool == Tool::ColumnSchedule && !v.closing && v.ui.form.is_none() {
