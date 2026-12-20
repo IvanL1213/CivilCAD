@@ -466,6 +466,16 @@ fn tools(v: &Viewport) -> El {
                     ],
                 ),
             ));
+            let plan = &v.editor.plan;
+            let reference = if plan.project.levels[plan.level].reference.is_some() {
+                commands(
+                    v,
+                    &[("import-dxf", "Replace DXF"), ("remove-dxf", "Remove DXF")],
+                )
+            } else {
+                cmd(v, "import-dxf", "Import DXF")
+            };
+            r = r.child(group("Reference", reference));
             if !types.is_empty() {
                 let labels = std::iter::once("Independent · 200 mm".to_owned())
                     .chain(types.iter().map(|t| format!("{} · {} mm", t.name, t.width)))
@@ -661,21 +671,26 @@ fn tools(v: &Viewport) -> El {
             ];
             let csv = v.ui.csv_index;
 
-            r.child(group("BIM exchange", cmd(v, "ifc", "IFC4 model")))
-                .child(group(
-                    "Schedule",
-                    line()
-                        .child(picker(
-                            "csv-picker",
-                            schedules.map(|(_, n)| n.into()).to_vec(),
-                            Some(csv),
-                            "Schedule",
-                            |s, i| s.ui.csv_index = i,
-                        ))
-                        .child(cmd(v, schedules[csv].0, "Export CSV")),
-                ))
-                .child(pdf::sheets(v))
-                .child(caption("  Saves to Downloads", 13., MUTED))
+            r.child(group(
+                "Exchange",
+                line()
+                    .child(cmd(v, "ifc", "IFC4 model"))
+                    .child(cmd(v, "dxf", "DXF plan")),
+            ))
+            .child(group(
+                "Schedule",
+                line()
+                    .child(picker(
+                        "csv-picker",
+                        schedules.map(|(_, n)| n.into()).to_vec(),
+                        Some(csv),
+                        "Schedule",
+                        |s, i| s.ui.csv_index = i,
+                    ))
+                    .child(cmd(v, schedules[csv].0, "Export CSV")),
+            ))
+            .child(pdf::sheets(v))
+            .child(caption("  Saves to Downloads", 13., MUTED))
         }
     }
 }

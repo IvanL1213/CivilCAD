@@ -1,4 +1,6 @@
 //! A3 landscape plans. Geometry is in metres, sheet coordinates in millimetres.
+mod cad;
+pub use cad::plan_dxf;
 pub mod axon;
 mod navigation;
 use navigation::Marker;
@@ -26,15 +28,23 @@ fn axes(a: Pt, b: Pt) -> (Pt, Pt) {
 const INK: &str = "0.10 0.18 0.24";
 const ACCENT: &str = "0.04 0.40 0.43";
 const WHITE: &str = "1 1 1";
+enum Annotation {
+    Room { radius: f64 },
+    Dimension { normal: Pt },
+}
 struct Drawing {
+    reference: Option<std::sync::Arc<crate::dxf_import::Reference>>,
     paths: Vec<(Vec<Pt>, f64, &'static str)>,
-    tags: Vec<(Pt, String, f64)>,
+    dimension_start: usize,
+    tags: Vec<(Pt, String, Annotation)>,
 }
 impl Drawing {
     fn plan(level: usize, project: &Project) -> Self {
         let floor = &project.levels[level];
         let mut d = Self {
+            reference: floor.reference.clone(),
             paths: vec![],
+            dimension_start: 0,
             tags: vec![],
         };
         for w in &floor.walls {
@@ -118,6 +128,7 @@ impl Drawing {
                 d.paths.push((ring, 0., INK));
             }
         }
+        d.dimension_start = d.paths.len();
         for dim in &floor.dimensions {
             let Some(ends) = dim.points(&floor.walls) else {
                 continue;
@@ -145,8 +156,11 @@ impl Drawing {
             if let Some((ends, text)) = floor.annotation(*dim, &floor.walls) {
                 let [start, end] = ends.map(metres);
                 let center = plus(start, end, 1.).map(|v| v * 0.5);
-                d.tags
-                    .push((plus(center, n, dim.offset as f64 / 1000.), text, 0.));
+                d.tags.push((
+                    plus(center, n, dim.offset as f64 / 1000.),
+                    text,
+                    Annotation::Dimension { normal: n },
+                ));
             }
         }
         let spaces = rooms::detect(&floor.walls);
@@ -156,7 +170,9 @@ impl Drawing {
             d.tags.push((
                 center.map(|v| v / 1000.),
                 format!("{}   /   {:.2} m2", labels.title(&floor.tags, i), room.area),
-                radius / 1000.,
+                Annotation::Room {
+                    radius: radius / 1000.,
+                },
             ));
         }
         d
@@ -164,7 +180,7 @@ impl Drawing {
     fn bounds(&self, axes: &[crate::grids::Grid]) -> Option<(Pt, Pt)> {
         let mut lo = [f64::INFINITY; 2];
         let mut hi = [f64::NEG_INFINITY; 2];
-        if self.paths.is_empty() && axes.is_empty() {
+        if self.paths.is_empty() && axes.is_empty() && self.reference.is_none() {
             return None;
         }
         for (path, width, _) in &self.paths {
@@ -172,6 +188,23 @@ impl Drawing {
                 for k in 0..2 {
                     lo[k] = lo[k].min(p[k] - width / 2.);
                     hi[k] = hi[k].max(p[k] + width / 2.);
+                }
+            }
+        }
+        for layer in self.reference.iter().flat_map(|r| r.layers.values()) {
+            for p in layer.lines.iter().flatten().copied().map(metres) {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+            for label in &layer.labels {
+                let center = metres(label.center);
+                let h = f64::from(label.height) / 1000.;
+                let half = [h * 0.35 * label.text.chars().count() as f64, h / 2.];
+                for k in 0..2 {
+                    lo[k] = lo[k].min(center[k] - half[k]);
+                    hi[k] = hi[k].max(center[k] + half[k]);
                 }
             }
         }
@@ -275,6 +308,29 @@ fn page(
             &label,
         );
     }
+    for layer in floor.reference.iter().flat_map(|r| r.layers.values()) {
+        const TRACE: &str = "0.35 0.43 0.48";
+        writeln!(out, "{TRACE} RG 0.16 w").unwrap();
+        for &[a, b] in &layer.lines {
+            let [x, y] = place(metres(a));
+            let [u, v] = place(metres(b));
+            writeln!(out, "{x:.4} {y:.4} m {u:.4} {v:.4} l S").unwrap();
+        }
+        for label in &layer.labels {
+            let [x, y] = place(metres(label.center));
+            let h = f64::from(label.height) / f64::from(scale);
+            let value = label.text.replace(|c: char| !c.is_ascii(), "?");
+            text(
+                &mut out,
+                x - h * 0.3 * value.len() as f64,
+                y - h / 2.,
+                h,
+                false,
+                TRACE,
+                &value,
+            );
+        }
+    }
     for (path, width, color) in &drawing.paths {
         writeln!(
             out,
@@ -340,10 +396,13 @@ fn page(
             &label,
         ));
     }
-    for (p, label, radius) in &drawing.tags {
+    for (p, label, annotation) in &drawing.tags {
         let [x, y] = place(*p);
         let width = label.len() as f64 * 1.65;
-        if *radius > 0. && radius * unit < width * 0.6 {
+        if let Annotation::Room { radius } = annotation
+            && *radius > 0.
+            && radius * unit < width * 0.6
+        {
             continue;
         }
         writeln!(
@@ -356,7 +415,7 @@ fn page(
         .unwrap();
         text(&mut out, x - width / 2., y - 1., 3., true, ACCENT, label);
     }
-    if drawing.paths.is_empty() && project.grids.is_empty() {
+    if drawing.paths.is_empty() && project.grids.is_empty() && floor.reference.is_none() {
         text(&mut out, 195., 164., 4., false, INK, "Empty level");
     }
     out.push_str(

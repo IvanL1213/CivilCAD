@@ -464,6 +464,8 @@ impl Slab {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Level {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<std::sync::Arc<crate::dxf_import::Reference>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub footings: Vec<crate::footings::Footing>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -673,6 +675,7 @@ impl Level {
 
     fn empty(elevation_mm: i32) -> Self {
         Self {
+            reference: None,
             columns: vec![],
             beams: vec![],
             footings: vec![],
@@ -733,7 +736,7 @@ pub struct Project {
     next_id: u64,
     pub levels: Vec<Level>,
 }
-const PROJECT_VERSION: u8 = 31;
+const PROJECT_VERSION: u8 = 33;
 impl Default for Project {
     fn default() -> Self {
         Self {
@@ -963,6 +966,7 @@ impl Project {
     }
     pub fn can_remove(&self, i: usize) -> bool {
         self.levels.len() > 1
+            && self.levels[i].reference.is_none()
             && self.levels[i].columns.is_empty()
             && self.levels[i].footings.is_empty()
             && self.levels[i].roofs.is_empty()
@@ -1246,9 +1250,10 @@ impl Project {
         let mut positions = std::collections::HashSet::new();
         !(!project.valid_materials()
             || !project.levels.iter().enumerate().all(|(i, l)| {
-                l.stairs
-                    .iter()
-                    .all(|s| unique(s.id) && project.gap(i).is_some_and(|gap| s.valid(gap)))
+                l.reference.as_ref().is_none_or(|r| r.valid())
+                    && l.stairs
+                        .iter()
+                        .all(|s| unique(s.id) && project.gap(i).is_some_and(|gap| s.valid(gap)))
             })
             || !project.wall_types.iter().enumerate().all(|(i, t)| {
                 t.valid_layers(project.materials.len())

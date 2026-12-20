@@ -11,6 +11,7 @@ mod constraints;
 mod flight;
 mod footings;
 mod preselection;
+mod reference;
 mod roof;
 mod section_box;
 mod selection;
@@ -188,6 +189,20 @@ impl Viewport {
         Self::open(path)
     }
     fn open(path: PathBuf) -> Self {
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("dxf"))
+        {
+            let mut target = path.with_extension("import.json");
+            let mut n = 1;
+            while target.exists() {
+                target = path.with_extension(format!("import ({n}).json"));
+                n += 1;
+            }
+            let mut viewport = Self::open(target);
+            viewport.import_dxf(&path);
+            return viewport;
+        }
         let mut editor = Editor::default();
         let (saved, message) = match Project::load(&path) {
             Ok(project) => {
@@ -199,7 +214,7 @@ impl Viewport {
             }
             Err(e) => (None, format!("Open failed · {e}")),
         };
-        Self {
+        let mut viewport = Self {
             editor,
             path,
             usage: Default::default(),
@@ -256,7 +271,11 @@ impl Viewport {
             ortho: true,
             snaps: true,
             step_mm: 100,
+        };
+        if viewport.editor.plan.project.levels[0].reference.is_some() {
+            viewport.fit_plan();
         }
+        viewport
     }
 
     pub fn release_pointer(&mut self) {
@@ -398,6 +417,7 @@ impl Viewport {
             "room-view.pdf" => crate::sheets::room_schedule(project, &self.options(), level),
             "sections.pdf" => crate::sheets::sections(project),
             "elevations.pdf" => crate::sheets::elevations(project),
+            "plan.dxf" => crate::sheets::plan_dxf(project, level)?,
             "plans.pdf" => crate::sheets::pdf(project),
             "dimensions.csv" => crate::dimensions::schedule(project).into_bytes(),
             "slabs.csv" => project.slab_schedule().into_bytes(),
@@ -501,7 +521,11 @@ impl Viewport {
             self.camera = Camera::default();
             return;
         };
-        let size = self.bounds.get().size;
+        // Startup imports precede the first canvas layout.
+        let mut size = self.bounds.get().size;
+        if size.width <= 0. || size.height <= 0. {
+            size = crate::drawing::size(1000., 550.);
+        }
         let scale = (size.width / (hi[0] - lo[0]).max(1.) as f32)
             .min(size.height / (hi[1] - lo[1]).max(1.) as f32);
         let scale = (scale * 0.82).clamp(0.01, 256.);
@@ -796,6 +820,13 @@ impl Viewport {
                     .chain(floor.columns.iter().map(|c| c.center))
                     .chain(floor.footings.iter().map(|f| f.center))
             })
+            .chain(
+                floor
+                    .reference
+                    .iter()
+                    .flat_map(|r| r.layers.values())
+                    .flat_map(|l| l.lines.iter().flatten().copied()),
+            )
             .map(SnapTarget::new)
             .chain(midpoints.take(if use_midpoints { usize::MAX } else { 0 }));
         snap_point(
@@ -1277,6 +1308,21 @@ impl Viewport {
         }
     }
     pub fn command(&mut self, key: &str) {
+        if key == "import-dxf" {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("DXF drawing", &["dxf"])
+                .pick_file()
+            {
+                self.import_dxf(&path);
+            }
+            return;
+        }
+        if key == "remove-dxf" {
+            self.editor
+                .edit(|p| p.project.levels[p.level].reference = None);
+            self.message = "DXF reference removed".into();
+            return;
+        }
         if self.tool == Tool::Preview
             && key == "escape"
             && self.visibility.active()
@@ -1547,13 +1593,14 @@ impl Viewport {
                     self.tool = Tool::Rooms;
                 }
             }
-            "footings" | "issues" | "ifc" | "beams" | "columns" | "csv" | "openings"
+            "footings" | "issues" | "ifc" | "dxf" | "beams" | "columns" | "csv" | "openings"
             | "materials" | "room-csv" | "slabs" | "dim-csv" | "plans" | "elevations"
             | "view-3d" | "window-3d" | "views-3d" | "sheet-set" | "section" | "sections"
             | "table-csv" | "table-pdf" => {
                 let file = match key {
                     "issues" => "issues.csv",
                     "ifc" => "model.ifc",
+                    "dxf" => "plan.dxf",
                     "footings" => "footings.csv",
                     "beams" => "beams.csv",
                     "columns" => "columns.csv",
@@ -2263,6 +2310,7 @@ impl Viewport {
             }
             paint_grid(window, area, camera, self.step_mm);
             self.paint_underlay(window, camera.origin(area), camera.scale);
+            self.paint_reference(window, area);
             if let Some(rooms) = rooms {
                 for (index, room) in rooms.iter().enumerate() {
                     let mut fill = rune::shape::Path::new();
