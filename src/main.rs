@@ -6,6 +6,7 @@ mod columns;
 mod compound;
 mod dimensions;
 mod drawing;
+mod dxf_import;
 mod elevation;
 mod footings;
 mod grids;

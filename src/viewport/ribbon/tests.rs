@@ -404,6 +404,9 @@ fn export_ribbon_writes_current_ifc_and_review_to_downloads() {
     ));
     rt.state.downloads = Some(dir.clone());
     press(&mut rt, "tab-Export");
+    press(&mut rt, "cmd-dxf");
+    let plan = dxf::Drawing::load_file(dir.join("frame.plan.dxf")).unwrap();
+    assert!(plan.entities().any(|e| e.common.layer == "GRIDS"));
     press(&mut rt, "cmd-ifc");
     let data = std::fs::read_to_string(dir.join("frame.model.ifc")).unwrap();
     assert_eq!(data.matches("=IFCBEAM(").count(), 7);
@@ -3393,4 +3396,43 @@ fn picking_a_top_rail_opens_its_stair_and_updates_in_3d() {
     assert!(!after.hits(at, 0.).contains(&(0, 21)));
     press(&mut rt, "cmd-z");
     assert!(rt.state.projection().hits(at, 0.).contains(&(0, 21)));
+}
+
+#[test]
+fn dxf_import_traces_saves_and_reexports_without_touching_source() {
+    let dir = std::env::temp_dir().join(format!("civilcad-import-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("source.DXF");
+    let source = Project::load(std::path::Path::new("examples/precision.json")).unwrap();
+    let bytes = crate::sheets::plan_dxf(&source, 0).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    std::fs::write(dir.join("source.import.json"), "reserved").unwrap();
+    let mut rt = workspace(path.to_str().unwrap());
+    let v = &mut rt.state;
+    assert_eq!(v.path, dir.join("source.import (1).json"));
+    assert!(!v.request_close());
+    v.closing = false;
+    assert!(v.editor.walls().is_empty());
+    let at = v.camera.origin(v.bounds.get()) + point(-1.987, 1.583) * v.camera.scale;
+    assert_eq!(v.snap(at), [-1987, -1583]);
+    let model = v.editor.plan.project.clone();
+    let pdf = String::from_utf8(crate::sheets::pdf(&model)).unwrap();
+    assert!(pdf.contains("4.035 m") && !pdf.contains("Empty level"));
+    v.command("s");
+    assert_eq!(Project::load(&v.path).unwrap(), model);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    let exported = dir.join("copy.dxf");
+    std::fs::write(&exported, crate::sheets::plan_dxf(&model, 0).unwrap()).unwrap();
+    let copy = crate::dxf_import::Reference::load(&exported).unwrap().0;
+    assert_eq!(Some(&copy), model.levels[0].reference.as_deref());
+    v.import_dxf(&dir.join("source.import.json"));
+    assert!(v.message.contains("failed"));
+    assert_eq!(v.editor.plan.project, model);
+    press(&mut rt, "tab-Draw");
+    press(&mut rt, "cmd-remove-dxf");
+    assert!(rt.state.editor.plan.project.levels[0].reference.is_none());
+    assert!(rt.find("cmd-import-dxf").is_some());
+    rt.state.command("z");
+    assert_eq!(rt.state.editor.plan.project, model);
+    std::fs::remove_dir_all(dir).unwrap();
 }
