@@ -65,15 +65,12 @@ impl Viewport {
             self.message = "Selection has no visible geometry".into();
             return;
         };
-        let size = self.bounds.get().size;
+        let size = self.visible().size;
         let extent = hi - lo;
         let scale = (0.72
             * (size.width / extent.x.max(0.01)).min(size.height / extent.y.max(0.01)))
         .clamp(0.01, 256.);
-        self.camera = Camera {
-            scale,
-            offset: (lo + hi) * (-scale / 2.),
-        };
+        self.camera = self.framed(scale, (lo + hi) * (-scale / 2.));
         self.cycle = None;
         self.message.clear();
     }

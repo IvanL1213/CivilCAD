@@ -18,27 +18,37 @@ fn style(s: Stair) -> El {
         |v, i| v.change_stair(|s| s.railing.style = [Style::Posts, Style::Balusters][i]),
     )
 }
-fn size_control(value: u16, step: i32, lo: i32, hi: i32, field: fn(&mut Stair) -> &mut u16) -> El {
+fn size_control(
+    v: &Viewport,
+    name: &'static str,
+    value: u16,
+    step: i32,
+    lo: i32,
+    hi: i32,
+    field: fn(&mut Stair) -> &mut u16,
+) -> El {
     stepper(
+        v,
+        name,
         format!("{value} mm"),
         step,
         |d| (lo..=hi).contains(&(i32::from(value) + d)),
         move |v, d| v.change_stair(|s| *field(s) = (i32::from(value) + d) as u16),
     )
 }
-fn dimensions(s: Stair) -> [(&'static str, El); 3] {
+fn dimensions(v: &Viewport, s: Stair) -> [(&'static str, El); 3] {
     [
         (
             "Width",
-            size_control(s.width, 50, 500, 5000, |s| &mut s.width),
+            size_control(v, "Width", s.width, 50, 500, 5000, |s| &mut s.width),
         ),
         (
             "Tread depth",
-            size_control(s.going, 10, 150, 500, |s| &mut s.going),
+            size_control(v, "Tread depth", s.going, 10, 150, 500, |s| &mut s.going),
         ),
         (
             "Max rise",
-            size_control(s.max_rise, 5, 100, 250, |s| &mut s.max_rise),
+            size_control(v, "Max rise", s.max_rise, 5, 100, 250, |s| &mut s.max_rise),
         ),
     ]
 }
@@ -54,17 +64,17 @@ pub(super) fn tools(v: &Viewport, mut row: El) -> El {
     let p = &v.editor.plan;
     if let Some(gap) = v.stair_gap() {
         let s = v.stair_draft;
-        row = row.child(group(
-            format!("Up to {}", p.project.levels[p.level + 1].title(p.level + 1)),
-            caption(summary(s, gap), 13., INK),
-        ));
-        for (name, ctrl) in dimensions(s) {
+        for (name, ctrl) in dimensions(v, s) {
             row = row.child(group(name, ctrl).key(name));
         }
         row = row.child(group("Railings", sides(s)).key("rail-group"));
         if s.railing.sides != Sides::None {
             row = row.child(group("Style", style(s)).key("rail-type-group"));
         }
+        row = row.child(group(
+            format!("Up to {}", p.project.levels[p.level + 1].title(p.level + 1)),
+            caption(summary(s, gap), 13., INK),
+        ));
     } else if p.level + 1 == p.project.levels.len() && p.project.can_add_level() {
         row = row.child(group(
             "Destination",
@@ -78,13 +88,7 @@ pub(super) fn tools(v: &Viewport, mut row: El) -> El {
             .key("stair-add-level"),
         ));
     }
-    row.child(
-        group(
-            "Placement",
-            action("Cancel", Viewport::cancel).key("stair-cancel"),
-        )
-        .key("stair-placement"),
-    )
+    row
 }
 pub(super) fn details(v: &Viewport, mut panel: El, s: Stair, gap: i32) -> El {
     let p = &v.editor.plan;
@@ -129,14 +133,24 @@ pub(super) fn details(v: &Viewport, mut panel: El, s: Stair, gap: i32) -> El {
                 .child(
                     detail(
                         "Rail height",
-                        size_control(s.railing.height, 25, 500, 1800, |s| &mut s.railing.height),
+                        size_control(v, "Rail height", s.railing.height, 25, 500, 1800, |s| {
+                            &mut s.railing.height
+                        }),
                     )
                     .key("rail-height"),
                 )
                 .child(
                     detail(
                         "Inset from tread edge",
-                        size_control(s.railing.inset, 5, 30, 200, |s| &mut s.railing.inset),
+                        size_control(
+                            v,
+                            "Inset from tread edge",
+                            s.railing.inset,
+                            5,
+                            30,
+                            200,
+                            |s| &mut s.railing.inset,
+                        ),
                     )
                     .key("rail-inset"),
                 );
@@ -161,10 +175,11 @@ pub(super) fn details(v: &Viewport, mut panel: El, s: Stair, gap: i32) -> El {
             v.stair_draft = s;
             v.message.clear();
             v.tool = Tool::Stair;
+            v.follow_tool();
         })
         .key("stair-reposition"),
     );
-    for (name, ctrl) in dimensions(s) {
+    for (name, ctrl) in dimensions(v, s) {
         panel = panel.child(detail(name, ctrl));
     }
     panel.child(

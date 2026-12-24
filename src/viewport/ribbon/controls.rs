@@ -72,30 +72,150 @@ fn toggle(
         })
 }
 
-pub(super) fn status_controls(v: &Viewport) -> El {
+/// Plan, 3D and Elevation stay put. Only the options of the current view change.
+fn view_switch(v: &Viewport, enabled: bool) -> El {
     let preview = v.tool == Tool::Preview;
-    let axon = preview && v.direction.is_none() && v.cut.is_none();
-    let table = matches!(v.tool, Tool::Schedule | Tool::ColumnSchedule | Tool::Review);
-    let mut row = line().gap(4.);
-    if v.closing || v.ui.form.is_some() {
-        return row;
-    }
-    if table || preview {
-        row = row.child(toggle(
-            "plan",
-            "Plan",
-            false,
-            "Return to plan · Esc",
+    let axon = v.in_axon();
+    let segment = |key: &'static str, label: &str, active: bool, help: &str| {
+        button(label, active, enabled)
+            .h(25.)
+            .key(key)
+            .help(help.to_owned())
+    };
+    let go = |b: El, idle: bool, f: fn(&mut Viewport)| {
+        if !enabled {
+            return b;
+        }
+        b.on_press(move |s: &mut Viewport, tx: &mut Tx| {
+            tx.instant();
+            if !idle {
+                f(s)
+            }
+        })
+    };
+    line()
+        .gap(1.)
+        .radius(5.)
+        .fill(rgb(0x2c2c2c))
+        .child(go(
+            segment(
+                "plan",
+                "Plan",
+                !preview && !v.table_open(),
+                "Plan view · Esc",
+            ),
+            !preview && !v.table_open(),
             Viewport::cancel,
-        ));
+        ))
+        .child(go(
+            segment("cmd-3", "3D", axon, "3D view · 3"),
+            axon,
+            |s| s.command("3"),
+        ))
+        .child(go(
+            segment(
+                "view-elevation",
+                "Elevation",
+                preview && !axon,
+                "Elevation view · choose its direction beside this control",
+            ),
+            v.direction.is_some(),
+            |s| s.show_elevation(side(s)),
+        ))
+}
+
+pub(super) fn direction_picker(v: &Viewport, key: &'static str) -> El {
+    let directions = crate::elevation::DIRECTIONS;
+    picker(
+        key,
+        directions.map(|d| d.name().to_owned()).to_vec(),
+        directions.iter().position(|&d| d == side(v)),
+        "Direction",
+        move |s, i| {
+            s.ui.side = i;
+            let d = directions[i];
+            if s.direction.is_some() && s.direction != Some(d) {
+                s.show_elevation(d)
+            } else if matches!(s.tool, Tool::Section(_)) {
+                s.tool = Tool::Section(d)
+            }
+        },
+    )
+    .help("Direction for elevations and section cuts")
+}
+
+pub(super) fn footer(v: &Viewport, coords: String, compact: bool) -> El {
+    let enabled = !shell::full_page(v);
+    let drawing = enabled && !v.table_open();
+    let mut bar = line()
+        .h(FOOTER)
+        .px(12.)
+        .gap(if compact { 6. } else { 12. })
+        .child(view_switch(v, enabled))
+        .child(
+            if drawing {
+                view_options(v)
+            } else {
+                strip("view-options")
+            }
+            .grow(1.)
+            .shrink(),
+        );
+    if drawing {
+        bar = bar
+            .child(
+                caption(coords, 12., INK)
+                    .nowrap()
+                    .w(if compact { 150. } else { 172. }),
+            )
+            .child(
+                toggle(
+                    "reset-plan",
+                    &format!("{:.0}%", v.camera.scale / INITIAL_SCALE * 100.),
+                    false,
+                    "Zoom · click for 100%",
+                    |s| {
+                        let area = s.visible();
+                        let factor = INITIAL_SCALE / s.camera.scale;
+                        s.camera.zoom(s.bounds.get(), area.center(), factor);
+                        s.cycle = None;
+                    },
+                )
+                .min_w(54.),
+            )
+            .child(toggle(
+                "fit-plan",
+                "Fit",
+                false,
+                "Show the whole model",
+                |s| {
+                    if s.tool == Tool::Preview {
+                        s.fit_preview()
+                    } else {
+                        s.fit_plan()
+                    }
+                },
+            ));
     }
-    if table {
-        return row;
-    }
-    row = row.child(toggle("cmd-3", "3D", axon, "Axonometric view · 3", |s| {
-        s.command("3")
-    }));
-    if axon {
+    bar.child(
+        caption(
+            if v.usage.label.is_empty() {
+                "CPU —    RAM —"
+            } else {
+                &v.usage.label
+            },
+            12.,
+            MUTED,
+        )
+        .key("usage")
+        .help("CivilCAD process · 100% CPU is one core"),
+    )
+}
+
+fn view_options(v: &Viewport) -> El {
+    let preview = v.tool == Tool::Preview;
+    let mut row = strip("view-options").gap(4.);
+    if v.in_axon() {
         row = row
             .child(
                 picker(
@@ -156,52 +276,11 @@ pub(super) fn status_controls(v: &Viewport) -> El {
                 Viewport::reset_visibility,
             ));
         }
-    } else if v.cut.is_none() {
-        let directions = crate::elevation::DIRECTIONS;
-        let index = directions.iter().position(|&d| d == side(v));
-        row = row.child(
-            picker(
-                "direction",
-                directions.map(|d| d.name().to_owned()).to_vec(),
-                index,
-                "Direction",
-                move |s, i| {
-                    s.ui.side = i;
-                    let d = directions[i];
-                    if s.direction.is_some() && s.direction != Some(d) {
-                        s.show_elevation(d)
-                    } else if matches!(s.tool, Tool::Section(_)) {
-                        s.tool = Tool::Section(d)
-                    }
-                },
-            )
-            .h(25.)
-            .help("Direction for elevations and section cuts"),
-        );
+    } else if v.direction.is_some() {
+        row = row.child(line().child(direction_picker(v, "elevation-side").h(25.)));
     }
-    row = row.child(toggle(
-        "fit-plan",
-        "Fit",
-        false,
-        "Frame visible geometry",
-        |s| {
-            if s.tool == Tool::Preview {
-                s.fit_preview()
-            } else {
-                s.fit_plan()
-            }
-        },
-    ));
     if !preview {
         row = row
-            .child(toggle(
-                "reset-plan",
-                "Reset",
-                false,
-                "Reset zoom and centre on origin",
-                |s| s.camera = Camera::default(),
-            ))
-            .child(el().size(1., 17.).fill(rgb(0x484848)))
             .child(toggle(
                 "cmd-o",
                 "Ortho",
@@ -225,6 +304,7 @@ pub(super) fn status_controls(v: &Viewport) -> El {
                 "Step",
                 move |s, i| s.step_mm = steps[i],
             )
+            .h(25.)
             .help("Drawing step · typed distances always use millimetres"),
         );
         if v.tool == Tool::Select

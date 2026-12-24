@@ -15,6 +15,7 @@ mod reference;
 mod roof;
 mod section_box;
 mod selection;
+mod session;
 mod structure;
 mod underlay;
 mod visibility;
@@ -105,6 +106,15 @@ enum Tool {
     },
     Grid(bool, Option<Grid>),
 }
+#[derive(Clone, Copy, PartialEq)]
+enum Pick {
+    Column(usize),
+    Beam(usize),
+    Wall(usize),
+    Footing(usize),
+    Stair(u64),
+    Roof(u64),
+}
 #[derive(Clone, Copy)]
 enum Navigation {
     ResizeBox(crate::axon::SectionBox, usize, Point),
@@ -173,7 +183,13 @@ pub struct Viewport {
     pub usage: crate::usage::Usage,
     saved: Option<Project>,
     message: String,
+    noticed: (String, std::time::Instant),
+    exported: Option<PathBuf>,
+    /// The project right after a deletion. Its Undo is offered only while nothing else changed.
+    deleted: Option<Project>,
     closing: bool,
+    after: session::After,
+    untitled: bool,
 }
 
 impl Viewport {
@@ -186,7 +202,9 @@ impl Viewport {
                     .unwrap_or_default()
                     .join("CivilCAD.json")
             });
-        Self::open(path)
+        let mut viewport = Self::open(path);
+        viewport.fit_plan();
+        viewport
     }
     fn open(path: PathBuf) -> Self {
         if path
@@ -203,8 +221,12 @@ impl Viewport {
             viewport.import_dxf(&path);
             return viewport;
         }
+        let project = Project::load(&path);
+        Self::with(path, project)
+    }
+    fn with(path: PathBuf, project: std::io::Result<Project>) -> Self {
         let mut editor = Editor::default();
-        let (saved, message) = match Project::load(&path) {
+        let (saved, message) = match project {
             Ok(project) => {
                 editor.plan.project = project.clone();
                 (Some(project), "Opened".into())
@@ -222,7 +244,12 @@ impl Viewport {
                 .or_else(|| std::env::home_dir().map(|p| p.join("Downloads"))),
             saved,
             message,
+            noticed: (String::new(), std::time::Instant::now()),
+            exported: None,
+            deleted: None,
             closing: false,
+            after: Default::default(),
+            untitled: false,
             start: None,
             pending: None,
             wall_references: None,
@@ -285,18 +312,12 @@ impl Viewport {
         self.cycle = None;
     }
     pub fn request_close(&mut self) -> bool {
-        if self
-            .saved
-            .as_ref()
-            .map_or(self.editor.plan.project == Project::default(), |p| {
-                p == &self.editor.plan.project
-            })
-        {
-            return true;
+        self.after = session::After::Close;
+        if self.dirty() {
+            self.message.clear();
+            self.closing = true;
         }
-        self.closing = true;
-
-        false
+        !self.closing
     }
     pub fn rooms(&self) -> Rc<Vec<crate::rooms::Room>> {
         self.cache.borrow_mut().get(self.editor.walls())
@@ -386,13 +407,13 @@ impl Viewport {
                 }
                 let geometry = self.projection();
                 let window = if file == "window-3d.pdf" {
-                    let size = self.bounds.get().size;
-                    if size.width <= 0. || size.height <= 0. {
+                    let area = self.visible();
+                    if area.size.width <= 0. || area.size.height <= 0. {
                         return Err(Error::other("3D window is empty"));
                     }
-                    let half = point(size.width, size.height) * 0.5;
-                    let at = |p: Point| (p - self.camera.offset) / self.camera.scale;
-                    Some((at(-half), at(half)))
+                    let origin = self.camera.origin(self.bounds.get());
+                    let at = |p: Point| (p - origin) / self.camera.scale;
+                    Some((at(area.origin), at(point(area.right(), area.bottom()))))
                 } else {
                     None
                 };
@@ -523,17 +544,17 @@ impl Viewport {
             return;
         };
         // Startup imports precede the first canvas layout.
-        let mut size = self.bounds.get().size;
+        let mut size = self.visible().size;
         if size.width <= 0. || size.height <= 0. {
             size = crate::drawing::size(1000., 550.);
         }
         let scale = (size.width / (hi[0] - lo[0]).max(1.) as f32)
             .min(size.height / (hi[1] - lo[1]).max(1.) as f32);
         let scale = (scale * 0.82).clamp(0.01, 256.);
-        self.camera = Camera {
+        self.camera = self.framed(
             scale,
-            offset: point(-(lo[0] + hi[0]) as f32, (lo[1] + hi[1]) as f32) * (scale / 2.),
-        };
+            point(-(lo[0] + hi[0]) as f32, (lo[1] + hi[1]) as f32) * (scale / 2.),
+        );
     }
     fn selected_id(&self) -> Option<u64> {
         let p = &self.editor.plan;
@@ -610,7 +631,8 @@ impl Viewport {
             (self.selected_roof().is_some() || self.selected_stair().is_some())
                 .then(|| crate::axon::set_center(&self.editor.plan.project, &self.selected_ids()))
         }) {
-            self.camera.offset = point(-x, y) * self.camera.scale;
+            let scale = self.camera.scale;
+            self.camera = self.framed(scale, point(-x, y) * scale);
         }
         self.slab_selected = false;
         self.orbit_target = None;
@@ -695,7 +717,7 @@ impl Viewport {
             return;
         }
         if let Some(scene) = self.elevation() {
-            let size = self.bounds.get().size;
+            let size = self.visible().size;
             let [x, z] = scene.min;
             let [right, top] = scene.max;
             let extra = scene
@@ -708,13 +730,13 @@ impl Viewport {
             let scale = ((size.width - 164. - extra).max(10.) / (right - x).max(0.01))
                 .min((size.height - 100.).max(10.) / (top - z).max(0.01))
                 .clamp(0.001, 256.);
-            self.camera = Camera {
+            self.camera = self.framed(
                 scale,
-                offset: point(
+                point(
                     -46. - extra / 2. - (x + right) * scale / 2.,
                     (z + top) * scale / 2.,
                 ),
-            };
+            );
             return;
         }
         if self.visibility.active() && self.section_box.is_none() {
@@ -734,13 +756,13 @@ impl Viewport {
             self.camera = Camera::default();
             return;
         };
-        let size = self.bounds.get().size;
+        let size = self.visible().size;
         let scale = (size.width / (max[0] - min[0])).min(size.height / (max[1] - min[1]));
         let scale = (scale * 0.82).clamp(0.01, 256.);
-        self.camera = Camera {
+        self.camera = self.framed(
             scale,
-            offset: point(min[0] + max[0], min[1] + max[1]) * (-scale / 2.),
-        };
+            point(min[0] + max[0], min[1] + max[1]) * (-scale / 2.),
+        );
     }
     pub fn cancel(&mut self) {
         self.editor.lock_conflict = false;
@@ -860,17 +882,22 @@ impl Viewport {
     pub fn placing(&self, kind: Opening) -> bool {
         self.tool == Tool::Place(kind)
     }
-    fn candidate(&self, at: Point) -> Option<(Opening, i32, bool)> {
+    /// The opening a click would place, on whichever wall is nearest the pointer.
+    fn candidate(&self, at: Point) -> Option<(usize, Opening, i32, bool)> {
         let Tool::Place(kind) = self.tool else {
             return None;
         };
-        let w = self.editor.walls().get(self.editor.plan.selected?)?;
-        let offset = w.offset_at(self.world(at), self.step_mm);
-        if w.distance(self.world(at)) > w.width as f32 / 2. + 10000. / self.camera.scale {
-            return None;
-        }
+        let pos = self.world(at);
+        let (index, w) = self
+            .editor
+            .walls()
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| w.distance(pos) <= w.width as f32 / 2. + 10000. / self.camera.scale)
+            .min_by(|(_, a), (_, b)| a.distance(pos).total_cmp(&b.distance(pos)))?;
+        let offset = w.offset_at(pos, self.step_mm);
         let valid = w.fits(&crate::model::Insert::new(0, kind, offset));
-        Some((kind, offset, valid))
+        Some((index, kind, offset, valid))
     }
     fn split_candidate(&self, at: Point) -> Result<XY, &'static str> {
         let wall = &self.editor.walls()[self.editor.plan.selected.ok_or("Select a wall")?];
@@ -914,6 +941,80 @@ impl Viewport {
             Ok(wall)
         });
         Some((index, result))
+    }
+    /// The plan element a click would select. Hover feedback uses the same answer.
+    fn pick(&self, at: Point) -> Option<Pick> {
+        let pos = self.world(at);
+        let scale = self.camera.scale;
+        let p = &self.editor.plan;
+        let l = &p.project.levels[p.level];
+        if let Some(i) = l
+            .columns
+            .iter()
+            .rposition(|c| c.contains(pos, 3000. / scale))
+        {
+            return Some(Pick::Column(i));
+        }
+        if let Some(i) = l
+            .beams
+            .iter()
+            .rposition(|b| b.span(l).is_some_and(|s| s.contains(pos, 3000. / scale)))
+        {
+            return Some(Pick::Beam(i));
+        }
+        if let Some(i) = l
+            .walls
+            .iter()
+            .rposition(|w| w.distance(pos) <= w.width as f32 / 2. + 5000. / scale)
+        {
+            return Some(Pick::Wall(i));
+        }
+        if let Some(i) = l.footings.iter().rposition(|f| f.contains(pos)) {
+            return Some(Pick::Footing(i));
+        }
+        if let Some((s, _)) = p.project.flights(p.level).find(|(s, g)| s.hit(pos, *g)) {
+            return Some(Pick::Stair(s.id));
+        }
+        l.roofs
+            .iter()
+            .rev()
+            .find(|r| r.hit(pos, 6. / scale))
+            .map(|r| Pick::Roof(r.id))
+    }
+    /// The element under the pointer while the Select tool is idle.
+    fn hovered(&self) -> Option<Pick> {
+        let at = self.cursor.filter(|at| self.bounds.get().contains(at))?;
+        (self.tool == Tool::Select && self.drag.is_none() && !self.space_held)
+            .then(|| self.pick(at))
+            .flatten()
+    }
+    fn idle_hint(&self) -> String {
+        let p = &self.editor.plan;
+        let l = &p.project.levels[p.level];
+        let name = self.hovered().map(|pick| match pick {
+            Pick::Column(i) => format!("Column C{}", l.columns[i].id),
+            Pick::Beam(i) => format!("Beam B{}", l.beams[i].id),
+            Pick::Wall(i) => format!("Wall {}", l.walls[i].id),
+            Pick::Footing(i) => format!("Footing F{}", l.footings[i].id),
+            Pick::Stair(id) => format!("Stair ST{id}"),
+            Pick::Roof(id) => format!("Roof R{id}"),
+        });
+        if let Some(name) = name {
+            format!("{name}   ·   Click to select")
+        } else if self.selected_id().is_some() {
+            "Edit in Properties   ·   Delete to remove   ·   Esc to deselect".into()
+        } else if self.blank() {
+            "Pick a tool above to start drawing".into()
+        } else {
+            "Click an element to select it   ·   Middle drag to pan   ·   Scroll to zoom".into()
+        }
+    }
+    /// Nothing has been drawn or imported anywhere in the project.
+    fn blank(&self) -> bool {
+        let project = &self.editor.plan.project;
+        project.grids.is_empty()
+            && project.levels.iter().all(|l| l.reference.is_none())
+            && project.element_ids().is_empty()
     }
     fn click(&mut self, at: Point) {
         let target = self.snap_target(at);
@@ -1012,10 +1113,11 @@ impl Viewport {
             }
 
             Tool::Place(_) => {
-                if let Some((kind, offset, true)) = self.candidate(at) {
+                if let Some((i, kind, offset, true)) = self.candidate(at) {
                     self.editor.edit(|p| {
-                        if let Some(i) = p.selected {
-                            p.project.place(p.level, i, kind, offset)
+                        p.project.place(p.level, i, kind, offset);
+                        if p.selected.is_some() {
+                            p.selected = Some(i);
                         }
                     });
                 }
@@ -1051,50 +1153,19 @@ impl Viewport {
                     }
                     return;
                 }
-                let pos = self.world(at);
+                let pick = self.pick(at);
                 self.stair_id = None;
                 self.roof_id = None;
                 let p = &mut self.editor.plan;
-                p.beam = None;
-                p.footing = None;
-                p.column = p.project.levels[p.level]
-                    .columns
-                    .iter()
-                    .rposition(|c| c.contains(pos, 3000. / self.camera.scale));
-                if p.column.is_some() {
-                    p.selected = None;
-                    return;
-                }
-                let l = &p.project.levels[p.level];
-                p.beam = l.beams.iter().rposition(|b| {
-                    b.span(l)
-                        .is_some_and(|s| s.contains(pos, 3000. / self.camera.scale))
-                });
-                if p.beam.is_some() {
-                    p.selected = None;
-                    return;
-                }
-                p.selected = l.walls.iter().rposition(|w| {
-                    w.distance(pos) <= w.width as f32 / 2. + 5000. / self.camera.scale
-                });
-                if p.selected.is_none() {
-                    p.footing = l.footings.iter().rposition(|f| f.contains(pos));
-                    if p.footing.is_none() {
-                        self.stair_id = p
-                            .project
-                            .flights(p.level)
-                            .find(|(s, g)| s.hit(pos, *g))
-                            .map(|(s, _)| s.id);
-                        if self.stair_id.is_some() {
-                            return;
-                        }
-                        self.roof_id = l
-                            .roofs
-                            .iter()
-                            .rev()
-                            .find(|r| r.hit(pos, 6. / self.camera.scale))
-                            .map(|r| r.id);
-                    }
+                (p.column, p.beam, p.selected, p.footing) = (None, None, None, None);
+                match pick {
+                    Some(Pick::Column(i)) => p.column = Some(i),
+                    Some(Pick::Beam(i)) => p.beam = Some(i),
+                    Some(Pick::Wall(i)) => p.selected = Some(i),
+                    Some(Pick::Footing(i)) => p.footing = Some(i),
+                    Some(Pick::Stair(id)) => self.stair_id = Some(id),
+                    Some(Pick::Roof(id)) => self.roof_id = Some(id),
+                    None => {}
                 }
             }
 
@@ -1308,7 +1379,7 @@ impl Viewport {
             _ => {}
         }
     }
-    pub fn command(&mut self, key: &str) {
+    fn run(&mut self, key: &str) {
         if key == "import-dxf" {
             if let Some(path) = rfd::FileDialog::new()
                 .add_filter("DXF drawing", &["dxf"])
@@ -1570,7 +1641,11 @@ impl Viewport {
                     _ => Tool::Resize,
                 }
             }
-            "door" | "window" if self.editor.plan.selected.is_some() => {
+            "door" | "window" => {
+                // Any wall can host an opening, so no selection is needed first.
+                if self.editor.plan.selected.is_none() && !matches!(self.tool, Tool::Place(_)) {
+                    self.cancel();
+                }
                 let kind = if key == "door" {
                     Opening::Door
                 } else {
@@ -1622,8 +1697,14 @@ impl Viewport {
                     "table-csv" => "room-view.csv",
                     _ => "walls.csv",
                 };
+                self.exported = None;
                 self.message = match self.export(file) {
-                    Ok(path) => format!("Exported to {}", path.display()),
+                    Ok(path) => {
+                        let name = path.file_name().unwrap_or_default().to_string_lossy();
+                        let message = format!("Exported {name} to Downloads");
+                        self.exported = Some(path);
+                        message
+                    }
                     Err(e) => format!("Export failed · {e}"),
                 };
             }
@@ -1640,7 +1721,8 @@ impl Viewport {
                     self.fit_preview();
                 }
             }
-            "escape" | "v" => self.cancel(),
+            "escape" => self.step_back(),
+            "v" => self.cancel(),
             "w" => {
                 if let Some(i) = self.editor.plan.selected {
                     self.drawing_type = self.editor.walls()[i].wall_type;
@@ -1649,6 +1731,7 @@ impl Viewport {
                 self.tool = Tool::Wall
             }
             "z" | "y" => {
+                self.dismiss_notice();
                 if self.tool != Tool::Preview {
                     self.tool = Tool::Select;
                 }
@@ -1675,21 +1758,10 @@ impl Viewport {
                     p.project.levels[p.level].delete_wall(i);
                 }
             }),
-            "s" => {
-                self.message = if self.saved.is_none()
-                    || (self.path.exists() && Project::load(&self.path).ok() != self.saved)
-                {
-                    "Save blocked · file changed or invalid".into()
-                } else {
-                    match self.editor.plan.project.save(&self.path) {
-                        Ok(()) => {
-                            self.saved = Some(self.editor.plan.project.clone());
-                            "Saved".into()
-                        }
-                        Err(e) => format!("Save failed · {e}"),
-                    }
-                };
-            }
+            "s" => self.save(),
+            "save-as" => self.save_as(),
+            "new" => self.leave_document(session::After::New),
+            "open" => self.leave_document(session::After::Open),
             _ => {}
         }
     }
@@ -1917,16 +1989,13 @@ impl Viewport {
                 }
             });
         // During placement report the actual point that a click would commit.
-        let coordinates = cursor.map_or_else(
-            || "X        —   Y        —".to_owned(),
-            |cursor| {
-                let [x, y] = marker.map_or_else(
-                    || self.world(cursor).map(f64::from),
-                    |target| target.point.map(f64::from),
-                );
-                format!("X {:>8.3}   Y {:>8.3}", x / 1000., y / 1000.)
-            },
-        );
+        let coordinates = cursor.map_or_else(String::new, |cursor| {
+            let [x, y] = marker.map_or_else(
+                || self.world(cursor).map(f64::from),
+                |target| target.point.map(f64::from),
+            );
+            format!("X {:>8.3}   Y {:>8.3}", x / 1000., y / 1000.)
+        });
         let show_labels = self.viewing_rooms();
         let rooms = (show_labels || self.editor.plan.project.levels[level].slab.is_some())
             .then(|| self.cache.borrow_mut().get(&walls));
@@ -2198,11 +2267,13 @@ impl Viewport {
             }
         } else if let Tool::Place(kind) = self.tool {
             match candidate {
-                Some((_, offset, true)) => format!(
+                Some((_, _, offset, true)) => format!(
                     "{kind:?}   ·   {offset} mm from start   ·   Click to place   ·   Esc to finish"
                 ),
-                Some(_) => format!("{kind:?}   ·   Pick a clear span on the selected wall"),
-                None => format!("Place {kind:?}   ·   Click the selected wall   ·   Esc to finish"),
+                Some(_) => {
+                    format!("{kind:?}   ·   Doesn't fit here   ·   Pick a clear span of wall")
+                }
+                None => format!("{kind:?}   ·   Click a wall to place it   ·   Esc to finish"),
             }
         } else if let Some(direction) = self.direction {
             format!("{} elevation   ·   Esc for plan", direction.name())
@@ -2234,10 +2305,15 @@ impl Viewport {
                 self.step_mm
             )
         } else {
-            "Select a wall, column or beam   ·   Middle drag to pan   ·   Scroll to zoom".into()
+            self.idle_hint()
         };
 
+        let hovered_wall = self.hovered().and_then(|pick| match pick {
+            Pick::Wall(i) => Some(i),
+            _ => None,
+        });
         let area = bounds;
+        let uncovered = self.visible().right();
         let mut drawing = Drawing::default();
         let window = &mut drawing;
         let paint = move |window: &mut Drawing| {
@@ -2291,7 +2367,7 @@ impl Viewport {
                 if let (Some(c), Some(at)) = (hover, cursor) {
                     let label = c.label(&self.editor.plan.project);
                     let w = Drawing::label_width(&label, 12.) + 16.;
-                    let x = (at.x + 16.).min(area.right() - w - 4.).max(4.);
+                    let x = (at.x + 16.).min(uncovered - w - 4.).max(4.);
                     let y = if at.y + 48. > area.bottom() {
                         at.y - 34.
                     } else {
@@ -2367,7 +2443,7 @@ impl Viewport {
             let screen = |[x, y]: XY| {
                 camera.origin(area) + point(x as f32, -y as f32) * (camera.scale / 1000.)
             };
-            let mut draw = |w: &Wall, color, active: bool| {
+            let mut draw = |w: &Wall, color, active: bool, host: bool| {
                 let a = screen(w.a);
                 let b = screen(w.b);
                 let half = (camera.scale * w.width as f32 / 2000.).max(1.);
@@ -2432,8 +2508,8 @@ impl Viewport {
                         (o.kind == Opening::Door).then_some(o),
                     );
                 }
-                if active {
-                    if let Some((kind, offset, valid)) = candidate
+                if host || active {
+                    if let Some((_, kind, offset, valid)) = candidate.filter(|_| host)
                         && (0..=(w.length() * 1000.) as i32).contains(&offset)
                     {
                         cut(kind.width(), offset, 0x090909, None);
@@ -2455,13 +2531,15 @@ impl Viewport {
                         }
                         window.path(outline, Some(1.5), rgb(0xffffff));
                     }
-                    window.rect(
-                        Bounds {
-                            origin: a - point(4., 4.),
-                            size: size(8., 8.),
-                        },
-                        rgb(0xffffff),
-                    );
+                    if active {
+                        window.rect(
+                            Bounds {
+                                origin: a - point(4., 4.),
+                                size: size(8., 8.),
+                            },
+                            rgb(0xffffff),
+                        );
+                    }
                 }
             };
             for (i, w) in walls.iter().enumerate() {
@@ -2476,14 +2554,17 @@ impl Viewport {
                         0x575757
                     } else if active {
                         0xffffff
+                    } else if hovered_wall == Some(i) {
+                        0xdcdcdc
                     } else {
                         0xb7b7b7
                     },
                     active,
+                    candidate.is_some_and(|(host, ..)| host == i),
                 );
             }
             if let Some(w) = preview {
-                draw(&w, 0xffffff, false);
+                draw(&w, 0xffffff, false, false);
             }
             if let Some([a, b]) = offset_span {
                 let length = f64::from(b[0] - a[0]).hypot(f64::from(b[1] - a[1])) / 1000.;

@@ -1,7 +1,7 @@
 use super::*;
 use rune::{App, AppSpec, Env, Runtime};
 
-fn workspace(path: &str) -> Runtime<Viewport> {
+pub(super) fn workspace(path: &str) -> Runtime<Viewport> {
     let mut spec = AppSpec::new("CivilCAD", (1240., 800.), Viewport::new, view);
     spec.on_key = Some(keyboard);
     let mut rt = App::new(spec)
@@ -11,22 +11,22 @@ fn workspace(path: &str) -> Runtime<Viewport> {
     rt.frame(0.);
     rt
 }
-fn tap(rt: &mut Runtime<Viewport>, x: f32, y: f32) {
+pub(super) fn tap(rt: &mut Runtime<Viewport>, x: f32, y: f32) {
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.02);
 }
-fn press(rt: &mut Runtime<Viewport>, key: &str) {
+pub(super) fn press(rt: &mut Runtime<Viewport>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
     tap(rt, x, y);
 }
-fn pick(rt: &mut Runtime<Viewport>, key: &str, i: usize) {
+pub(super) fn pick(rt: &mut Runtime<Viewport>, key: &str, i: usize) {
     press(rt, key);
     rt.resolve_popup(Some(&i.to_string())).unwrap();
     rt.frame(0.02);
 }
-fn key(rt: &mut Runtime<Viewport>, key: Key) {
+pub(super) fn key(rt: &mut Runtime<Viewport>, key: Key) {
     rt.key(KeyEvent {
         key,
         mods: Default::default(),
@@ -45,6 +45,7 @@ fn ribbon_and_canvas_share_selection_and_history() {
     tap(&mut rt, x + 160., y);
     assert_eq!(rt.state.editor.walls()[0].a, [0, 0]);
     assert_eq!(rt.state.editor.walls()[0].b, [5000, 0]);
+    key(&mut rt, Key::Escape);
     key(&mut rt, Key::Escape);
     tap(&mut rt, x + 80., y);
     assert_eq!(rt.state.editor.plan.selected, Some(0));
@@ -515,8 +516,8 @@ fn global_controls_persist_and_direction_changes_the_active_view() {
         assert_eq!(rt.find("cmd-o").unwrap().1, y);
         assert!(!rt.state.ortho && !rt.state.snaps);
     }
-    pick(&mut rt, "direction", 1);
     press(&mut rt, "tab-View");
+    pick(&mut rt, "direction", 1);
     press(&mut rt, "elevation");
     assert_eq!(rt.state.direction, Some(Direction::East));
     pick(&mut rt, "direction", 2);
@@ -550,7 +551,14 @@ fn compact_window_keeps_status_and_presets_accessible() {
         .with_state(Viewport::open("examples/columns.json".into()))
         .headless_runtime((820., 400.), Env::default());
     rt.frame(0.);
-    for id in ["cmd-o", "direction", "cmd-3", "snaps", "usage", "cmd-s"] {
+    for id in [
+        "cmd-o",
+        "view-elevation",
+        "cmd-3",
+        "snaps",
+        "usage",
+        "cmd-s",
+    ] {
         let (x, y) = rt.find(id).unwrap();
         assert!(x > 0. && x < 820. && y > 0. && y < 400., "{id}: {x}, {y}");
     }
@@ -777,7 +785,7 @@ fn select_in_3d_inspect_rotate_undo_and_locate_in_plan() {
     assert_eq!(rt.state.selected_id(), Some(1));
     assert_eq!(
         rt.state.world(rt.state.bounds.get().center()),
-        [-5000., -3000.]
+        [-5000. + 135. / rt.state.camera.scale * 1000., -3000.]
     );
 }
 
@@ -799,7 +807,10 @@ fn zoom_to_3d_selection_keeps_orientation_and_centers_projected_geometry() {
     assert_eq!(rt.state.orientation, orientation);
     assert!(rt.state.camera.scale > before);
     let center = (lo + hi) * 0.5;
-    assert!((rt.state.camera.offset + center * rt.state.camera.scale).length() < 0.001);
+    assert!(
+        (rt.state.camera.offset + center * rt.state.camera.scale + point(135., 0.)).length()
+            < 0.001
+    );
 }
 
 #[test]
@@ -1074,7 +1085,10 @@ fn temporary_visibility_zoom_and_isolate_multiple_members_in_every_orientation()
     let (c, d) = original.element_bounds(0, 2).unwrap();
     press(&mut rt, "zoom-to-selection");
     let center = (a.min(c) + b.max(d)) * 0.5;
-    assert!((rt.state.camera.offset + center * rt.state.camera.scale).length() < 0.001);
+    assert!(
+        (rt.state.camera.offset + center * rt.state.camera.scale + point(135., 0.)).length()
+            < 0.001
+    );
     press(&mut rt, "isolate-element");
     for i in [4, 5, 2, 1, 0, 3] {
         pick(&mut rt, "orbit", i);
@@ -1656,7 +1670,7 @@ fn export_pdf_view_order_uses_ids_and_keeps_titles_through_rename_and_removal() 
     if let Some(target) = std::env::var_os("CIVILCAD_PDF_TEST_DIR") {
         std::fs::write(std::path::Path::new(&target).join("title.pdf"), doc).unwrap();
     }
-    press(&mut rt, "cmd-z");
+    key(&mut rt, Key::Command('z'));
     assert_eq!(
         rt.state
             .print_views()
@@ -2816,6 +2830,8 @@ fn wall_chain_and_restart_preserve_completed_segments_and_history() {
     assert_eq!(rt.state.editor.walls().len(), 2);
     assert_eq!(rt.state.editor.walls()[1].a, [0, 3000]);
     key(&mut rt, Key::Escape);
+    assert!(rt.state.tool == Tool::Wall && rt.state.start.is_none());
+    key(&mut rt, Key::Escape);
     assert!(rt.find("wall-chain").is_none());
     press(&mut rt, "cmd-z");
     assert_eq!(rt.state.editor.walls().len(), 1);
@@ -3020,7 +3036,7 @@ fn export_opening_edges_follow_geometry_and_reopen_as_one_undoable_placement() {
 fn opening_centres_cancel_and_removal_only_drop_dependent_spans() {
     let mut rt = wall_dimension_workspace();
     pick(&mut rt, "wall-references", 1);
-    press(&mut rt, "cancel-wall-dimension");
+    press(&mut rt, "tool-done");
     assert!(rt.state.editor.plan.project.levels[0].dimensions.is_empty());
     let mut rt = wall_dimension_workspace();
     pick(&mut rt, "wall-references", 1);
@@ -3291,6 +3307,7 @@ fn reposition_stair_preserves_id_and_releases_old_cut() {
     tap(&mut rt, x - 64., y - 96.);
     press(&mut rt, "stair-reposition");
     tap(&mut rt, x, y);
+    key(&mut rt, Key::Escape);
     key(&mut rt, Key::Escape);
     assert_eq!(rt.state.editor.plan.project.slab_geometry(1).1, vec![21]);
     tap(&mut rt, x - 64., y - 96.);

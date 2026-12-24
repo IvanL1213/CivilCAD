@@ -37,7 +37,10 @@ fn main() {
     spec.min_size = Some((820., 400.));
     spec.on_key = Some(viewport::keyboard);
     spec.setup = Some(|v, wake| v.usage.start(wake));
-    spec.poll = Some(|v, _, _| v.usage.poll());
+    spec.poll = Some(|v, _, _| {
+        let expired = v.expire_notice(std::time::Instant::now());
+        v.usage.poll() || expired
+    });
     App::new(spec)
         .on_key_capture(viewport::Viewport::cycle_key)
         .on_focus(|v, focused, _| {

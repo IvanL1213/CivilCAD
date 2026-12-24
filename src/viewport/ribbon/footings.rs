@@ -26,13 +26,11 @@ pub(super) fn tools(v: &Viewport, r: El) -> El {
                 } else {
                     "Column supports"
                 },
-                line()
-                    .child(
-                        button("Place", true, v.pad_points().is_ok())
-                            .key("pad-finish")
-                            .on_press(Viewport::finish_pads),
-                    )
-                    .child(action("Cancel", Viewport::cancel)),
+                line().child(
+                    button("Place", true, v.pad_points().is_ok())
+                        .key("pad-finish")
+                        .on_press(Viewport::finish_pads),
+                ),
             ))
             .child(group(
                 "Selection",
@@ -42,18 +40,17 @@ pub(super) fn tools(v: &Viewport, r: El) -> El {
             ))
             .child(group("Width × depth × thickness · mm", types));
     }
-    r.child(group("Placement", action("Finish", Viewport::cancel)))
-        .child(group(
-            "Multiple",
-            line()
-                .child(action("At columns", |s| s.begin_pad_batch(false)).key("pads-at-columns"))
-                .child(action("At grids", |s| s.begin_pad_batch(true)).key("pads-at-grids")),
-        ))
-        .child(group("Width × depth × thickness · mm", types))
-        .child(group(
-            format!("{} pads · {volume:.3} m³", pads.len()),
-            caption("Click to place", 13., INK),
-        ))
+    r.child(group(
+        "Multiple",
+        line()
+            .child(action("At columns", |s| s.begin_pad_batch(false)).key("pads-at-columns"))
+            .child(action("At grids", |s| s.begin_pad_batch(true)).key("pads-at-grids")),
+    ))
+    .child(group("Width × depth × thickness · mm", types))
+    .child(group(
+        format!("{} pads · {volume:.3} m³", pads.len()),
+        caption("Click to place", 13., INK),
+    ))
 }
 pub(super) fn details(v: &Viewport, i: usize, mut r: El) -> El {
     let p = &v.editor.plan;
@@ -75,7 +72,7 @@ pub(super) fn details(v: &Viewport, i: usize, mut r: El) -> El {
     ] {
         let resized = move |d: i32| {
             let mut next = f;
-            let n = (i32::from(value) + d) as u16;
+            let n = (i32::from(value) + d).clamp(0, u16::MAX.into()) as u16;
             match name {
                 "Width" => next.width = n,
                 "Depth" => next.depth = n,
@@ -86,6 +83,8 @@ pub(super) fn details(v: &Viewport, i: usize, mut r: El) -> El {
         r = r.child(detail(
             name,
             stepper(
+                v,
+                name,
                 format!("{value} mm"),
                 if name == "Thickness" { 50 } else { 100 },
                 |d| l.valid_footing(resized(d), Some(i)),

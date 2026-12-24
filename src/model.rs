@@ -1659,6 +1659,10 @@ impl Editor {
         }
         self.undo.push(std::mem::replace(&mut self.plan, next));
     }
+    /// Whether undo, or redo, has anything to act on.
+    pub fn can_step(&self, redo: bool) -> bool {
+        !if redo { &self.redo } else { &self.undo }.is_empty()
+    }
     /// Returns whether the geometry or active level needs reframing.
     pub fn history(&mut self, redo: bool) -> bool {
         self.lock_conflict = false;

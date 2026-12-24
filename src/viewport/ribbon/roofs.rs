@@ -9,16 +9,20 @@ fn forms(r: Roof) -> El {
         |s, i| s.change_roof(|r| r.form = Form::ALL[i]),
     )
 }
-fn pitch(r: Roof) -> El {
+fn pitch(v: &Viewport, r: Roof) -> El {
     stepper(
+        v,
+        "Pitch",
         format!("{}°", r.pitch),
         1,
         |d| (1..=75).contains(&(i32::from(r.pitch) + d)),
         |s, d| s.change_roof(|r| r.pitch = (i32::from(r.pitch) + d) as u16),
     )
 }
-fn overhang(r: Roof) -> El {
+fn overhang(v: &Viewport, r: Roof) -> El {
     stepper(
+        v,
+        "Overhang",
         format!("{} mm", r.overhang),
         50,
         |d| (0..=5000).contains(&(i32::from(r.overhang) + d)),
@@ -29,33 +33,32 @@ pub(super) fn tools(v: &Viewport, mut row: El) -> El {
     let r = v.roof_draft;
     row = row.child(group("Roof by footprint", forms(r)));
     if r.form != Form::Flat {
-        row = row.child(group("Pitch", pitch(r)).key("roof-pitch"));
+        row = row.child(group("Pitch", pitch(v, r)).key("roof-pitch"));
     }
-    row = row.child(group("Overhang", overhang(r)));
-    let mut actions = line().gap(5.);
+    row = row.child(group("Overhang", overhang(v, r)));
     if let Some(roof) = v.roof_from_walls() {
-        actions = actions.child(
+        row = row.child(group(
+            "Placement",
             action("Use wall extents", move |s| s.finish_roof(roof))
                 .key("roof-fit")
                 .help("Use the bounding rectangle of all walls on this level"),
-        );
+        ));
     }
-    row.child(group(
-        "Placement",
-        actions.child(action("Cancel", Viewport::cancel).key("roof-cancel")),
-    ))
+    row
 }
 pub(super) fn details(v: &Viewport, mut panel: El, r: Roof) -> El {
     panel = panel.child(detail(format!("Roof R{}", r.id), forms(r)));
     panel = attach_controls(v, r, panel);
     if r.form != Form::Flat {
-        panel = panel.child(detail("Pitch", pitch(r)).key("roof-pitch"));
+        panel = panel.child(detail("Pitch", pitch(v, r)).key("roof-pitch"));
     }
     panel
-        .child(detail("Overhang", overhang(r)))
+        .child(detail("Overhang", overhang(v, r)))
         .child(detail(
             "Base above level",
             stepper(
+                v,
+                "Base above level",
                 format!("{} mm", r.base),
                 100,
                 |d| (-20000..=100000).contains(&(r.base + d)),
@@ -65,6 +68,8 @@ pub(super) fn details(v: &Viewport, mut panel: El, r: Roof) -> El {
         .child(detail(
             "Vertical thickness",
             stepper(
+                v,
+                "Vertical thickness",
                 format!("{} mm", r.thickness),
                 25,
                 |d| (50..=1500).contains(&(i32::from(r.thickness) + d)),

@@ -132,7 +132,7 @@ pub(super) fn options(id: Option<u64>, mut a: El) -> El {
                         .edit(|p| p.project.sheet_sets.retain(|set| set.id != id));
                     s.ui.sheet_set = None;
                     s.ui.form = None;
-                    s.message = "Sheet set deleted · Undo to restore".into();
+                    s.report_deletion("sheet set".into());
                 })
                 .key("delete-set"),
             );
@@ -309,12 +309,10 @@ pub(super) fn table(v: &Viewport) -> (El, String, String) {
                     order,
                 )),
         ),
-        if v.message.is_empty() && v.ui.separate_files {
+        if v.ui.separate_files {
             "Filename fields   {project}   {set}   {page}   {number}   {name}     ·     .pdf added automatically".into()
-        } else if v.message.is_empty() {
-            "Choose views and enter a set name · Apply to keep changes".into()
         } else {
-            v.message.clone()
+            "Choose views and enter a set name · Apply to keep changes".into()
         },
         "Esc to cancel".into(),
     )
