@@ -190,11 +190,7 @@ pub(super) fn table(v: &Viewport) -> (El, String, String) {
     }
     (
         body,
-        if v.message.is_empty() {
-            "Project-wide drawing details · Numbers beside fields are character limits".into()
-        } else {
-            v.message.clone()
-        },
+        "Project-wide drawing details · Numbers beside fields are character limits".into(),
         "Esc to cancel".into(),
     )
 }

@@ -25,6 +25,7 @@ pub(super) fn field(edit: &TextEdit, key: &str, name: &str) -> El {
         .placeholder(name.to_owned(), rgb(MUTED))
         .color(rgb(INK))
         .fill(rgb(0x111111))
+        .border(1., rgb(0x464646))
         .radius(5.)
         .size(185., 32.)
         .px(8.)
@@ -34,6 +35,11 @@ impl Form {
         v.ui.form = Some(self);
         v.ui.first = TextEdit::new(a);
         v.ui.second = TextEdit::new(b);
+        // The first field is ready to type into, with its old text ready to replace.
+        if !matches!(self, Self::Metadata) {
+            v.ui.first.set_selection(0, a.len());
+            v.ui.first.focused = true;
+        }
         v.message.clear()
     }
     fn formula_preview(v: &Viewport, id: u64) -> Result<String, &'static str> {
@@ -160,189 +166,358 @@ impl Form {
             v.message = e.into()
         }
     }
+    fn close(s: &mut Viewport) {
+        s.ui.form = None;
+        s.message.clear()
+    }
+    /// Ribbon actions for the editors that use the whole workspace.
     pub(super) fn controls(self, v: &Viewport, r: El) -> El {
-        let mut labels = ["Start".to_owned(), "End".to_owned()];
-        let mut cutback_title = String::new();
-        if let Self::BeamEnds(target) = self {
-            let p = &v.editor.plan;
-            let scope = match target {
-                structure::Ends::Defaults => "New beams".to_owned(),
-                structure::Ends::Selection => {
-                    if let Some(i) = p.beam
-                        && v.multi.is_empty()
-                    {
-                        let beam = p.project.levels[p.level].beams[i];
-                        labels = [
-                            format!("Start · C{}", beam.supports[0]),
-                            format!("End · C{}", beam.supports[1]),
-                        ];
-                        format!("B{}", beam.id)
-                    } else {
-                        format!("{} beams", v.multi.len())
-                    }
-                }
-            };
-            cutback_title = format!("{scope} · cutback in mm   + gap   − extend");
+        let mut a = line().gap(6.);
+        if let Self::SheetSet(id) = self {
+            a = a.child(
+                field(&v.ui.first, "first", "Set name")
+                    .on_edit(|s: &mut Viewport| &mut s.ui.first)
+                    .on_submit(move |s: &mut Viewport, _| self.submit(s, true)),
+            );
+            a = sets::options(id, a);
         }
-        let (title, first, second) = match self {
-            Self::Formula(_) => (
-                "Equality formula · {n}  {gap}  {total}  {gap_mm}  {total_mm}",
-                "Label pattern",
-                None,
-            ),
-            Self::BoxAngle => ("Section box · rotation about Z", "Degrees", None),
-            Self::BoxLimits(axis) => {
-                labels = ["Minimum".into(), "Maximum".into()];
-                (
-                    [
-                        "X limits · metres",
-                        "Y limits · metres",
-                        "Z limits · metres",
-                    ][axis],
-                    "Minimum",
-                    Some("Maximum"),
-                )
-            }
-            Self::BeamEnds(_) => (cutback_title.as_str(), "Keep start", Some("Keep end")),
-            Self::Metadata => {
-                return r.child(group(
-                    "Project title block",
-                    line()
-                        .child(
-                            button("Apply", true, true)
-                                .key("apply-form")
-                                .on_press(move |s: &mut Viewport| self.submit(s, true)),
-                        )
-                        .child(action("Cancel", |s| {
-                            s.ui.form = None;
-                            s.message.clear();
-                        })),
-                ));
-            }
-            Self::SheetSet(_) => ("PDF sheet set", "Set name", None),
-            Self::NamedView(_) => ("3D view", "Name this view", None),
-            Self::Level => ("Level name", "Blank to reset", None),
-            Self::Type(..) => ("Wall type", "Type name", None),
-            Self::Material(..) => (
-                "Material",
-                "Material name",
-                Some("Density · kg/m³ (optional)"),
-            ),
-            Self::Room(..) => ("Room label", "Number", Some("Room name")),
+        r.child(group(
+            if matches!(self, Self::Metadata) {
+                "Project title block"
+            } else {
+                "PDF sheet set"
+            },
+            a.child(self.apply_button("Apply"))
+                .child(action("Cancel", Self::close).key("cancel-form")),
+        ))
+    }
+    fn apply_button(self, label: &str) -> El {
+        button(label, true, true)
+            .key("apply-form")
+            .on_press(move |s: &mut Viewport| self.submit(s, true))
+    }
+    fn labels(self, v: &Viewport) -> (String, &'static str, String, Option<String>) {
+        let two = |title: &str, help, a: &str, b: &str| {
+            (title.to_owned(), help, a.to_owned(), Some(b.to_owned()))
         };
-        let mut a = line();
-        if matches!(self, Self::BeamEnds(_) | Self::BoxLimits(_)) {
-            a = a.child(caption(&labels[0], 13., INK));
-        }
-        a = a.child(
-            field(&v.ui.first, "first", first)
-                .w(if matches!(self, Self::Formula(_)) {
-                    320.
+        let one = |title: &str, help, a: &str| (title.to_owned(), help, a.to_owned(), None);
+        match self {
+            Self::Formula(_) => one(
+                "Equality label",
+                "Use {n}, {gap}, {total}, {gap_mm} and {total_mm} where values should appear.",
+                "Label pattern",
+            ),
+            Self::BoxAngle => one(
+                "Rotate section box",
+                "Counterclockwise from project X. Enter 0 to reset.",
+                "Angle in degrees",
+            ),
+            Self::BoxLimits(axis) => two(
+                &format!("Section box · {} limits", ["X", "Y", "Z"][axis]),
+                if axis < 2 && v.section_box.is_some_and(|b| b.angle != 0.) {
+                    "Metres from the project origin, along the rotated box. Rounded to 1 mm."
                 } else {
-                    185.
-                })
+                    "Project coordinates in metres. Rounded to 1 mm."
+                },
+                "Minimum",
+                "Maximum",
+            ),
+            Self::BeamEnds(structure::Ends::Defaults) => two(
+                "End cutbacks for new beams",
+                "Millimetres. Positive leaves a gap, negative extends the beam.",
+                "Start",
+                "End",
+            ),
+            Self::BeamEnds(structure::Ends::Selection) => {
+                let p = &v.editor.plan;
+                let help = "Millimetres. Positive leaves a gap, negative extends the beam. Leave a field blank to keep its value.";
+                match p.beam.filter(|_| v.multi.is_empty()) {
+                    Some(i) => {
+                        let beam = p.project.levels[p.level].beams[i];
+                        two(
+                            &format!("End cutbacks for B{}", beam.id),
+                            help,
+                            &format!("Start · C{}", beam.supports[0]),
+                            &format!("End · C{}", beam.supports[1]),
+                        )
+                    }
+                    None => two(
+                        &format!("End cutbacks for {} beams", v.multi.len()),
+                        help,
+                        "Start",
+                        "End",
+                    ),
+                }
+            }
+            Self::NamedView(Some(_)) => one("Edit 3D view", "", "View name"),
+            Self::NamedView(None) => one(
+                "Save 3D view",
+                "Keeps the current camera, level and style.",
+                "View name",
+            ),
+            Self::Level => one(
+                "Rename level",
+                "Leave blank to go back to the automatic name.",
+                "Level name",
+            ),
+            Self::Type(_, None) => one(
+                "New wall type",
+                "Starts from this wall and is assigned to it.",
+                "Type name",
+            ),
+            Self::Type(..) => one("Rename wall type", "", "Type name"),
+            Self::Material(_, None) => two(
+                "New material",
+                "",
+                "Material name",
+                "Density in kg/m³ (optional)",
+            ),
+            Self::Material(..) => two(
+                "Edit material",
+                "",
+                "Material name",
+                "Density in kg/m³ (optional)",
+            ),
+            Self::Room(_, slot) => two(
+                if slot.is_some() {
+                    "Edit room label"
+                } else {
+                    "Name room"
+                },
+                "",
+                "Number",
+                "Room name",
+            ),
+            Self::SheetSet(_) | Self::Metadata => one("", "", ""),
+        }
+    }
+    pub(super) fn dialog(self, v: &Viewport) -> El {
+        let (title, help, first, second) = self.labels(v);
+        let input = |edit: &TextEdit, key: &str, name: &str| {
+            field(edit, key, name)
+                .w_full()
+                .h(34.)
+                // The label is right above, so an empty field looks empty.
+                .placeholder("", rgb(MUTED))
+        };
+        let mut body = col().w_full().gap(14.);
+        if !help.is_empty() {
+            body = body.child(prose(help, 13., MUTED));
+        }
+        let has_second = second.is_some();
+        body = body.child(detail(
+            first.clone(),
+            input(&v.ui.first, "first", &first)
                 .on_edit(|s: &mut Viewport| &mut s.ui.first)
                 .on_submit(move |s: &mut Viewport, tx| {
-                    if second.is_some() {
+                    if has_second {
                         tx.focus("second", false)
                     } else {
                         self.submit(s, true)
                     }
                 }),
-        );
-        if let Self::Formula(id) = self {
-            a = a
-                .child(
-                    action("Metres", |s| {
-                        s.ui.first = TextEdit::new(crate::dimensions::Equality::DEFAULT_FORMULA)
-                    })
-                    .key("formula-m"),
-                )
-                .child(
-                    action("Millimetres", |s| {
-                        s.ui.first = TextEdit::new("{n} x {gap_mm} = {total_mm} mm")
-                    })
-                    .key("formula-mm"),
-                );
-            let preview = Self::formula_preview(v, id).unwrap_or_else(str::to_owned);
-            a = a.child(caption(preview, 13., INK));
-        }
-        if let Self::SheetSet(id) = self {
-            a = sets::options(id, a);
-        }
-        if let Self::NamedView(id) = self {
-            a = named::options(v, id, a);
-        }
-        if matches!(self, Self::BeamEnds(_) | Self::BoxLimits(_)) {
-            a = a.child(caption(&labels[1], 13., INK));
-        }
+        ));
         if let Some(name) = second {
-            a = a.child(
-                field(&v.ui.second, "second", name)
+            body = body.child(detail(
+                name.clone(),
+                input(&v.ui.second, "second", &name)
                     .on_edit(|s: &mut Viewport| &mut s.ui.second)
                     .on_submit(move |s: &mut Viewport, _| self.submit(s, true)),
-            )
+            ));
         }
-        if matches!(self, Self::BeamEnds(_)) {
-            a = a.child(
-                action("Flush", |v| {
-                    v.ui.first = TextEdit::new("0");
-                    v.ui.second = TextEdit::new("0");
-                })
-                .key("flush-ends"),
+        match self {
+            Self::Formula(id) => {
+                let preview = Self::formula_preview(v, id).unwrap_or_else(str::to_owned);
+                body = body
+                    .child(
+                        line()
+                            .child(
+                                action("Metres", |s| {
+                                    s.ui.first =
+                                        TextEdit::new(crate::dimensions::Equality::DEFAULT_FORMULA)
+                                })
+                                .key("formula-m"),
+                            )
+                            .child(
+                                action("Millimetres", |s| {
+                                    s.ui.first = TextEdit::new("{n} x {gap_mm} = {total_mm} mm")
+                                })
+                                .key("formula-mm"),
+                            ),
+                    )
+                    .child(detail("Preview", prose(preview, 13., INK)));
+            }
+            Self::NamedView(id) => {
+                body = body.child(named::options(v, id, line().gap(6.)));
+            }
+            Self::BeamEnds(_) => {
+                body = body.child(
+                    line().child(
+                        action("Flush both ends", |v| {
+                            v.ui.first = TextEdit::new("0");
+                            v.ui.second = TextEdit::new("0");
+                        })
+                        .key("flush-ends"),
+                    ),
+                );
+            }
+            _ => {}
+        }
+        body = body.child(shell::problem(&v.message));
+        let mut actions = line().w_full().gap(8.);
+        if let Self::NamedView(Some(id)) = self {
+            actions = actions.child(named::remove(id));
+        }
+        actions = actions
+            .child(el().grow(1.))
+            .child(action("Cancel", Self::close).key("cancel-form"));
+        if matches!(self, Self::Material(_, None)) {
+            actions = actions.child(
+                action("Add to library", move |s| self.submit(s, false))
+                    .help("Create it without assigning it to this wall type"),
             );
         }
-        a = a.child(
-            button(
-                if matches!(self, Self::Material(_, None) | Self::Type(_, None)) {
-                    "Create and assign"
-                } else {
-                    "Apply"
-                },
-                true,
-                true,
-            )
-            .key("apply-form")
-            .on_press(move |s: &mut Viewport| self.submit(s, true)),
-        );
-        if let Self::NamedView(Some(id)) = self {
-            a = a.child(named::remove(id));
-        }
-        if matches!(self, Self::Material(_, None)) {
-            a = a.child(action("Add to library only", move |s| {
-                self.submit(s, false)
-            }))
-        }
-        r.child(group(
+        let apply = match self {
+            Self::Material(_, None) | Self::Type(_, None) => "Create and assign",
+            Self::NamedView(None) => "Save view",
+            Self::Level | Self::Type(..) => "Rename",
+            _ => "Apply",
+        };
+        shell::dialog(
             title,
-            a.child(action("Cancel", |s| {
-                s.ui.form = None;
-                s.message.clear()
-            })),
-        ))
+            body,
+            actions.child(self.apply_button(apply)),
+            Self::close,
+        )
     }
 }
+/// A value being typed in place of a stepper's reading.
+pub(super) struct Typing {
+    name: String,
+    owner: Option<u64>,
+    pub(super) edit: TextEdit,
+}
+/// Nudge a value with − and +, or click the reading and type it exactly.
 pub(super) fn stepper(
+    v: &Viewport,
+    name: impl Into<String>,
     value: impl Into<String>,
     step: i32,
     valid: impl Fn(i32) -> bool,
     change: impl Fn(&mut Viewport, i32) + Copy + 'static,
 ) -> El {
-    let step_button = move |d| {
+    let (name, value) = (name.into(), value.into());
+    let owner = v.selected_id();
+    let digits = value
+        .trim_end_matches(|c: char| !c.is_ascii_digit())
+        .to_owned();
+    if let (Some(t), Ok(current)) = (
+        v.ui.typing
+            .as_ref()
+            .filter(|t| t.name == name && t.owner == owner),
+        digits.parse::<i32>(),
+    ) {
+        let expected = t.edit.text.clone();
+        let delta = expected
+            .trim()
+            .trim_end_matches("mm")
+            .trim_end_matches('°')
+            .trim()
+            .parse::<i32>()
+            .ok()
+            .and_then(|n| n.checked_sub(current))
+            .filter(|&d| d == 0 || d.unsigned_abs() < 1_000_000 && valid(d));
+        // The text was checked against this frame's model, so apply only that text.
+        let commit = move |s: &mut Viewport, keep_invalid: bool| {
+            let current = s.selected_id() == owner
+                && s.ui
+                    .typing
+                    .as_ref()
+                    .is_some_and(|t| t.edit.text == expected);
+            match delta.filter(|_| current) {
+                Some(d) => {
+                    s.ui.typing = None;
+                    if d != 0 {
+                        change(s, d)
+                    }
+                }
+                None if keep_invalid => {}
+                None => s.ui.typing = None,
+            }
+        };
+        let blur = commit.clone();
+        return line().child(
+            field(&t.edit, "exact-value", &name)
+                .size(132., 29.)
+                .py(5.)
+                .invalid(delta.is_none())
+                .border(1., rgb(if delta.is_some() { WHITE } else { 0xffb4a8 }))
+                .help(if delta.is_some() {
+                    "Enter to apply · Esc to cancel"
+                } else {
+                    "This value isn't allowed here"
+                })
+                .on_edit(|s: &mut Viewport| {
+                    &mut s
+                        .ui
+                        .typing
+                        .get_or_insert_with(|| Typing {
+                            name: String::new(),
+                            owner: None,
+                            edit: Default::default(),
+                        })
+                        .edit
+                })
+                .on_submit(move |s: &mut Viewport, _| commit(s, true))
+                .on_focus_change(move |s: &mut Viewport, focused, _| {
+                    if !focused {
+                        blur(s, false)
+                    }
+                }),
+        );
+    }
+    let step_button = |d: i32| {
+        let label = format!("{} {name}", if d < 0 { "Decrease" } else { "Increase" });
         button(if d < 0 { "−" } else { "+" }, false, valid(d))
+            .label(label.clone())
+            .help(label)
             .on_press(move |s: &mut Viewport| change(s, d))
     };
-    line()
-        .child(step_button(-step))
+    let (less, more) = (step_button(-step), step_button(step));
+    let reading = el()
+        .key(format!("type-{name}"))
+        .role("button")
+        .label(format!("{name}, {value}"))
+        .help("Click to type an exact value")
+        .focusable(true)
+        .cursor(Cursor::Text)
+        .min_w(74.)
+        .h(29.)
+        .px(4.)
+        .radius(5.)
+        .center()
+        .fill(rgb(0x101010))
+        .border(1., rgb(0x393939))
+        .hover(rgb(0x333333))
         .child(caption(value, 13., INK))
-        .child(step_button(step))
+        .on_press(move |s: &mut Viewport| {
+            let mut edit = TextEdit::new(&digits);
+            edit.set_selection(0, digits.len());
+            edit.focused = true;
+            s.ui.typing = Some(Typing {
+                name: name.clone(),
+                owner,
+                edit,
+            });
+        });
+    line().child(less).child(reading).child(more)
 }
 pub(super) fn material_tools(v: &Viewport, mut r: El) -> El {
     let p = &v.editor.plan;
     let project = &p.project;
 
     if let Some(k) = p.selected.and_then(|i| v.editor.walls()[i].wall_type) {
-        r = materials(project, k, r, v.ui.layer_index)
+        r = materials(v, k, r)
     } else {
         r = r.child(group(
             "Core material & layers",
@@ -384,13 +559,14 @@ pub(super) fn detail(title: impl Into<String>, content: El) -> El {
 }
 
 pub(super) fn inspector(v: &Viewport) -> Option<El> {
-    if v.closing || v.ui.form.is_some() {
+    if !v.properties_open() {
         return None;
     }
     let panel = col()
         .key("properties")
-        .w(270.)
-        .h_full()
+        .hit()
+        .pin(None, Some(0.), Some(0.), Some(0.))
+        .w(session::PROPERTIES)
         .padding(14.)
         .gap(14.)
         .fill(rgb(PANEL))
@@ -512,7 +688,7 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
                 ))
                 .child(detail(
                     "Thickness",
-                    rooms::slab_controls(slab.thickness_mm as i32),
+                    rooms::slab_controls(v, slab.thickness_mm as i32),
                 )),
         );
     }
@@ -558,9 +734,15 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
                 "Width".to_owned()
             },
             stepper(
+                v,
+                "Width",
                 format!("{core} mm"),
                 50,
-                |d| if d < 0 { core > 50 } else { w.width < 1000 },
+                |d| match d {
+                    -50 => core > 50,
+                    50 => w.width < 1000,
+                    _ => (50 + i32::from(extra)..=1000).contains(&(i32::from(w.width) + d)),
+                },
                 move |s, d| {
                     s.editor.edit(|p| {
                         let width = (p.project.levels[p.level].walls[i].width as i32 + d)
@@ -580,9 +762,15 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
             detail(
                 "Height",
                 stepper(
+                    v,
+                    "Height",
                     format!("{height} mm"),
                     100,
-                    |d| if d < 0 { height > min } else { height < 20000 },
+                    |d| match d {
+                        -100 => height > min,
+                        100 => height < 20000,
+                        _ => (min..=20000).contains(&(height + d)),
+                    },
                     move |s, d| {
                         s.editor.edit(|p| {
                             p.project.levels[p.level].walls[i].height =
@@ -660,6 +848,8 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
             r = r.child(detail(
                 format!("{field:?}"),
                 stepper(
+                    v,
+                    format!("{field:?}"),
                     format!("{value} mm"),
                     100,
                     |d| w.fits(&ins.changed(field, d)),
@@ -702,9 +892,21 @@ pub(super) fn inspector(v: &Viewport) -> Option<El> {
             .key("remove-opening"),
         )
     }
+    r = r.child(
+        line()
+            .child(action("Move", |s| s.command("m")).key("wall-move"))
+            .child(action("Copy", |s| s.command("c")).key("wall-copy"))
+            .child(
+                action("Delete wall", |s| s.command("delete"))
+                    .key("wall-delete")
+                    .help("Delete · Undo to restore"),
+            ),
+    );
     Some(r)
 }
-fn materials(project: &Project, k: usize, mut r: El, layer_index: usize) -> El {
+fn materials(v: &Viewport, k: usize, mut r: El) -> El {
+    let project = &v.editor.plan.project;
+    let layer_index = v.ui.layer_index;
     let t = &project.wall_types[k];
     let current = t.material;
     let mut a = line().child(action("New material", move |s| {
@@ -789,9 +991,18 @@ fn materials(project: &Project, k: usize, mut r: El, layer_index: usize) -> El {
                     .edit(|p| p.project.change_layers(k, |ls| ls[i].left = !ls[i].left))
             }))
             .child(stepper(
+                v,
+                "Finish thickness",
                 format!("{} mm", l.width),
                 5,
-                |d| if d < 0 { l.width > 5 } else { t.width <= 995 },
+                |d| match d {
+                    -5 => l.width > 5,
+                    5 => t.width <= 995,
+                    _ => {
+                        i32::from(l.width) + d >= 5
+                            && (50..=1000).contains(&(i32::from(t.width) + d))
+                    }
+                },
                 move |s, d| {
                     s.editor.edit(|p| {
                         p.project

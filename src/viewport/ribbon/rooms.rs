@@ -14,6 +14,12 @@ impl Viewport {
 pub(super) fn rooms(v: &Viewport, mut r: El) -> El {
     let p = &v.editor.plan;
     let l = &p.project.levels[p.level];
+    let rooms = v.rooms();
+    let area = rooms.iter().map(|r| r.area).sum::<f64>();
+    r = r.child(group(
+        format!("{} rooms  ·  {area:.2} m²", rooms.len()),
+        commands(v, &[("rooms", "Rooms"), ("schedule", "Room schedule")]),
+    ));
     if v.tool == Tool::Schedule {
         let mut filters = line();
         for status in [
@@ -49,22 +55,9 @@ pub(super) fn rooms(v: &Viewport, mut r: El) -> El {
             .child(group("Filter", filters))
             .child(group(
                 "Visible rows",
-                commands(
-                    v,
-                    &[
-                        ("table-csv", "CSV"),
-                        ("table-pdf", "A3 PDF"),
-                        ("escape", "Back to plan"),
-                    ],
-                ),
+                commands(v, &[("table-csv", "CSV"), ("table-pdf", "A3 PDF")]),
             ));
     }
-    let rooms = v.rooms();
-    let area = rooms.iter().map(|r| r.area).sum::<f64>();
-    r = r.child(group(
-        format!("{} rooms  ·  {area:.2} m²", rooms.len()),
-        commands(v, &[("rooms", "Rooms"), ("schedule", "Room schedule")]),
-    ));
     if v.slab_selected {
         return r;
     }
@@ -79,7 +72,7 @@ pub(super) fn rooms(v: &Viewport, mut r: El) -> El {
                     slab.volume(p.project.slab_area(p.level))
                 )
             },
-            slab_controls(t),
+            slab_controls(v, t),
         ))
     } else {
         r = r.child(group(
@@ -283,9 +276,11 @@ pub(super) fn room_details(v: &Viewport, mut r: El, i: usize) -> El {
     r
 }
 
-pub(super) fn slab_controls(t: i32) -> El {
+pub(super) fn slab_controls(v: &Viewport, t: i32) -> El {
     line()
         .child(stepper(
+            v,
+            "Slab thickness",
             format!("{t} mm"),
             25,
             move |d| (50..=1000).contains(&(t + d)),

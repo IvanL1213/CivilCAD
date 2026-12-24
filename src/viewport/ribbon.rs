@@ -18,6 +18,7 @@ mod review;
 mod roofs;
 mod rooms;
 mod sets;
+mod shell;
 mod structure;
 use project::*;
 use properties::*;
@@ -48,6 +49,7 @@ pub(super) struct Ribbon {
     pub(super) align_preference: align::Preference,
     opening: Option<u64>,
     form: Option<Form>,
+    typing: Option<Typing>,
     metadata: metadata::Draft,
     view_options: named::Options,
     first: TextEdit,
@@ -69,7 +71,7 @@ pub(super) struct Ribbon {
 }
 const HEADER: f32 = 42.;
 const RIBBON: f32 = 84.;
-const STATUS: f32 = 28.;
+const STATUS: f32 = 34.;
 const FOOTER: f32 = 35.;
 const INK: u32 = 0xededed;
 const MUTED: u32 = 0xacacac;
@@ -77,6 +79,10 @@ const WHITE: u32 = 0xffffff;
 const PANEL: u32 = 0x1b1b1b;
 fn caption(s: impl Into<String>, sz: f32, c: u32) -> El {
     text(s.into()).font(TextStyle::new(sz, 500.)).color(rgb(c))
+}
+/// Text that wraps within its container instead of running past it.
+fn prose(s: impl Into<String>, sz: f32, c: u32) -> El {
+    caption(s, sz, c).wrap().w_full()
 }
 fn line() -> El {
     row().center_y().gap(4.)
@@ -122,6 +128,7 @@ fn button(label: impl Into<String>, active: bool, enabled: bool) -> El {
                 INK
             },
         ));
+    let b = if active { b.checked(true) } else { b };
     if enabled {
         b.focusable(true)
             .cursor(Cursor::Pointer)
@@ -156,6 +163,7 @@ fn tool_button(key: &str, label: &str, active: bool, enabled: bool) -> El {
         .fill(rgb(if active { WHITE } else { PANEL }))
         .child(rune::icon(icon, 21.).color(rgb(ink)))
         .child(caption(label, 12., ink));
+    let b = if active { b.checked(true) } else { b };
     if enabled {
         b.focusable(true)
             .cursor(Cursor::Pointer)
@@ -167,18 +175,7 @@ fn tool_button(key: &str, label: &str, active: bool, enabled: bool) -> El {
 fn cmd(v: &Viewport, key: &'static str, label: &'static str) -> El {
     let needs_wall = matches!(
         key,
-        "door"
-            | "window"
-            | "m"
-            | "c"
-            | "r"
-            | "l"
-            | "x"
-            | "j"
-            | "t"
-            | "p"
-            | "delete"
-            | "dimension-wall"
+        "m" | "c" | "r" | "l" | "x" | "j" | "t" | "p" | "delete" | "dimension-wall"
     );
     let column_action = v.editor.plan.column.is_some() && matches!(key, "m" | "c" | "r" | "delete");
     let enabled = (!needs_wall
@@ -199,6 +196,7 @@ fn cmd(v: &Viewport, key: &'static str, label: &'static str) -> El {
             "views-3d" => !v.print_views().is_empty(),
             "section" => v.cut.is_some(),
             "sections" => !v.editor.plan.project.sections.is_empty(),
+            "door" | "window" => !v.editor.walls().is_empty(),
             _ => true,
         };
     let active = matches!(
@@ -214,6 +212,9 @@ fn cmd(v: &Viewport, key: &'static str, label: &'static str) -> El {
             | ("c", Tool::Column(Placement::Copy))
             | ("door", Tool::Place(Opening::Door))
             | ("window", Tool::Place(Opening::Window))
+            | ("stair", Tool::Stair)
+            | ("roof", Tool::Roof)
+            | ("chain", Tool::Chain { .. })
             | ("m", Tool::Move)
             | ("c", Tool::Copy)
             | ("r", Tool::Resize)
@@ -229,229 +230,83 @@ fn cmd(v: &Viewport, key: &'static str, label: &'static str) -> El {
             | ("schedule", Tool::Schedule)
     ) || key == "o" && v.ortho
         || key == "3" && v.tool == Tool::Preview && v.cut.is_none() && v.direction.is_none();
-    tool_button(key, label, active, enabled)
+    let mut b = tool_button(key, label, active, enabled)
         .key(format!("cmd-{key}"))
-        .on_press(move |s: &mut Viewport| s.command(key))
+        .on_press(move |s: &mut Viewport| {
+            s.command(key);
+            s.follow_tool()
+        });
+    if let Some(tip) = tip(key, enabled) {
+        b = b.help(tip)
+    }
+    b
+}
+/// What a tool does and its shortcut, or what it still needs when it is disabled.
+fn tip(key: &str, enabled: bool) -> Option<&'static str> {
+    if !enabled {
+        return Some(match key {
+            "door" | "window" => "Draw a wall first",
+            "m" | "c" | "r" => "Select a wall, column or footing first",
+            "delete" => "Select an element first",
+            "l" | "x" | "j" | "t" | "p" | "dimension-wall" => "Select a wall first",
+            "view-3d" | "window-3d" => "Open 3D first",
+            "views-3d" => "Save a 3D view first",
+            "sheet-set" => "Create a sheet set first",
+            "section" => "Open a section first",
+            "sections" => "Save a section first",
+            _ => return None,
+        });
+    }
+    Some(match key {
+        "v" => "Select elements · V",
+        "w" => "Draw walls · W",
+        "door" => "Place doors on any wall",
+        "window" => "Place windows on any wall",
+        "roof" => "Draw a roof over two corners",
+        "stair" => "Draw a stair up to the next level",
+        "k" => "Place columns · K",
+        "b" => "Span a beam between two columns · B",
+        "footing" => "Place pad footings",
+        "a" => "Align an element to a line · A",
+        "m" => "Move the selection · M",
+        "c" => "Copy the selection · C",
+        "r" => "Resize a wall, or rotate a column · R",
+        "p" => "Copy a wall at a typed distance · P",
+        "l" => "Type an exact wall length · L",
+        "t" => "Trim or extend a wall to another · T",
+        "x" => "Split a wall in two · X",
+        "j" => "Join two walls on one line · J",
+        "delete" => "Delete the selection · Delete",
+        "d" => "Measure and place a dimension · D",
+        "chain" => "Dimension a row of points",
+        "dimension-wall" => "Dimension the selected wall",
+        "g" => "Place grid lines · G",
+        "import-dxf" => "Trace over a DXF drawing on this level",
+        "remove-dxf" => "Remove the DXF drawing from this level",
+        _ => return None,
+    })
 }
 fn commands(v: &Viewport, items: &[(&'static str, &'static str)]) -> El {
     items
         .iter()
         .fold(line(), |r, &(k, n)| r.child(cmd(v, k, n)))
 }
+/// Tools keep their place while in use. Their options open beside them.
 fn tools(v: &Viewport) -> El {
-    let r = strip(format!(
-        "tools-{}-{:?}-{}-{}",
-        match v.tool {
-            Tool::Measure if v.wall_references.is_some() => "wall-references",
-            Tool::Stair => "stair",
-            Tool::Roof => "roof",
-            Tool::Chain { .. } => "chain",
-            Tool::Spacing { .. } => "spacing",
-            Tool::Equalize { .. } => "equalize",
-            Tool::Schedule => "rooms",
-            Tool::PadBatch { .. } => "pad-targets",
-            Tool::Footing => "footing",
-            Tool::Review => "review",
-            Tool::ColumnSchedule => "columns",
-            Tool::Preview if v.direction.is_none() && v.cut.is_none() => "axon",
-            Tool::Preview => "elevation",
-            _ => "plan",
-        },
-        v.ui.tab,
-        v.closing,
-        v.ui.form.is_some()
-    ))
+    let full_page = shell::full_page(v);
+    let r = strip(if full_page {
+        "tools-form".into()
+    } else {
+        format!("tools-{:?}", v.ui.tab)
+    })
     .w_full()
     .h(RIBBON)
     .fill(rgb(PANEL));
-    if v.closing {
-        return r
-            .child(caption("   Unsaved changes", 14., INK))
-            .child(button("Save and close", true, true).on_press(
-                |s: &mut Viewport, tx: &mut Tx| {
-                    s.command("s");
-                    if s.request_close() {
-                        tx.quit()
-                    }
-                },
-            ))
-            .child(
-                button("Discard and close", false, true)
-                    .on_press(|_: &mut Viewport, tx: &mut Tx| tx.quit()),
-            )
-            .child(action("Cancel", |s| s.closing = false));
-    }
-    if let Some(form) = v.ui.form {
+    if full_page && let Some(form) = v.ui.form {
         return form.controls(v, r);
     }
-    if v.tool == Tool::Stair {
-        return flights::tools(v, r);
-    }
-    if v.tool == Tool::Roof {
-        return roofs::tools(v, r);
-    }
-    if v.measuring()
-        && let Some(mode) = v.wall_references
-    {
-        use WallReferences::*;
-        let modes = [Overall, Centres, Edges];
-        let choices = picker(
-            "wall-references",
-            vec![
-                "Overall length".into(),
-                "Opening centres".into(),
-                "Opening edges".into(),
-            ],
-            modes.iter().position(|x| *x == mode),
-            "References",
-            move |s, i| s.wall_references = Some(modes[i]),
-        );
-        return r.child(group(
-            "Dimension wall",
-            line()
-                .gap(6.)
-                .child(choices)
-                .child(action("Cancel", Viewport::cancel).key("cancel-wall-dimension")),
-        ));
-    }
-    if let Tool::Chain { placing } = v.tool {
-        let count = v.chain.len();
-        let mut controls = line().child(caption(format!("{count} references"), 13., INK));
-        if !placing {
-            controls = controls.child(
-                button("Place · Enter", count >= 2, count >= 2)
-                    .key("place-chain")
-                    .on_press(|s: &mut Viewport| s.command("enter")),
-            );
-        }
-        controls = controls
-            .child(
-                button(
-                    if placing {
-                        "Resume picking"
-                    } else {
-                        "Remove last"
-                    },
-                    false,
-                    count > 0,
-                )
-                .key("chain-back")
-                .on_press(|s: &mut Viewport| s.command("backspace")),
-            )
-            .child(action("Cancel", Viewport::cancel).key("chain-cancel"));
-        return r.child(group("Aligned dimension chain", controls));
-    }
-    if let Tool::Equalize { dim, .. } = v.tool {
-        let p = &v.editor.plan;
-        let mut controls =
-            line().child(action("Back", |s| s.key_down("backspace")).key("equal-back"));
-        if let Some(preview) = p.project.equal_gaps(p.level, dim) {
-            let n = preview.ids.len();
-            controls = controls
-                .child(caption(format!("{n} gaps × {} mm", preview.mm), 13., INK))
-                .child(action("Apply", |s| s.apply_equal_gaps(GapMode::Once)).key("apply-spacing"))
-                .child(
-                    action("Keep equal", |s| s.apply_equal_gaps(GapMode::Equal)).key("keep-equal"),
-                )
-                .child(
-                    action(
-                        if n == 2 {
-                            "Apply & lock both"
-                        } else {
-                            "Apply & lock all"
-                        },
-                        |s| s.apply_equal_gaps(GapMode::Lock),
-                    )
-                    .key("lock-equal-gaps"),
-                );
-        }
-        return r.child(group(
-            "Equal gaps · outer references stay fixed",
-            controls.child(action("Cancel", Viewport::cancel)),
-        ));
-    }
-    if let Tool::Spacing { dim, moving } = v.tool {
-        let ready = v.typed_walls().is_ok();
-        let plan = &v.editor.plan;
-        let floor = &plan.project.levels[plan.level];
-        let mut controls = line();
-        if let Some(g) = floor.equality(dim.id) {
-            let id = dim.id;
-            let labels = g
-                .references(floor)
-                .unwrap_or_default()
-                .iter()
-                .map(|a| format!("Anchor · {}", a.label()))
-                .collect();
-            controls = controls
-                .child(caption(format!("EQ · {} gaps", g.spans.len()), 13., INK))
-                .child(picker(
-                    "eq-anchor",
-                    labels,
-                    Some(g.anchor),
-                    "Anchor",
-                    move |s, i| {
-                        s.editor.edit(|p| {
-                            if let Some(group) = p.project.levels[p.level]
-                                .equalities
-                                .iter_mut()
-                                .find(|g| g.spans.contains(&id))
-                                && i <= group.spans.len()
-                            {
-                                group.anchor = i;
-                            }
-                        });
-                    },
-                ));
-        } else if dim.half_wall() {
-            controls = controls.child(caption("Half length · Wall start stays fixed", 13., INK));
-        } else {
-            controls = controls.child(caption(
-                format!(
-                    "Move {}   ·   {} mm",
-                    dim.anchors[moving].label(),
-                    if v.distance_input.is_empty() {
-                        "…"
-                    } else {
-                        &v.distance_input
-                    }
-                ),
-                13.,
-                INK,
-            ));
-            if dim.anchors[1 - moving].host().is_some() {
-                controls = controls.child(
-                    action("Switch side · F", move |s| s.change_side(dim, 1 - moving))
-                        .key("spacing-side"),
-                );
-            }
-        }
-        if let Some(preview) = plan.project.equal_gaps(plan.level, dim) {
-            let label = format!("Equal gaps · {} × {} mm", preview.ids.len(), preview.mm);
-            controls = controls.child(
-                action(label, move |s| {
-                    s.tool = Tool::Equalize {
-                        dim,
-                        moving,
-                        mm: preview.mm,
-                    };
-                })
-                .key("equal-gaps"),
-            );
-        }
-        controls = controls
-            .child(
-                button("Apply", ready, ready)
-                    .key("apply-spacing")
-                    .on_press(|s: &mut Viewport| s.key_down("enter")),
-            )
-            .child(action("Cancel", Viewport::cancel));
-        return r.child(group("Set spacing · type whole millimetres", controls));
-    }
+    let r = r.child(group("Select", cmd(v, "v", "Select")));
     match v.ui.tab {
-        Structure if matches!(v.tool, Tool::Footing | Tool::PadBatch { .. }) => {
-            footings::tools(v, r)
-        }
         Structure => structure::tools(v, r),
         Draw => {
             let types = &v.editor.plan.project.wall_types;
@@ -468,6 +323,11 @@ fn tools(v: &Viewport) -> El {
                     ],
                 ),
             ));
+            match v.tool {
+                Tool::Stair => return flights::tools(v, r),
+                Tool::Roof => return roofs::tools(v, r),
+                _ => {}
+            }
             let plan = &v.editor.plan;
             let reference = if plan.project.levels[plan.level].reference.is_some() {
                 commands(
@@ -515,18 +375,10 @@ fn tools(v: &Viewport) -> El {
                     );
                 r = r.child(group("Wall placement", options).key("wall-placement"));
             }
-            if v.editor.plan.selected.is_none()
-                && v.tool == Tool::Select
-                && !v.editor.walls().is_empty()
-            {
-                r = r.child(
-                    caption("  Select a wall to place a door or window", 13., MUTED)
-                        .key("opening-selection-hint"),
-                )
-            }
             r
         }
         Modify => {
+            let r = r.child(group("Position", cmd(v, "a", "Align")));
             if matches!(v.tool, Tool::Align(_)) {
                 use align::Preference::*;
                 let prefs = [Centre, Face, CoreFace, CoreCentre];
@@ -557,14 +409,11 @@ fn tools(v: &Viewport) -> El {
                             }),
                         );
                     }
-                    controls = controls.child(cmd(v, "a", "New reference"));
+                    controls = controls
+                        .child(action("New reference", |s| s.command("a")).key("align-reference"));
                 }
-                return r.child(group(
-                    "Align · wall preference",
-                    controls.child(action("Finish", Viewport::cancel).key("finish-align")),
-                ));
+                return r.child(group("Align · wall preference", controls));
             }
-            let r = r.child(group("Position", cmd(v, "a", "Align")));
             let p = &v.editor.plan;
             let mut r = if p.column.is_some() {
                 r.child(group(
@@ -631,8 +480,7 @@ fn tools(v: &Viewport) -> El {
                             "Openings · Off"
                         },
                     ),
-                    ("enter", "Apply"),
-                    ("escape", "Cancel"),
+                    ("enter", "Apply · Enter"),
                 ] {
                     r = r.child(
                         button(
@@ -696,7 +544,7 @@ fn tools(v: &Viewport) -> El {
                 action("Title block", metadata::open).key("title-block"),
             ))
             .child(pdf::sheets(v))
-            .child(caption("  Saves to Downloads", 13., MUTED))
+            .child(caption("  Files go to Downloads", 13., MUTED))
         }
     }
 }
@@ -704,7 +552,9 @@ pub fn keyboard(v: &mut Viewport, e: &KeyEvent, tx: &mut Tx) -> bool {
     if v.closing || v.ui.form.is_some() {
         if e.key == Key::Escape {
             v.closing = false;
+            v.after = Default::default();
             v.ui.form = None;
+            v.message.clear();
             tx.blur()
         }
         return true;
@@ -712,6 +562,13 @@ pub fn keyboard(v: &mut Viewport, e: &KeyEvent, tx: &mut Tx) -> bool {
     if v.tool == Tool::Schedule && e.is_command('f') {
         v.ui.tab = Rooms;
         tx.focus("search", false);
+        return true;
+    }
+    if v.ui.typing.is_some() {
+        if e.key == Key::Escape {
+            v.ui.typing = None;
+            tx.blur()
+        }
         return true;
     }
     if tx.focused() == Some("search") {
@@ -727,6 +584,9 @@ pub fn keyboard(v: &mut Viewport, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Text(t) => t.to_lowercase(),
         Key::Command('z') if e.mods.shift => "y".into(),
+        Key::Command('s') if e.mods.shift => "save-as".into(),
+        Key::Command('n') => "new".into(),
+        Key::Command('o') => "open".into(),
         Key::Command(c @ ('s' | 'z' | 'y')) => c.to_string(),
         Key::Escape => "escape".into(),
         Key::Enter => "enter".into(),
@@ -734,41 +594,48 @@ pub fn keyboard(v: &mut Viewport, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Delete => "delete".into(),
         _ => return false,
     };
-    // Selection changes resize the drawing when Properties opens or closes.
-    // Keep pointer hit testing aligned with its new bounds on the next frame.
-    let had_selection = v.selected_id().is_some();
-    if v.tool == Tool::Preview {
-        tx.instant();
-    }
+    // Feedback for a key press must land before the next one.
+    tx.instant();
     v.key_down(&key);
-    if had_selection != v.selected_id().is_some() {
-        tx.instant();
-    }
-    match v.tool {
-        Tool::Wall => v.ui.tab = Draw,
-        Tool::Equalize { .. }
-        | Tool::Chain { .. }
-        | Tool::Measure
-        | Tool::Grid(..)
-        | Tool::Spacing { .. } => v.ui.tab = Annotate,
-        Tool::Offset { .. }
-        | Tool::Length
-        | Tool::Move
-        | Tool::Copy
-        | Tool::Resize
-        | Tool::Align(_)
-        | Tool::Trim(_)
-        | Tool::Split
-        | Tool::Join => v.ui.tab = Modify,
-        _ => {}
-    }
+    v.follow_tool();
     true
 }
-fn interactive(canvas: El) -> El {
+impl Viewport {
+    /// Show the tab that holds the active tool, so its options are on screen.
+    fn follow_tool(&mut self) {
+        self.ui.tab = match self.tool {
+            Tool::Wall | Tool::Place(_) | Tool::Stair | Tool::Roof => Draw,
+            Tool::Equalize { .. }
+            | Tool::Chain { .. }
+            | Tool::Measure
+            | Tool::Grid(..)
+            | Tool::Spacing { .. } => Annotate,
+            Tool::Offset { .. }
+            | Tool::Length
+            | Tool::Move
+            | Tool::Copy
+            | Tool::Resize
+            | Tool::Align(_)
+            | Tool::Trim(_)
+            | Tool::Split
+            | Tool::Join => Modify,
+            _ => return,
+        };
+    }
+}
+fn interactive(v: &Viewport, canvas: El) -> El {
     canvas
         .key("drawing")
         .focusable(true)
-        .cursor(Cursor::Crosshair)
+        .cursor(if v.space_held {
+            Cursor::Grab
+        } else if v.hovered().is_some() {
+            Cursor::Pointer
+        } else if v.tool_active() {
+            Cursor::Crosshair
+        } else {
+            Cursor::Default
+        })
         .pointer_buttons([PointerButton::Middle])
         .on_drag(|v: &mut Viewport, d, tx| {
             let at = point(d.x, d.y);
@@ -798,9 +665,12 @@ fn interactive(canvas: El) -> El {
                         v.cycle = None;
                         v.drag = Some(Navigation::Pan(v.camera.offset))
                     } else {
-                        // Keep hit testing and the visible canvas in sync when Properties opens.
                         tx.instant();
-                        v.click(at)
+                        v.click(at);
+                        // Clicking a dimension starts a tool with options of its own.
+                        if matches!(v.tool, Tool::Spacing { .. } | Tool::Length) {
+                            v.follow_tool()
+                        }
                     }
                 }
                 Phase::Move | Phase::Up => {
@@ -841,179 +711,101 @@ fn interactive(canvas: El) -> El {
             true
         })
 }
-fn quick_actions(dirty: bool) -> El {
-    let mut actions = line()
-        .child(
-            el().key("cmd-v")
-                .role("button")
-                .label("Select")
-                .help("Select · V or Esc")
-                .size(32., 32.)
-                .center()
-                .radius(5.)
-                .hover(rgb(0x333333))
-                .cursor(Cursor::Pointer)
-                .child(rune::icon(icons::symbol("v").unwrap(), 18.).color(rgb(INK)))
-                .on_press(|s: &mut Viewport| s.cancel()),
-        )
-        .child(el().size(1., 18.).fill(rgb(0x393939)));
-    for (key, name) in [("z", "Undo"), ("y", "Redo"), ("s", "Save")] {
-        let mut b = el()
-            .key(format!("cmd-{key}"))
-            .role("button")
-            .label(name)
-            .help(name)
-            .focusable(true)
-            .cursor(Cursor::Pointer)
-            .size(32., 32.)
-            .radius(5.)
-            .center()
-            .hover(rgb(0x333333))
-            .child(rune::icon(icons::symbol(key).unwrap(), 18.).color(rgb(INK)))
-            .on_press(move |s: &mut Viewport, tx: &mut Tx| {
-                tx.instant();
-                s.command(key)
-            });
-        if dirty && key == "s" {
-            b = b.child(
-                el().size(6., 6.)
-                    .radius(3.)
-                    .absolute(24., 2.)
-                    .fill(rgb(WHITE)),
-            )
-        }
-        actions = actions.child(b);
+/// The active level, what to do next, and the way out of a tool. Always in the same places.
+fn info(v: &Viewport, hint: String) -> El {
+    let p = &v.editor.plan;
+    let levels = &p.project.levels;
+    let mut bar = line().h(STATUS).px(12.).gap(12.);
+    // Full-page editors describe the project, not one level.
+    if !shell::full_page(v) {
+        bar = bar
+            .child(level_picker(v, "level-switch").h(25.))
+            .child(caption(levels[p.level].label(), 12., MUTED));
     }
-    actions
+    if let Some(i) = v
+        .reference_level()
+        .filter(|_| !v.table_open() && v.tool != Tool::Preview)
+    {
+        bar = bar.child(caption(
+            format!("Underlay: {}", levels[i].title(i)),
+            12.,
+            MUTED,
+        ));
+    }
+    bar = bar.child(
+        caption(hint, 13., INK)
+            .key("hint")
+            .truncate()
+            .grow(1.)
+            .shrink(),
+    );
+    if v.tool_active() && !shell::full_page(v) {
+        bar = bar.child(
+            button(
+                if v.table_open() {
+                    "Back to plan · Esc"
+                } else {
+                    "Done · Esc"
+                },
+                false,
+                true,
+            )
+            .h(25.)
+            .key("tool-done")
+            .help("Finish with this tool and go back to selecting")
+            .on_press(|s: &mut Viewport, tx: &mut Tx| {
+                tx.instant();
+                s.leave_tool()
+            }),
+        );
+    }
+    bar
+}
+impl Viewport {
+    fn table_open(&self) -> bool {
+        matches!(
+            self.tool,
+            Tool::Schedule | Tool::ColumnSchedule | Tool::Review
+        )
+    }
 }
 pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
     cx.focus_ring(1., 1., rgb(INK));
     let (w, h) = cx.window_size();
     let compact = w < 920.;
-    let dirty = v.saved.as_ref() != Some(&v.editor.plan.project);
-    let mut tabs = strip("tabs").grow(1.).shrink().h(HEADER);
-    for tab in TABS {
-        let active = v.ui.tab == tab;
-        tabs = tabs.child(
-            el().key(format!("tab-{tab:?}"))
-                .role("button")
-                .label(format!("{tab:?}"))
-                .focusable(true)
-                .h(HEADER)
-                .px(if compact { 6. } else { 11. })
-                .center()
-                .cursor(Cursor::Pointer)
-                .hover(rgb(0x292929))
-                .fill(rgb(if active { PANEL } else { 0x101010 }))
-                .child(caption(
-                    format!("{tab:?}"),
-                    13.,
-                    if active { WHITE } else { INK },
-                ))
-                .child(
-                    el().h(2.)
-                        .w_full()
-                        .absolute(0., HEADER - 2.)
-                        .fill(rgb(if active { WHITE } else { 0x101010 })),
-                )
-                .on_press(move |s: &mut Viewport| {
-                    s.ui.tab = tab;
-                    s.ui.form = None;
-                }),
-        )
-    }
-    let header = line()
-        .h(HEADER)
-        .px(12.)
-        .child(caption("CivilCAD   ", 16., WHITE))
-        .child(tabs)
-        .child(quick_actions(dirty));
-    let sidebar = inspector(v);
-    let drawing_width = if sidebar.is_some() { w - 270. } else { w };
-    let (body, hint, coords) = if matches!(v.ui.form, Some(Form::SheetSet(_))) && !v.closing {
-        sets::table(v)
-    } else if matches!(v.ui.form, Some(Form::Metadata)) && !v.closing {
-        metadata::table(v)
-    } else if v.tool == Tool::Schedule && !v.closing && v.ui.form.is_none() {
-        table(v)
-    } else if v.tool == Tool::ColumnSchedule && !v.closing && v.ui.form.is_none() {
-        structure::table(v)
-    } else if v.tool == Tool::Review && !v.closing && v.ui.form.is_none() {
-        review::table(v)
-    } else {
-        v.bounds.set(Bounds {
-            origin: Point::ZERO,
-            size: size(drawing_width, h - HEADER - RIBBON - STATUS - FOOTER),
-        });
-        let (canvas, hint, coords) = v.scene();
-        (
-            if v.closing || v.ui.form.is_some() {
-                canvas
-            } else {
-                interactive(canvas)
-            },
-            hint,
-            coords,
-        )
+    let mut drawing = false;
+    let (body, hint, coords) = match (v.ui.form, v.tool) {
+        (Some(Form::SheetSet(_)), _) => sets::table(v),
+        (Some(Form::Metadata), _) => metadata::table(v),
+        (_, Tool::Schedule) => table(v),
+        (_, Tool::ColumnSchedule) => structure::table(v),
+        (_, Tool::Review) => review::table(v),
+        _ => {
+            drawing = true;
+            v.bounds.set(Bounds {
+                origin: Point::ZERO,
+                size: size(w, h - HEADER - RIBBON - STATUS - FOOTER),
+            });
+            let (canvas, hint, coords) = v.scene();
+            (interactive(v, canvas), hint, coords)
+        }
     };
-    let p = &v.editor.plan;
-    let l = &p.project.levels[p.level];
-    let level_label = if let Some(i) = v.reference_level().filter(|_| {
-        !matches!(
-            v.tool,
-            Tool::Schedule | Tool::ColumnSchedule | Tool::Preview | Tool::Review
-        )
-    }) {
-        format!(
-            "{}   {}   ·   Underlay: {}",
-            l.title(p.level),
-            l.label(),
-            p.project.levels[i].title(i)
-        )
-    } else {
-        format!("{}   {}", l.title(p.level), l.label())
-    };
-    let hint = match v.ui.form {
-        Some(Form::Formula(_)) => {
-            "Enter a label pattern or choose a preset · Apply aligns the row · Esc to cancel".into()
-        }
-        Some(Form::BeamEnds(_) | Form::BoxLimits(_) | Form::BoxAngle) if !v.message.is_empty() => {
-            v.message.clone()
-        }
-        Some(Form::BoxAngle) => {
-            "Counterclockwise from project X · Enter 0 to reset · Esc to cancel".into()
-        }
-        Some(Form::BoxLimits(0 | 1)) if v.section_box.is_some_and(|b| b.angle != 0.) => format!(
-            "Box axes at {:.2}° from project X · Distances from project origin · Rounded to 1 mm",
-            v.section_box.unwrap().angle
-        ),
-        Some(Form::BoxLimits(_)) => {
-            "World coordinates in metres · Rounded to 1 mm · Esc to cancel".into()
-        }
-        Some(Form::BeamEnds(structure::Ends::Defaults)) => {
-            "Applies to new beams in this session · Enter values in mm · Esc to cancel".into()
-        }
-        Some(Form::BeamEnds(structure::Ends::Selection)) => {
-            "Leave blank to keep existing values · Flush sets both ends to zero · Esc to cancel"
-                .into()
-        }
-        _ => hint,
-    };
-    let info = line()
-        .h(STATUS)
-        .px(14.)
-        .gap(16.)
-        .child(caption(level_label, 12., WHITE))
-        .child(caption(hint, 12., INK).truncate().shrink());
-    let mut workspace = row()
+    let mut workspace = el()
         .w_full()
         .grow(1.)
         .min_h(0.)
-        .child(el().w(drawing_width).h_full().clip_rounded(0.).child(body));
-    if let Some(sidebar) = sidebar {
+        .clip_rounded(0.)
+        .child(body);
+    if drawing && let Some(start) = shell::empty(v) {
+        workspace = workspace.child(start)
+    }
+    // Properties floats, so the drawing keeps still when a selection opens or closes it.
+    if let Some(sidebar) = inspector(v).filter(|_| drawing) {
         workspace = workspace.child(sidebar)
     }
-    let path = v.path.display().to_string();
+    if let Some(notice) = shell::notice(v) {
+        workspace = workspace.child(notice)
+    }
     let count = if v.tool == Tool::Preview {
         v.selected_ids().len()
     } else {
@@ -1024,54 +816,8 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
     } else {
         coords
     };
-    let footer = line()
-        .h(FOOTER)
-        .px(12.)
-        .gap(if compact { 6. } else { 12. })
-        .child(status_controls(v))
-        .child(caption(
-            format!("{:.0}%", v.camera.scale / INITIAL_SCALE * 100.),
-            12.,
-            WHITE,
-        ))
-        .child(caption(coords, 12., INK).truncate().shrink())
-        .child(
-            caption(
-                if let Some(reason) = v.editor.dimension_error {
-                    reason.into()
-                } else if v.editor.lock_conflict {
-                    "Grid lock blocks edit · Unlock in Properties".into()
-                } else if v.message.is_empty() || v.message == "Opened" {
-                    v.path
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .to_string()
-                } else {
-                    v.message.clone()
-                },
-                12.,
-                MUTED,
-            )
-            .truncate()
-            .grow(1.)
-            .shrink()
-            .help(format!("{}  {}", v.message, path)),
-        )
-        .child(
-            caption(
-                if v.usage.label.is_empty() {
-                    "CPU —    RAM —"
-                } else {
-                    &v.usage.label
-                },
-                12.,
-                MUTED,
-            )
-            .key("usage")
-            .help("CivilCAD process · 100% CPU is one core"),
-        );
-    col()
+    let mut app = col()
+        .key("app")
         .w_full()
         .h_full()
         .fill(rgb(0x101010))
@@ -1083,17 +829,17 @@ pub fn view(v: &Viewport, cx: &mut Cx<Viewport>) -> El {
                 false
             }
         })
-        .child(if v.closing || v.ui.form.is_some() {
-            el().h(HEADER)
-                .center()
-                .child(caption("CivilCAD", 16., WHITE))
-        } else {
-            header
-        })
+        .child(shell::header(v, compact))
         .child(tools(v))
-        .child(info)
+        .child(info(v, hint))
         .child(workspace)
-        .child(footer)
+        .child(footer(v, coords, compact));
+    if v.closing {
+        app = app.child(shell::unsaved(v))
+    } else if let Some(form) = v.ui.form.filter(|_| !shell::full_page(v)) {
+        app = app.child(form.dialog(v))
+    }
+    app
 }
 
 impl Ribbon {
@@ -1104,6 +850,8 @@ impl Ribbon {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod workflow;
 
 impl Ribbon {
     pub(super) fn active_dimension(&self) -> Option<usize> {

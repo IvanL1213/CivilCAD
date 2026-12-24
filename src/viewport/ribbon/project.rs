@@ -1,4 +1,5 @@
 use super::*;
+use std::ops::Add;
 pub(super) fn link(v: &Viewport, index: Option<usize>) -> El {
     let p = &v.editor.plan;
     let linked = index.map_or_else(
@@ -17,33 +18,35 @@ pub(super) fn link(v: &Viewport, index: Option<usize>) -> El {
     )
     .on_press(move |s: &mut Viewport| s.editor.edit(|p| p.project.link(p.level, index, !linked)))
 }
+pub(super) fn level_picker(v: &Viewport, key: &'static str) -> El {
+    let p = &v.editor.plan;
+    picker(
+        key,
+        p.project
+            .levels
+            .iter()
+            .enumerate()
+            .map(|(i, l)| l.title(i))
+            .collect(),
+        Some(p.level),
+        "Level",
+        |s, i| {
+            if s.editor.plan.level != i {
+                s.switch_floor();
+                s.editor.plan.level = i;
+                if s.isolate_floor && s.direction.is_none() && s.cut.is_none() {
+                    s.fit_preview()
+                }
+            }
+        },
+    )
+    .help("Active level")
+}
 pub(super) fn levels(v: &Viewport, mut r: El) -> El {
     let p = &v.editor.plan;
     let project = &p.project;
     let current = &project.levels[p.level];
-    r = r.child(group(
-        "Active level",
-        picker(
-            "active-level",
-            project
-                .levels
-                .iter()
-                .enumerate()
-                .map(|(i, l)| l.title(i))
-                .collect(),
-            Some(p.level),
-            "Level",
-            |s, i| {
-                if s.editor.plan.level != i {
-                    s.switch_floor();
-                    s.editor.plan.level = i;
-                    if s.isolate_floor && s.direction.is_none() && s.cut.is_none() {
-                        s.fit_preview()
-                    }
-                }
-            },
-        ),
-    ));
+    r = r.child(group("Active level", level_picker(v, "active-level")));
     if project.levels.len() > 1 {
         let mut reference = line();
         for (label, mode, enabled) in [
@@ -75,6 +78,7 @@ pub(super) fn levels(v: &Viewport, mut r: El) -> El {
                         || !current.columns.is_empty()
                         || !current.footings.is_empty()),
             )
+            .key(if copy { "copy-level" } else { "add-level" })
             .on_press(move |s: &mut Viewport| {
                 s.switch_floor();
                 s.editor.edit(|p| p.add_level(copy));
@@ -98,23 +102,17 @@ pub(super) fn levels(v: &Viewport, mut r: El) -> El {
         }))
     }
     r = r.child(group("Manage", create));
-    let mut z = line();
-    for d in [-100, 100] {
-        z = z.child(
-            button(
-                if d < 0 { "−" } else { "+" },
-                false,
-                project.accepts_elevation(p.level, current.elevation_mm + d),
-            )
-            .on_press(move |s: &mut Viewport| {
-                s.editor.edit(|p| p.project.shift(p.level, d));
-                s.fit_preview()
-            }),
-        );
-        if d < 0 {
-            z = z.child(caption(current.label(), 13., INK))
-        }
-    }
+    let z = stepper(
+        v,
+        "Elevation",
+        format!("{} mm", current.elevation_mm),
+        100,
+        |d| project.accepts_elevation(p.level, current.elevation_mm.saturating_add(d)),
+        |s, d| {
+            s.editor.edit(|p| p.project.shift(p.level, d));
+            s.fit_preview()
+        },
+    );
     r = r.child(group("Elevation", z));
     if p.level + 1 < project.levels.len() && !current.walls.is_empty() {
         r = r.child(group("Constraints", link(v, None)))
@@ -126,9 +124,9 @@ pub(super) fn levels(v: &Viewport, mut r: El) -> El {
             format!(
                 "{} walls   ·   {:.3} m   ·   {:.3} m³ gross   ·   {:.3} m³ net",
                 walls.len(),
-                walls.iter().map(Wall::length).sum::<f32>(),
-                walls.iter().map(Wall::volume).sum::<f32>(),
-                walls.iter().map(Wall::net_volume).sum::<f32>()
+                walls.iter().map(Wall::length).fold(0., f32::add),
+                walls.iter().map(Wall::volume).fold(0., f32::add),
+                walls.iter().map(Wall::net_volume).fold(0., f32::add)
             ),
             13.,
             INK,
@@ -149,6 +147,9 @@ pub(super) fn annotations(v: &Viewport, mut r: El) -> El {
             ],
         ),
     ));
+    if let Some((title, controls)) = options(v) {
+        return r.child(group(title, controls).key("annotation-options"));
+    }
     let mut grid = line().child(cmd(v, "g", "Grid"));
     if let Some(horizontal) = v.grid_mode() {
         grid = grid.child(picker(
@@ -403,6 +404,7 @@ pub(super) fn views(v: &Viewport, r: El) -> El {
     r = r.child(group(
         "Vertical views",
         line()
+            .child(direction_picker(v, "direction"))
             .child(
                 button("Elevation", v.direction.is_some(), true)
                     .key("elevation")
@@ -490,4 +492,154 @@ fn open_formula(s: &mut Viewport, id: u64) {
         .clone()
         .unwrap_or_else(|| crate::dimensions::Equality::DEFAULT_FORMULA.to_owned());
     Form::Formula(id).open(s, &pattern, "");
+}
+
+/// Options for the dimension tool in use, shown beside the dimension tools.
+fn options(v: &Viewport) -> Option<(&'static str, El)> {
+    if v.measuring()
+        && let Some(mode) = v.wall_references
+    {
+        use WallReferences::*;
+        let modes = [Overall, Centres, Edges];
+        let choices = picker(
+            "wall-references",
+            vec![
+                "Overall length".into(),
+                "Opening centres".into(),
+                "Opening edges".into(),
+            ],
+            modes.iter().position(|x| *x == mode),
+            "References",
+            move |s, i| s.wall_references = Some(modes[i]),
+        );
+        return Some(("Dimension wall", choices));
+    }
+    if let Tool::Chain { placing } = v.tool {
+        let count = v.chain.len();
+        let mut controls = line().child(caption(format!("{count} references"), 13., INK));
+        if !placing {
+            controls = controls.child(
+                button("Place · Enter", count >= 2, count >= 2)
+                    .key("place-chain")
+                    .on_press(|s: &mut Viewport| s.command("enter")),
+            );
+        }
+        controls = controls.child(
+            button(
+                if placing {
+                    "Resume picking"
+                } else {
+                    "Remove last"
+                },
+                false,
+                count > 0,
+            )
+            .key("chain-back")
+            .on_press(|s: &mut Viewport| s.command("backspace")),
+        );
+        return Some(("Aligned dimension chain", controls));
+    }
+    if let Tool::Equalize { dim, .. } = v.tool {
+        let p = &v.editor.plan;
+        let mut controls =
+            line().child(action("Back", |s| s.key_down("backspace")).key("equal-back"));
+        if let Some(preview) = p.project.equal_gaps(p.level, dim) {
+            let n = preview.ids.len();
+            controls = controls
+                .child(caption(format!("{n} gaps × {} mm", preview.mm), 13., INK))
+                .child(action("Apply", |s| s.apply_equal_gaps(GapMode::Once)).key("apply-spacing"))
+                .child(
+                    action("Keep equal", |s| s.apply_equal_gaps(GapMode::Equal)).key("keep-equal"),
+                )
+                .child(
+                    action(
+                        if n == 2 {
+                            "Apply & lock both"
+                        } else {
+                            "Apply & lock all"
+                        },
+                        |s| s.apply_equal_gaps(GapMode::Lock),
+                    )
+                    .key("lock-equal-gaps"),
+                );
+        }
+        return Some(("Equal gaps · outer references stay fixed", controls));
+    }
+    if let Tool::Spacing { dim, moving } = v.tool {
+        let ready = v.typed_walls().is_ok();
+        let plan = &v.editor.plan;
+        let floor = &plan.project.levels[plan.level];
+        let mut controls = line();
+        if let Some(g) = floor.equality(dim.id) {
+            let id = dim.id;
+            let labels = g
+                .references(floor)
+                .unwrap_or_default()
+                .iter()
+                .map(|a| format!("Anchor · {}", a.label()))
+                .collect();
+            controls = controls
+                .child(caption(format!("EQ · {} gaps", g.spans.len()), 13., INK))
+                .child(picker(
+                    "eq-anchor",
+                    labels,
+                    Some(g.anchor),
+                    "Anchor",
+                    move |s, i| {
+                        s.editor.edit(|p| {
+                            if let Some(group) = p.project.levels[p.level]
+                                .equalities
+                                .iter_mut()
+                                .find(|g| g.spans.contains(&id))
+                                && i <= group.spans.len()
+                            {
+                                group.anchor = i;
+                            }
+                        });
+                    },
+                ));
+        } else if dim.half_wall() {
+            controls = controls.child(caption("Half length · Wall start stays fixed", 13., INK));
+        } else {
+            controls = controls.child(caption(
+                format!(
+                    "Move {}   ·   {} mm",
+                    dim.anchors[moving].label(),
+                    if v.distance_input.is_empty() {
+                        "…"
+                    } else {
+                        &v.distance_input
+                    }
+                ),
+                13.,
+                INK,
+            ));
+            if dim.anchors[1 - moving].host().is_some() {
+                controls = controls.child(
+                    action("Switch side · F", move |s| s.change_side(dim, 1 - moving))
+                        .key("spacing-side"),
+                );
+            }
+        }
+        if let Some(preview) = plan.project.equal_gaps(plan.level, dim) {
+            let label = format!("Equal gaps · {} × {} mm", preview.ids.len(), preview.mm);
+            controls = controls.child(
+                action(label, move |s| {
+                    s.tool = Tool::Equalize {
+                        dim,
+                        moving,
+                        mm: preview.mm,
+                    };
+                })
+                .key("equal-gaps"),
+            );
+        }
+        controls = controls.child(
+            button("Apply", ready, ready)
+                .key("apply-spacing")
+                .on_press(|s: &mut Viewport| s.key_down("enter")),
+        );
+        return Some(("Set spacing · type whole millimetres", controls));
+    }
+    None
 }

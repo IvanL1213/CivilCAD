@@ -22,11 +22,14 @@ pub(super) fn tools(v: &Viewport, r: El) -> El {
         },
     );
     let volume = floor.columns.iter().map(|c| c.volume()).sum::<f64>();
-    r.child(group(
+    let r = r.child(group(
         "Structure",
         commands(v, &[("k", "Column"), ("b", "Beam"), ("footing", "Footing")]),
-    ))
-    .child(group(
+    ));
+    if matches!(v.tool, Tool::Footing | Tool::PadBatch { .. }) {
+        return footings::tools(v, r);
+    }
+    r.child(group(
         "New columns",
         line()
             .child(sizes)
@@ -82,6 +85,8 @@ pub(super) fn details(v: &Viewport, c: Column, mut r: El) -> El {
         r = r.child(detail(
             name,
             stepper(
+                v,
+                name,
                 format!("{value} mm"),
                 if name == "Height" { 100 } else { 50 },
                 |d| (100..=max).contains(&(value as i32 + d)),
@@ -317,6 +322,8 @@ pub(super) fn beam_details(v: &Viewport, i: usize, mut r: El) -> El {
         r = r.child(detail(
             name,
             stepper(
+                v,
+                name,
                 format!("{value} mm"),
                 50,
                 |d| (100..=i32::from(max)).contains(&(i32::from(value) + d)),

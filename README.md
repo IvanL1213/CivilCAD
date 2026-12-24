@@ -18,7 +18,7 @@ To pan, drag with the middle mouse button or hold Space and drag in the focused 
 
 ## Use the ribbon
 
-CivilCAD uses [Rune](https://github.com/anomalyco/rune) for the desktop window, controls and drawing canvas. The black-and-white ribbon keeps **Select**, **Undo**, **Redo** and **Save** available across tabs. Scroll horizontally over a long group of tools, or use the mouse wheel over the ribbon.
+CivilCAD uses [Rune](https://github.com/anomalyco/rune) for the desktop window, controls and drawing canvas. The black-and-white ribbon keeps **File**, **Save**, **Undo**, **Redo** and **Select** in the same place on every tab. **File** starts a new project (⌘/Ctrl N), opens one (⌘/Ctrl O) or saves under another name (⌘/Ctrl ⇧ S). Scroll horizontally over a long group of tools, or use the mouse wheel over the ribbon.
 
 | Tab | Tools |
 | --- | --- |
@@ -32,15 +32,17 @@ CivilCAD uses [Rune](https://github.com/anomalyco/rune) for the desktop window, 
 | View | Elevations, sections and model review |
 | Export | IFC4 model, CSV schedules and A3 PDF sheets |
 
-Selecting a wall, column, beam, footing or room opens **Properties** on the right. A temporary wall dimension appears if the wall has no dimension yet. Choose **Modify → Set length** to edit it or **Annotate → Dimension wall** to place a permanent annotation. Deselect or close Properties to restore the full drawing width.
+Selecting a wall, column, beam, footing or room opens **Properties** on the right. A temporary wall dimension appears if the wall has no dimension yet. Choose **Modify → Set length** to edit it or **Annotate → Dimension wall** to place a permanent annotation. Properties floats over the right edge of the drawing, so opening or closing it never moves the model. Click a number between **−** and **+** to type an exact value, then press Enter. Escape keeps the old value.
 
-The bottom bar keeps **Ortho**, **Snaps**, **Fit**, **Reset**, **3D** and the direction picker available across plan tabs. Snaps controls attraction to geometry and axes. Use the millimetre picker beside **Snaps** to choose a drawing step from 1 to 1,000 mm. The default is 100 mm. Turning off Snaps leaves this step active. Typed dimensions use whole millimetres regardless of the step. Open `examples/precision.json` to inspect a 4.035 m × 3.027 m plan. Pick the direction before opening an elevation or cutting a section. In 3D, choose a viewing corner and toggle **Level only**. Use **Plan** or Escape to return.
+The bar above the drawing holds the level switch and says what the next click does. While a tool is active it also shows **Done · Esc**. Escape goes back one step at a time: it drops the pending point, then leaves the tool, then clears the selection.
+
+The bottom bar switches between **Plan**, **3D** and **Elevation**. These buttons stay put, and the options beside them belong to the current view. In a plan they are **Ortho**, **Snaps** and the drawing step. **Fit** and the zoom percentage are on the right. Click the percentage to return to 100% zoom. Snaps controls attraction to geometry and axes. Use the millimetre picker beside **Snaps** to choose a drawing step from 1 to 1,000 mm. The default is 100 mm. Turning off Snaps leaves this step active. Typed dimensions use whole millimetres regardless of the step. Open `examples/precision.json` to inspect a 4.035 m × 3.027 m plan. Choose the direction for elevations and section cuts under **View**, or beside the view switch while an elevation is open. In 3D, choose a viewing corner and toggle **Level only**. Use **Plan** or Escape to return.
 
 Use the dropdowns to select one preset, item or report at a time. On systems without native Rune menus, click the next-option arrow to cycle. Under **Export**, select a schedule or sheet set, then choose **Export CSV** or **Export PDF**. The IFC4 button exports the complete model directly.
 
-The bottom bar shows CivilCAD’s CPU and resident RAM use, sampled once per second. CPU usage of 100% represents one core. CSV and PDF exports go to the system Downloads folder. Repeated exports add a number to the filename. Hover over the status message to see the full path.
+The bottom bar shows CivilCAD’s CPU and resident RAM use, sampled once per second. CPU usage of 100% represents one core. CSV and PDF exports go to the system Downloads folder. Repeated exports add a number to the filename. A message over the drawing confirms each export and offers **Show in folder**. Confirmations disappear after eight seconds. Problems stay until you dismiss them.
 
-Switching tabs keeps your selection. Select a wall in the plan to enable wall editing and hosted openings. White buttons indicate active tools.
+Switching tabs keeps your selection. Select a wall in the plan to enable wall editing. White buttons indicate active tools.
 
 ## Connect two levels with a straight stair
 
@@ -125,12 +127,12 @@ Choose **View → Review model** to check each level for overlapping parallel wa
 
 Try the example with `cargo run --locked -- examples/openings.json`. It contains four walls, three doors and a window. Save a copy first if you want to keep the example unchanged.
 
-Launch with an optional project path, for example `cargo run --locked -- ~/house.json`. Without a path CivilCAD opens `CivilCAD.json` in your home directory. A missing file starts a new model. Use **Save** to write the model. The dot in the ribbon indicates changes since the last save. If the file has changed on disk, saving is blocked to avoid overwriting it.
+Launch with an optional project path, for example `cargo run --locked -- ~/house.json`. Without a path CivilCAD opens `CivilCAD.json` in your home directory. A missing file starts a new model. Use **Save** to write the model. **Edited** beside the file name indicates changes since the last save. Closing the window, starting a new project or opening another one asks before discarding them. If the file has changed on disk, saving is blocked to avoid overwriting it. Use **File → Save as** to keep your version.
 
 1. Choose **Wall** (W). Click the first point and then successive endpoints. **Chain** starts on. Turn it off to pick two points per wall. Changing this option preserves the current start point. **New start** discards the pending segment and keeps Wall active. Neither control changes walls already placed. The **Ortho** toggle (O) starts enabled. Turn it off for free-angle drawing and resizing. Points snap to the selected drawing grid and attract to compatible wall endpoints within eight screen pixels. When drawing, resizing, moving, copying or measuring, a triangle marks the exact midpoint of a wall on the active floor or visible underlay. Endpoints take precedence at the same location. Half-millimetre midpoints are skipped. Use **Measure** to attach a dimension to the midpoint on the active floor. Angles are measured counterclockwise from positive X. Try `examples/angled.json` for a six-wall plan with a diagonal door and window. The background grid adapts to zoom independently. Press Escape to stop.
 2. Choose **Select** (V) and click a wall. Change its width and height in **Properties**. **Move** (M) and **Copy** (C) place the wall by its original start point. **Resize** (R) moves its end using the current drawing mode. Turn Ortho off before resizing a diagonal wall. Click to commit or press Escape to cancel. Delete removes the selection.
-3. Select **Draw → Door** or **Window** and click along the selected wall. An outline marks the opening. A cross indicates an overlap or insufficient clearance. Keep clicking to place more openings. Click the active button again to finish or press Escape to deselect.
-4. Choose an opening by ID in **Properties**. Offset measures the distance from the wall's highlighted start point to the opening center. Adjust offset, width, height and window sill in 100 mm increments. **Flip hinge** and **Flip swing** change the plan symbol. **Remove opening** leaves its wall in place.
+3. Select **Draw → Door** or **Window** and click any wall. An outline marks the opening. A cross indicates an overlap or insufficient clearance. Keep clicking to place more openings. Click the active button again or press Escape to finish.
+4. Choose an opening by ID in **Properties**. Offset measures the distance from the wall's highlighted start point to the opening center. Adjust offset, width, height and window sill in 100 mm increments, or click a value to type it. **Flip hinge** and **Flip swing** change the plan symbol. **Remove opening** leaves its wall in place.
 5. Use **+ Level** to add an empty floor or **Copy to top** to duplicate the active floor with new wall, opening and column IDs. Both commands place the new floor 3 m above the highest one. Choose **3D** to preview the building. The active floor appears brighter. Drag in 3D or hold Shift and drag the middle mouse button to orbit. Middle drag alone pans. Select a column, footing, beam or wall in plan before opening 3D to orbit around its centre. With no selection the pivot is the centre of the visible model. Use the view picker to restore a fitted isometric view or choose **Top** for a north-up overhead view. **Bottom** shows undersides with south up. Drag to pan in Bottom view, or select another preset to resume orbiting. **Level only** isolates the floor you choose in **Levels**. **Fit** frames visible geometry. Press Escape to restore the plan view.
 6. Check the live quantities in **Levels**. Under **Export**, choose **Walls** or **Openings** to create `house.walls.csv` or `house.openings.csv` in Downloads. Match rows by WallID.
 
@@ -401,7 +403,7 @@ The current model allows one automatic slab per level. Stairs can cut the slab w
 
 ## Inspect and print building elevations
 
-Open `examples/storeys.json` and choose a direction on the bottom bar, then select **View → Elevation**. Each view looks toward the building from that compass direction. The active storey appears brighter. Level lines show absolute heights. Use **Fit** after changing heights. Press Escape to return to the plan.
+Open `examples/storeys.json` and choose **Elevation** on the bottom bar, then pick a direction beside it. Each view looks toward the building from that compass direction. The active storey appears brighter. Level lines show absolute heights. Use **Fit** after changing heights. Press Escape to return to the plan.
 
 **Export → Elevations** writes a separate `.elevations.pdf` in Downloads. Sheets A-201 through A-204 share a scale. Print at 100%. Doors and windows are flat symbols on the host face. The elevations hide geometry behind nearer walls and slabs. Sections and elevations use black outlines, grid bubbles, bay dimensions and signed level markers. Diagonal hatching identifies material crossed by the section plane. Closely spaced labels and dimensions may be omitted to avoid overlap.
 
@@ -409,7 +411,7 @@ Open `examples/storeys.json` and choose a direction on the bottom bar, then sele
 
 Open `examples/compound-sections.json` and select **S11** to see a window cut through an angled compound wall. Zoom in on the sill and head. The layers widen with the angle of the cut and stop at the opening. **S12** crosses a partition at right angles. **Export → Saved sections** prints the two views at the same scale, with teal bands for outer layers. The shades distinguish adjacent layers and do not identify materials.
 
-Choose a direction on the bottom bar and click **View → Cut section**. Move the white guide over the plan and click to place the vertical plane. **N** and **S** use the Y coordinate. **E** and **W** use X. Cut wall cores and slabs appear white. Outer layers alternate between dark and light gray. Try **E** at X = −1.3 m in `examples/storeys.json` to cut through a window and see the sill and head.
+Choose a direction under **View** and click **Cut section**. Move the white guide over the plan and click to place the vertical plane. **N** and **S** use the Y coordinate. **E** and **W** use X. Cut wall cores and slabs appear white. Outer layers alternate between dark and light gray. Try **E** at X = −1.3 m in `examples/storeys.json` to cut through a window and see the sill and head.
 
 Use **Export → Current section** while the section is open. The sheet records the side, coordinate and scale, with dark fill on cut material. Escape restores the plan. Cuts are axis-aligned. Choose **Save section** to keep the position and direction, then save the project. Choose a saved cut by its S number under **View** and click **Open**. **Remove** deletes the view and its plan marker. Undo and redo include saved views.
 
